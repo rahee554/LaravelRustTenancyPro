@@ -1,0 +1,111 @@
+//! The `TenantConnection` middleware and its registration sink.
+
+use laravel::config::database::ConnectionConfig;
+use laravel::db::{self, DatabaseManager};
+use laravel::http::{Middleware, Next, Request, Response};
+
+use super::context::TenantContext;
+use super::routing::{RoutingError, route};
+use super::settings::ConnectionSettings;
+use crate::config::TenancyConfig;
+use crate::pool::{ConnectionSink, PoolBudget, PoolLimits, PoolLimitsError};
+use crate::queue::stamp_dispatch;
+use crate::tenant::Tenant;
+
+/// Registers tenant connections with the framework's `DatabaseManager`
+/// (`add_connection` / `remove_connection`, `laravel-rust-database-0.3.0/src/db.rs:291`,
+/// `:458`). Both only update the manager's map; pools open lazily on first query.
+struct ManagerSink<'a> {
+    manager: &'a DatabaseManager,
+    /// Built (and so validated) before the budget is touched; `None` without a servable tenant.
+    config: Option<ConnectionConfig>,
+}
+
+impl ConnectionSink for ManagerSink<'_> {
+    fn register(&self, name: &str, _tenant: &Tenant, _max_connections: u32) {
+        if let Some(config) = &self.config {
+            self.manager.add_connection(name, config.clone());
+        }
+    }
+
+    fn unregister(&self, name: &str) {
+        self.manager.remove_connection(name);
+    }
+}
+
+/// Middleware that runs the request on its tenant's connection. Clone it to attach it to
+/// several route groups: clones share one [`PoolBudget`], so the limits hold across them.
+#[derive(Clone, Debug)]
+pub struct TenantConnection {
+    pools: PoolBudget,
+    settings: ConnectionSettings,
+}
+
+impl TenantConnection {
+    /// Uses `pools` (shared) and `settings` for every request.
+    pub fn new(pools: PoolBudget, settings: ConnectionSettings) -> Self {
+        Self { pools, settings }
+    }
+
+    /// Builds the budget and timeouts from `AF_TENANCY_POOL_*` / `AF_TENANCY_MAX_ACTIVE_POOLS`.
+    pub fn from_config(config: &TenancyConfig) -> Result<Self, PoolLimitsError> {
+        Ok(Self::new(
+            PoolBudget::new(PoolLimits::from_config(config)?),
+            ConnectionSettings::from_config(config),
+        ))
+    }
+
+    /// The shared pool budget.
+    pub fn pools(&self) -> &PoolBudget {
+        &self.pools
+    }
+}
+
+impl Middleware for TenantConnection {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        let lease = {
+            let manager = db::manager();
+            let config = match request.extension::<TenantContext>() {
+                Some(context) if context.tenant().status.is_servable() => Some(
+                    self.settings
+                        .connection_config(context.tenant(), self.pools.limits().max_connections())
+                        .map_err(|_| abort(&RoutingError::InvalidSettings))?,
+                ),
+                _ => None,
+            };
+            let sink = ManagerSink {
+                manager: &manager,
+                config,
+            };
+            route(request.extension::<TenantContext>(), &self.pools, &sink)
+        };
+        let lease = match lease {
+            Ok(lease) => lease,
+            Err(err) => return Err(abort(&err)),
+        };
+        // Jobs dispatched from this request carry the tenant id the resolver put in the request
+        // extensions (never raw input). Reached only with a servable tenant: `route` refused the rest.
+        if let Some(context) = request.extension::<TenantContext>() {
+            stamp_dispatch(context);
+        }
+        let connection = lease.connection_name().to_owned();
+        let response = db::using_connection(connection, next.run(request)).await;
+        drop(lease);
+        Ok(response)
+    }
+}
+
+/// What a client is told when no pool could be leased. Fixed: the pool counts and the reason
+/// (budget full, or settings changed under a leased pool) stay in `RoutingError`'s `Display` and
+/// `Debug`, for logs.
+const BUSY_MESSAGE: &str = "tenant connections are busy; retry later";
+
+fn abort(err: &RoutingError) -> laravel::Error {
+    match err {
+        RoutingError::Pool(_) => laravel::abort_with(err.status(), BUSY_MESSAGE),
+        _ => laravel::abort_with(err.status(), err.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,35 @@
+# Build output
+target/
+**/*.rs.bk
+
+# Fuzzing output (cargo-fuzz)
+fuzz/target/
+fuzz/corpus/
+fuzz/artifacts/
+fuzz/Cargo.lock
+
+# Local reference clones (read-only material, not part of this crate)
+/references/
+
+# Local tooling state and screenshots
+.playwright-mcp/
+.claude/settings.backup.json
+.claude/scheduled_tasks.lock
+.claude/settings.local.json
+*.png
+!assets/**/*.png
+
+# ForgeLoop is local project tooling and is not published with this crate.
+.forgeloop/
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+/references/
+# ForgeLoop and Claude Code tooling (local project management, not part of the crate)
+.claude/
+.mcp.json
+forgeloop.cmd

@@ -1,0 +1,27 @@
+[package]
+name = "af-multitenancy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "Isolated database-per-tenant multitenancy for the Laravel Rust framework"
+readme = "README.md"
+repository = "https://github.com/artflow-studio/af-multitenancy"
+keywords = ["multitenancy", "tenancy", "laravel", "saas"]
+categories = ["web-programming"]
+
+[dependencies]
+idna = "1"
+moka = { version = "0.12", features = ["future"] }
+laravel-rust = { version = "0.3.0", default-features = false, optional = true }
+
+[features]
+default = []
+laravel = ["dep:laravel-rust", "laravel-rust/database-mysql"]
+mysql = ["laravel"]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dev-dependencies]
+proptest = "1"

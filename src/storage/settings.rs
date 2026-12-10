@@ -1,0 +1,112 @@
+//! A tenant's storage settings: where its disk lives (decision 5, ADR-0004 section 5 and 7).
+
+use std::fmt;
+use std::path::PathBuf;
+
+use crate::secret::Secret;
+use crate::tenant::TenantId;
+
+/// Default parent of per-tenant local roots, relative to the application base path.
+pub const DEFAULT_LOCAL_BASE: &str = "storage/tenants";
+
+/// The tenant's own S3 credentials. Every field is a [`Secret`], so `Debug` never prints a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct S3Keys {
+    /// Access key id.
+    pub access_key: Secret,
+    /// Secret access key.
+    pub secret_key: Secret,
+    /// Session token for temporary credentials.
+    pub session_token: Option<Secret>,
+}
+
+/// Why storage settings were refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageSettingsError {
+    /// The bucket name is empty.
+    EmptyBucket,
+    /// The region is empty.
+    EmptyRegion,
+    /// An access key or secret key is empty.
+    EmptyCredentials,
+}
+
+impl fmt::Display for StorageSettingsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::EmptyBucket => "tenant S3 bucket is empty",
+            Self::EmptyRegion => "tenant S3 region is empty",
+            Self::EmptyCredentials => "tenant S3 credentials are empty",
+        })
+    }
+}
+
+impl std::error::Error for StorageSettingsError {}
+
+/// Where one tenant's files live. There is no variant for the default disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageSettings {
+    /// A local directory `<base>/<tenant id>`. A relative `base` resolves against the application
+    /// base path.
+    Local {
+        /// Parent of the tenant roots.
+        base: PathBuf,
+    },
+    /// One S3 bucket per tenant, with the tenant's own credentials. Credentials are required so a
+    /// tenant disk never signs with the process's ambient credentials (ADR-0004 section 7).
+    S3 {
+        /// The tenant's bucket.
+        bucket: String,
+        /// Region the requests are signed for.
+        region: String,
+        /// Endpoint of an S3-compatible service, or `None` for AWS.
+        endpoint: Option<String>,
+        /// Whether URLs put the bucket in the path.
+        path_style: bool,
+        /// The tenant's own keys.
+        keys: S3Keys,
+    },
+}
+
+impl StorageSettings {
+    /// Local storage under [`DEFAULT_LOCAL_BASE`].
+    pub fn local() -> Self {
+        Self::Local {
+            base: PathBuf::from(DEFAULT_LOCAL_BASE),
+        }
+    }
+
+    /// S3 storage in the tenant's own bucket. Refuses empty bucket, region or keys.
+    pub fn s3(
+        bucket: impl Into<String>,
+        region: impl Into<String>,
+        keys: S3Keys,
+    ) -> Result<Self, StorageSettingsError> {
+        let (bucket, region) = (bucket.into(), region.into());
+        if bucket.is_empty() {
+            return Err(StorageSettingsError::EmptyBucket);
+        }
+        if region.is_empty() {
+            return Err(StorageSettingsError::EmptyRegion);
+        }
+        if keys.access_key.expose().is_empty() || keys.secret_key.expose().is_empty() {
+            return Err(StorageSettingsError::EmptyCredentials);
+        }
+        Ok(Self::S3 {
+            bucket,
+            region,
+            endpoint: None,
+            path_style: false,
+            keys,
+        })
+    }
+
+    /// The local root for `tenant`, or `None` for S3 settings. The id was validated by
+    /// [`TenantId`] (`[a-z0-9][a-z0-9_-]{0,63}`), so it is a single plain path segment.
+    pub fn local_root(&self, tenant: &TenantId) -> Option<PathBuf> {
+        match self {
+            Self::Local { base } => Some(base.join(tenant.as_str())),
+            Self::S3 { .. } => None,
+        }
+    }
+}

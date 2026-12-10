@@ -1,0 +1,101 @@
+use laravel::config::database::Source;
+use laravel::time::ExactDuration;
+
+use super::*;
+use crate::pool::tests::tenant;
+
+fn settings() -> ConnectionSettings {
+    ConnectionSettings {
+        acquire_timeout: ExactDuration::default(),
+        idle_timeout: ExactDuration::default(),
+    }
+}
+
+#[test]
+fn connection_config_redacts_the_password() {
+    let mut t = tenant("acme");
+    t.database.host = "db.internal:3307".into();
+    let config = settings().connection_config(&t, 3).unwrap();
+    assert_eq!(config.max_connections, 3);
+    // `Debug` redacts the whole source (host and database name too), so the tenant's data is
+    // checked on the typed options, which prove the password really is in the config.
+    let Source::MySql(options) = &config.source else {
+        panic!("expected typed MySQL options");
+    };
+    assert_eq!(options.host, "db.internal");
+    assert_eq!(options.port, 3307);
+    assert_eq!(options.username, "app");
+    assert_eq!(options.database.as_deref(), Some("tenant_acme"));
+    assert_eq!(options.password.as_deref(), Some("pool-test-password"));
+    let debug = format!("{config:?}");
+    assert!(debug.contains("max_connections: 3"), "{debug}");
+    assert!(!debug.contains("pool-test-password"), "{debug}");
+}
+
+#[test]
+fn a_host_without_a_port_uses_the_mysql_default() {
+    let mut t = tenant("acme");
+    t.database.host = "db".into();
+    let config = settings().connection_config(&t, 3).unwrap();
+    let Source::MySql(options) = &config.source else {
+        panic!("expected typed MySQL options");
+    };
+    assert_eq!(options.host, "db");
+    assert_eq!(options.port, 3306);
+}
+
+#[test]
+fn host_and_port_are_split() {
+    assert_eq!(split_host_port("db"), Ok(("db", None)));
+    assert_eq!(split_host_port("db:3307"), Ok(("db", Some(3307))));
+    assert_eq!(split_host_port("[::1]:3307"), Ok(("::1", Some(3307))));
+    assert_eq!(split_host_port("[::1]"), Ok(("::1", None)));
+    assert_eq!(split_host_port("::1"), Ok(("::1", None)));
+    assert_eq!(split_host_port("db:65535"), Ok(("db", Some(65535))));
+}
+
+#[test]
+fn malformed_hosts_are_rejected_not_defaulted() {
+    for raw in [
+        "[h]:abc",
+        "[h]junk",
+        "[h",
+        "[h]:",
+        "",
+        ":3306",
+        "db:",
+        "db:0",
+        "db:99999",
+        "db: 3306",
+        "db:+3306",
+        "db:33 06",
+        "d b",
+        "db\n",
+        "db\0:3306",
+        "[]:3306",
+        "[db.example]:3306",
+        "[a[b]",
+        "db:3307:",
+        "db:abc:x",
+        // Valid IPv6 inside the brackets, so each is rejected for its port or bracket tail.
+        "[::1]:abc",
+        "[::1]:0",
+        "[::1]:99999",
+        "[::1]junk",
+        "[::1",
+        "[::1]:3307:",
+    ] {
+        assert_eq!(split_host_port(raw), Err(HostError), "{raw:?}");
+    }
+}
+
+#[test]
+fn an_invalid_host_builds_no_config_and_names_no_host() {
+    let mut t = tenant("acme");
+    t.database.host = "secret-host.internal:abc".into();
+    let err = settings().connection_config(&t, 3).unwrap_err();
+    assert_eq!(err.to_string(), "tenant database settings are invalid");
+    assert!(!format!("{err:?} {err}").contains("secret-host"));
+    t.database.host = "db".into();
+    assert!(settings().connection_config(&t, 3).is_ok());
+}

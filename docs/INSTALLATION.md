@@ -1,0 +1,115 @@
+# Installation
+
+This guide takes a Laravel Rust application from nothing to a running tenant-aware setup. It assumes the crate is used from a local path, because it is not on crates.io yet.
+
+## 1. Requirements
+
+| Need | Version | Check |
+|---|---|---|
+| Rust toolchain | 1.99 or later (edition 2024) | `rustc --version` |
+| Laravel Rust framework | `laravel-rust` 0.3.0 (pulled in by the crate) | `Cargo.lock` |
+| MySQL | any version your framework supports | connect with your client |
+| Docker Desktop | optional, for the MySQL tests only | `docker info` |
+
+The crate works without MySQL for the core parts (domain rules, identifiers, secrets, the module catalog). The framework integration needs the `laravel` feature.
+
+## 2. Add the crate
+
+Put the crate next to your application, then depend on it by path:
+
+```toml
+[dependencies]
+af-multitenancy = { path = "../af-multitenancy", features = ["mysql"] }
+```
+
+Feature choices:
+
+| Feature | Builds |
+|---|---|
+| *(none)* | the framework-independent core only |
+| `laravel` | the framework integration (provider, config, migrations, middleware) |
+| `mysql` | `laravel`, plus the MySQL driver |
+
+Check the build:
+
+```
+cargo build --features mysql
+```
+
+## 3. Configure the environment
+
+The crate reads its settings from `AF_TENANCY_*` variables and the framework's own database variables. The framework reads `.env` in the working directory; real environment variables take precedence over it.
+
+Set the central database connection with the framework's variables (`DB_CONNECTION`, `DATABASE_URL`). Then set any tenancy settings you need. The defaults below are the values used when a variable is unset:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AF_TENANCY_ENABLED` | `true` | turn tenancy on or off |
+| `AF_TENANCY_STRICT_MODE` | `true` | a request with no tenant fails closed |
+| `AF_TENANCY_ALLOW_CENTRAL_FALLBACK` | `false` | refused while strict mode is on |
+| `AF_TENANCY_DB_PREFIX` | `tenant_` | prefix for tenant database names (`[A-Za-z0-9_]`, at most 32 characters) |
+| `AF_TENANCY_POOL_MAX_CONNECTIONS` | `3` | connections one tenant pool may open |
+| `AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS` | `300` | connections all tenant pools may open together |
+| `AF_TENANCY_MAX_ACTIVE_POOLS` | `100` | tenant pools open at once |
+| `AF_TENANCY_POOL_IDLE_TIMEOUT` | `300` | seconds before an idle pool closes |
+| `AF_TENANCY_POOL_ACQUIRE_TIMEOUT` | `10` | seconds a request waits for a connection |
+| `AF_TENANCY_CACHE_TTL` | `300` | seconds a resolved tenant stays cached |
+| `AF_TENANCY_NEGATIVE_CACHE_TTL` | `60` | seconds an unknown host is remembered |
+| `AF_TENANCY_CACHE_MAX_ENTRIES` | `10000` | tenant entries the cache may hold |
+
+Invalid values stop the application at boot, with every problem listed at once. For example, `AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS` must be at least `AF_TENANCY_POOL_MAX_CONNECTIONS`.
+
+These names come from `src/config.rs`, which is the source of truth. A copy-ready `.env.example` is not in the repository yet; creating it is tracked in the project plan.
+
+## 4. Register the provider
+
+```rust
+use af_multitenancy::TenancyServiceProvider;
+
+Application::configure()
+    .with_providers(|providers| {
+        providers.add(TenancyServiceProvider::new());
+    })
+    .run()
+```
+
+This validates your configuration when the application boots. Tenant routes answer 404 until you add an HTTP resolver. See the [usage guide](GUIDE.md#first-steps).
+
+## 5. Run the checks
+
+From the crate root:
+
+```
+cargo fmt --all -- --check
+cargo clippy --all-targets --features mysql -- -D warnings
+cargo test --features mysql
+cargo test
+```
+
+`cargo test` without features runs the core tests. The MySQL integration tests are `#[ignore]`d; start Docker Desktop and run `cargo test --features mysql -- --ignored` to include them.
+
+## 6. Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| The application will not start and lists `AF_TENANCY_*` problems | fix the listed values; they are checked at boot |
+| `python` prints "Python was not found" (Windows, Forgeloop tooling only) | use `py -3` in place of `python` |
+| Docker tests fail with a missing pipe `dockerDesktopLinuxEngine` | start Docker Desktop, then retry |
+| Every tenant route answers 404 | expected until an HTTP resolver is added with `with_http` |
+
+## 7. Upgrading the framework
+
+The crate pins one `laravel-rust` version. Check for a newer stable release with:
+
+```bash
+bash scripts/check-framework-version.sh
+```
+
+Exit codes: `0` up to date, `1` a newer stable release exists, `2` the pin could not be read, `3` crates.io could not be queried, `4` the pin is not a plain `x.y.z` version. To upgrade:
+
+1. Read the `laravel-rust` changelog and upgrade notes for every version between the pin and the new one.
+2. Change the `version` value of the `laravel-rust` entry in `Cargo.toml` (the table form `{ version = "x.y.z", ... }`), then run `cargo update -p laravel-rust`.
+3. Run `cargo fmt --all -- --check`, `cargo clippy --all-targets --features mysql -- -D warnings` and `cargo test --features mysql`.
+4. Record what changed in `CHANGELOG.md`.
+
+Do not bump the pin without the full test set passing.

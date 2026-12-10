@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-labelledby="mark-title">
+  <title id="mark-title">AF-MultiTenancy mark: three isolated tenant databases</title>
+  <defs>
+    <linearGradient id="mark-accent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FF6A3D"/>
+      <stop offset="1" stop-color="#E8432A"/>
+    </linearGradient>
+  </defs>
+  <!-- Frame on a 96 grid -->
+  <rect x="0" y="0" width="96" height="96" rx="24" fill="#111827"/>
+  <!-- Three separate database cylinders, 24 units wide, with a 4-unit gap between each -->
+  <!-- Tenant 1 (accent) -->
+  <ellipse cx="48" cy="18" rx="24" ry="6" fill="#FFB199"/>
+  <path d="M24 18 V30 A24 6 0 0 0 72 30 V18 A24 6 0 0 1 24 18 Z" fill="url(#mark-accent)"/>
+  <!-- Tenant 2 -->
+  <ellipse cx="48" cy="48" rx="24" ry="6" fill="#FFFFFF"/>
+  <path d="M24 48 V60 A24 6 0 0 0 72 60 V48 A24 6 0 0 1 24 48 Z" fill="#F9FAFB"/>
+  <!-- Tenant 3 -->
+  <ellipse cx="48" cy="78" rx="24" ry="6" fill="#FFFFFF" fill-opacity="0.6"/>
+  <path d="M24 78 V84 A24 6 0 0 0 72 84 V78 A24 6 0 0 1 24 78 Z" fill="#F9FAFB" fill-opacity="0.6"/>
+</svg>

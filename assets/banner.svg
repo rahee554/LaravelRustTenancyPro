@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" role="img" aria-labelledby="btitle bdesc">
+  <title id="btitle">AF-MultiTenancy banner</title>
+  <desc id="bdesc">Dark banner: one Laravel Rust application, three isolated tenant databases, tagline below the name.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1020"/>
+      <stop offset="1" stop-color="#1B1F3B"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FF6A3D"/>
+      <stop offset="1" stop-color="#E8432A"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="400" fill="url(#bg)"/>
+  <!-- Title block -->
+  <text x="80" y="170" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="78" font-weight="800" fill="#F9FAFB">AF-MultiTenancy</text>
+  <text x="82" y="222" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="30" font-weight="500" fill="#C7D2FE">Database-per-tenant multitenancy for Laravel Rust</text>
+  <text x="82" y="268" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="24" font-weight="400" fill="#9CA3AF">One application. Many businesses. No shared data.</text>
+  <rect x="82" y="302" width="180" height="6" rx="3" fill="url(#accent)"/>
+  <!-- Three isolated tenant databases -->
+  <g transform="translate(820,110)">
+    <rect x="0" y="0" width="260" height="60" rx="14" fill="url(#accent)"/>
+    <text x="24" y="39" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#FFFFFF">tenant A  ·  clothing</text>
+    <rect x="0" y="92" width="260" height="60" rx="14" fill="#1F2937" stroke="#374151"/>
+    <text x="24" y="131" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#F9FAFB">tenant B  ·  electronics</text>
+    <rect x="0" y="184" width="260" height="60" rx="14" fill="#1F2937" stroke="#374151"/>
+    <text x="24" y="223" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#F9FAFB">tenant C  ·  clinic</text>
+  </g>
+</svg>
