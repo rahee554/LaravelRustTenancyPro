@@ -36,3 +36,6 @@ axonloop.cmd
 
 # Machine-local cargo config (points builds at the Z: RustDock drive)
 /.cargo/
+
+# GitHub Pages build output (scripts/build-pages.sh)
+_site/
