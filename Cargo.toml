@@ -6,7 +6,7 @@ rust-version = "1.99"
 license = "MIT"
 description = "Isolated database-per-tenant multitenancy for the Laravel Rust framework"
 readme = "README.md"
-repository = "https://github.com/artflow-studio/laravel-rust-tenancy-pro"
+repository = "https://github.com/rahee554/LaravelRustTenancyPro"
 keywords = ["multitenancy", "tenancy", "laravel", "saas"]
 categories = ["web-programming"]
 
