@@ -1,0 +1,64 @@
+//! HTML rendering for a tenant homepage. All tenant text is escaped; colours are pre-validated.
+
+use super::{ASSET_PREFIX, SiteProfile};
+use crate::scope::TenantScope;
+
+/// Escapes text for HTML element content and quoted attribute values.
+fn esc(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Percent-encodes a relative path for a URL, keeping `/`.
+fn url_path(path: &str) -> String {
+    let mut out = String::new();
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The full HTML page for the scope's tenant. The scope is required so only scoped code renders
+/// tenant pages; the page itself contains only the profile's content.
+pub fn render_homepage(_scope: &TenantScope, profile: &SiteProfile) -> String {
+    let mut html = String::new();
+    html.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">");
+    html.push_str(&format!("<title>{}</title>", esc(profile.title())));
+    html.push_str(&format!(
+        "<style>body{{background:{};margin:0;font-family:sans-serif}}h1,h2{{color:{}}}</style>",
+        profile.background.as_str(),
+        profile.primary.as_str()
+    ));
+    html.push_str("</head><body><header>");
+    if let Some(logo) = profile.logo() {
+        html.push_str(&format!(
+            "<img src=\"{ASSET_PREFIX}{}\" alt=\"{}\">",
+            esc(&url_path(logo)),
+            esc(profile.title())
+        ));
+    }
+    html.push_str(&format!("<h1>{}</h1></header><main>", esc(profile.title())));
+    for s in &profile.sections {
+        html.push_str(&format!(
+            "<section><h2>{}</h2><p>{}</p></section>",
+            esc(&s.heading),
+            esc(&s.body)
+        ));
+    }
+    html.push_str("</main></body></html>\n");
+    html
+}

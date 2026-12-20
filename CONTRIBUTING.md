@@ -61,4 +61,4 @@ Do not open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md).
 
 ## Project planning
 
-Work is tracked in the ForgeLoop plan under `.forgeloop/`. Tasks change only through `python .forgeloop/fl.py project ...`. Do not edit the plan file directly.
+Work is tracked in the AxonLoop plan under `.axonloop/`. Tasks change only through `python .axonloop/fl.py project ...`. Do not edit the plan file directly.

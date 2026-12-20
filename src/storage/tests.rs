@@ -1,5 +1,4 @@
 use super::*;
-use crate::tenant::TenantId;
 use std::path::PathBuf;
 
 #[test]
@@ -58,8 +57,12 @@ fn error_message_does_not_repeat_the_path() {
 #[test]
 fn each_tenant_gets_its_own_local_root() {
     let settings = StorageSettings::local();
-    let a = settings.local_root(&TenantId::new("a").unwrap()).unwrap();
-    let b = settings.local_root(&TenantId::new("b").unwrap()).unwrap();
+    let a = settings
+        .local_root(&crate::scope::scope_for_tests("a"))
+        .unwrap();
+    let b = settings
+        .local_root(&crate::scope::scope_for_tests("b"))
+        .unwrap();
     assert_eq!(a, PathBuf::from("storage/tenants").join("a"));
     assert_ne!(a, b);
     assert!(!a.starts_with(&b) && !b.starts_with(&a));
@@ -92,7 +95,7 @@ fn s3_settings_require_bucket_region_and_keys() {
         Err(StorageSettingsError::EmptyCredentials)
     );
     let ok = StorageSettings::s3("b", "r", keys("k", "s")).unwrap();
-    assert!(ok.local_root(&TenantId::new("a").unwrap()).is_none());
+    assert!(ok.local_root(&crate::scope::scope_for_tests("a")).is_none());
 }
 
 #[test]

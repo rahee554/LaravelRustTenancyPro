@@ -17,7 +17,8 @@ use crate::queue::{JobPolicy, JobRefusal, TenantStamp, restore_tenant};
 use crate::tenant::{Tenant, TenantId};
 
 /// Loads a tenant by id from the central registry (the `tenants` table). The worker calls it
-/// once per job attempt, so a suspended or deleted tenant is seen at its next job.
+/// once per job attempt, so a suspended or deleted tenant is seen at its next job. The loader is
+/// the application's trusted registry: the crate checks the returned id and status, not the data.
 pub trait TenantLoader: Send + Sync + 'static {
     /// The tenant with this id, `Ok(None)` when none exists, or an error when the lookup failed.
     fn load<'a>(&'a self, id: &'a TenantId) -> BoxFuture<'a, Result<Option<Tenant>, BackendError>>;

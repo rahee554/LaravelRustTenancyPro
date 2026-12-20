@@ -1,9 +1,15 @@
-//! The logic behind `tenant:migrate` and `tenancy:check`, independent of the framework.
+//! The logic behind `tenant:migrate`, `tenancy:check`, `tenant:backup` and `tenant:restore`,
+//! independent of the framework. Backup and restore are in [`backup`] and [`restore`]; the
+//! administration commands are in [`admin`].
 //!
 //! D-007: only pending work runs, one domain at a time. A dry run and a check never call
 //! [`TenancyBackend::apply_migrations`].
 
 use std::fmt;
+
+pub mod admin;
+pub mod backup;
+pub mod restore;
 
 use crate::backend::{BackendError, TenancyBackend};
 use crate::domain::{Domain, DomainError};

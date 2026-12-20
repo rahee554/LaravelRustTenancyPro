@@ -6,6 +6,76 @@
 use af_multitenancy::Domain;
 use proptest::prelude::*;
 
+/// One ASCII label in either case: alphanumeric runs joined by at most one single hyphen. Labels
+/// never start or end with `-` and never hold `--`, so the parser must accept them.
+fn ascii_label() -> impl Strategy<Value = String> {
+    "[a-zA-Z0-9]{1,8}(-[a-zA-Z0-9]{1,8})?"
+}
+
+/// A label that is non-ASCII and so goes through IDNA (converted to punycode).
+fn idn_label() -> impl Strategy<Value = String> {
+    prop::sample::select(vec!["bücher", "münchen", "例え", "пример", "Ünïcode"])
+        .prop_map(String::from)
+}
+
+/// Raw hosts the parser must accept, with the lowercase form for ASCII-only hosts (`None` for IDN).
+///
+/// The last label starts with a letter, so the host never "ends in a number" (an IPv4 address,
+/// which `Domain::parse` refuses). The port is `1..=65535` and the trailing dot is optional.
+fn valid_host() -> impl Strategy<Value = (String, Option<String>)> {
+    let tld = "[a-zA-Z][a-zA-Z0-9]{1,9}";
+    let ascii = (prop::collection::vec(ascii_label(), 1..4), tld).prop_map(|(labels, tld)| {
+        let host = format!("{}.{tld}", labels.join("."));
+        let expected = host.to_ascii_lowercase();
+        (host, Some(expected))
+    });
+    let idn = (prop::collection::vec(ascii_label(), 0..3), idn_label(), tld).prop_map(
+        |(mut labels, idn, tld)| {
+            labels.push(idn);
+            labels.push(tld);
+            (labels.join("."), None)
+        },
+    );
+    let host = prop_oneof![3 => ascii, 1 => idn];
+    (host, prop::option::of(1u16..=65535), any::<bool>()).prop_map(
+        |((host, expected), port, dot)| {
+            let mut raw = host;
+            if dot {
+                raw.push('.');
+            }
+            if let Some(port) = port {
+                raw.push_str(&format!(":{port}"));
+            }
+            (raw, expected)
+        },
+    )
+}
+
+proptest! {
+    /// Valid hosts are accepted and reach the canonical form: lowercase, no port, no trailing dot.
+    #[test]
+    fn valid_hosts_normalise_to_canonical_form((raw, expected) in valid_host()) {
+        let domain = Domain::parse(&raw).expect("a generated valid host is accepted");
+        let host = domain.as_str();
+        prop_assert!(host.is_ascii());
+        prop_assert_eq!(host.to_ascii_lowercase(), host);
+        prop_assert!(!host.contains(':'));
+        prop_assert!(!host.ends_with('.'));
+        if let Some(expected) = expected {
+            prop_assert_eq!(host, expected.as_str());
+        }
+    }
+
+    /// Normalising an accepted valid host again changes nothing, and case does not matter.
+    #[test]
+    fn valid_hosts_are_idempotent((raw, _) in valid_host()) {
+        let first = Domain::parse(&raw).expect("a generated valid host is accepted");
+        let second = Domain::parse(first.as_str()).expect("an accepted host re-parses");
+        prop_assert_eq!(&first, &second);
+        prop_assert_eq!(Domain::parse(&raw.to_uppercase()).ok(), Some(first));
+    }
+}
+
 proptest! {
     /// Any input is either rejected or normalised; it never panics.
     #[test]

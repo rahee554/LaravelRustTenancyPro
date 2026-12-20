@@ -13,6 +13,9 @@ use crate::domain::Domain;
 use crate::ops;
 use crate::seeding::{ModuleSeeders, SeedLedger, seed_modules};
 
+mod backup;
+mod tenant_admin;
+
 fn failure(err: ops::OpsError) -> laravel::Error {
     laravel::Error::msg(err.to_string())
 }
@@ -124,6 +127,8 @@ pub fn register(app: &mut Registrar) {
         .add::<TenantMigrate>()
         .add::<TenancyCheck>()
         .add::<TenantSeed>();
+    backup::register(app);
+    tenant_admin::register(app);
 }
 
 #[cfg(test)]

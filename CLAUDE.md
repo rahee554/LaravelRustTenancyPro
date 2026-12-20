@@ -10,7 +10,7 @@
 - Credentials never appear in `Debug`, `Display`, logs or serialized output. Use `Secret`.
 - Central and tenant migrations and seeders are separate registries (D-005 to D-007).
 - One concern per file. Split a source file before it passes about 300 lines (D-012).
-- Forgeloop owns the task plan. Change tasks only through `python .forgeloop/fl.py project ...`, never by editing `plan.json`.
+- Axonloop owns the task plan. Change tasks only through `python .axonloop/axonloop.py project ...`, never by editing `plan.json`.
 - Do not push, publish or merge without explicit owner authorization.
 
 ## Verification commands
@@ -19,13 +19,13 @@
 - `cargo test --features mysql`
 - `cargo test` (default build, without the framework)
 
-<!-- forgeloop:setup -->
-## ForgeLoop (managed section)
-This project is run through ForgeLoop. The rules are in [AGENTS.md](AGENTS.md); Claude Code also loads `.claude/CLAUDE.md`.
+<!-- axonloop:setup -->
+## AxonLoop (managed section)
+This project is run through AxonLoop. The rules are in [AGENTS.md](AGENTS.md); Claude Code also loads `.claude/CLAUDE.md`.
 
-1. Every session starts with `python .forgeloop/fl.py project-setup status`.
+1. Every session starts with `python .axonloop/axonloop.py project-setup status`.
 2. While setup is incomplete, follow the **project-setup** skill step by step. Never skip, merge or reorder a step, and never claim a task or start the runner before `project-setup complete` succeeds.
-3. After setup: `python .forgeloop/fl.py answer next`, then the **project-run** skill. Change the plan only through `fl.py project`.
-4. Anything ForgeLoop does not cover: search online, then record it with `fl.py learn add`.
+3. After setup: `python .axonloop/axonloop.py answer next`, then the **project-run** skill. Change the plan only through `axonloop.py project`.
+4. Anything AxonLoop does not cover: search online, then record it with `axonloop.py learn add`.
 5. On Windows, if `python` prints "Python was not found", use `py -3` in place of `python`.
-<!-- /forgeloop:setup -->
+<!-- /axonloop:setup -->

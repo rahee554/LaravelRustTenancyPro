@@ -1,0 +1,10 @@
+error[E0624]: associated function `for_tenant` is private
+  --> tests/ui/hand_built_tenant.rs:16:26
+   |
+16 |     let _ = TenantScope::for_tenant(&tenant);
+   |                          ^^^^^^^^^^ private associated function
+   |
+  ::: src/scope.rs
+   |
+   |     pub(crate) fn for_tenant(tenant: &Tenant) -> Result<Self, ScopeError> {
+   |     --------------------------------------------------------------------- private associated function defined here

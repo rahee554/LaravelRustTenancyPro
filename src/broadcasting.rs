@@ -15,7 +15,7 @@
 
 use std::fmt;
 
-use crate::tenant::TenantId;
+use crate::scope::TenantScope;
 
 /// The fixed first segment of every tenant channel.
 pub const PREFIX: &str = "tenant.";
@@ -26,8 +26,6 @@ pub const MAX_NAME_LEN: usize = 119;
 /// Why a channel name or a subscription was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BroadcastError {
-    /// No tenant is set, so no tenant channel can be named or joined.
-    NoTenant,
     /// `<rest>` is empty, longer than [`MAX_NAME_LEN`], or has a byte the framework refuses.
     InvalidName,
     /// The channel is not of the form `tenant.<id>.<rest>`.
@@ -39,7 +37,6 @@ pub enum BroadcastError {
 impl fmt::Display for BroadcastError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::NoTenant => "no tenant is set for this broadcast",
             Self::InvalidName => "the channel name is empty, too long, or has a refused byte",
             Self::NotTenantChannel => "the channel is not a tenant channel",
             Self::CrossTenant => "the channel belongs to another tenant",
@@ -57,9 +54,10 @@ fn valid_rest(rest: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-=@,.;".contains(&b))
 }
 
-/// Builds `tenant.<id>.<rest>` for the current tenant. Fails closed without a tenant.
-pub fn tenant_channel(tenant: Option<&TenantId>, rest: &str) -> Result<String, BroadcastError> {
-    let tenant = tenant.ok_or(BroadcastError::NoTenant)?;
+/// Builds `tenant.<id>.<rest>` for the scope's tenant. A request with no tenant has no scope
+/// ([`TenantScope::require`]), so it cannot name a channel.
+pub fn tenant_channel(scope: &TenantScope, rest: &str) -> Result<String, BroadcastError> {
+    let tenant = scope.tenant_id();
     if !valid_rest(rest) {
         return Err(BroadcastError::InvalidName);
     }
@@ -81,12 +79,10 @@ pub fn parse_channel(channel: &str) -> Result<(&str, &str), BroadcastError> {
 }
 
 /// Decides a subscription: the tenant captured from the channel name must equal the subscriber's
-/// tenant. A missing tenant or any mismatch is refused; there is no central fallback.
-pub fn authorize(
-    channel_tenant: &str,
-    subscriber: Option<&TenantId>,
-) -> Result<(), BroadcastError> {
-    let subscriber = subscriber.ok_or(BroadcastError::NoTenant)?;
+/// tenant. Any mismatch is refused; a request with no tenant has no scope, so there is no central
+/// fallback.
+pub fn authorize(channel_tenant: &str, subscriber: &TenantScope) -> Result<(), BroadcastError> {
+    let subscriber = subscriber.tenant_id();
     if channel_tenant == subscriber.as_str() {
         Ok(())
     } else {
@@ -95,10 +91,7 @@ pub fn authorize(
 }
 
 /// Decides a subscription from the full channel name (without `private-` or `presence-`).
-pub fn authorize_channel(
-    channel: &str,
-    subscriber: Option<&TenantId>,
-) -> Result<(), BroadcastError> {
+pub fn authorize_channel(channel: &str, subscriber: &TenantScope) -> Result<(), BroadcastError> {
     let (id, _) = parse_channel(channel)?;
     authorize(id, subscriber)
 }

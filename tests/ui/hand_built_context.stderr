@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+  --> tests/ui/hand_built_context.rs:17:28
+   |
+17 |     let _ = TenantContext::new(Arc::new(tenant));
+   |                            ^^^ private associated function
+   |
+  ::: src/middleware/context.rs
+   |
+   |     pub(crate) fn new(tenant: Arc<Tenant>) -> Self {
+   |     ---------------------------------------------- private associated function defined here

@@ -54,11 +54,20 @@ pub mod tenant;
 pub use secret::Secret;
 pub use tenant::{DatabaseName, Tenant, TenantDatabase, TenantError, TenantId, TenantStatus};
 
+pub mod database_mode;
+pub use database_mode::{
+    ConnectionTarget, DatabaseMode, DatabaseModeError, DatabaseModePolicy, DatabasePlacement,
+    DefaultConnection, resolve_target,
+};
+
 pub mod registry;
 pub use registry::{LoaderError, RegistryConfig, RegistryError, TenantRegistry};
 
 pub mod resolver;
-pub use resolver::{RequestParts, ResolveError, ResolverKind, TenantKey, TenantResolver};
+pub use resolver::{
+    RequestParts, ResolveError, ResolverKind, TenantKey, TenantResolver, build, build_trusted,
+    tenant_response_headers,
+};
 
 pub mod pool;
 pub use pool::{
@@ -84,6 +93,8 @@ pub mod mail;
 pub mod broadcasting;
 
 pub mod session;
+
+pub mod site;
 
 #[cfg(feature = "laravel")]
 pub use session::TenantSessionGuard;

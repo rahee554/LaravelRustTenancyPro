@@ -19,8 +19,8 @@ fuzz/Cargo.lock
 *.png
 !assets/**/*.png
 
-# ForgeLoop is local project tooling and is not published with this crate.
-.forgeloop/
+# AxonLoop is local project tooling and is not published with this crate.
+.axonloop/
 
 # Secrets and local environment
 .env
@@ -29,7 +29,10 @@ fuzz/Cargo.lock
 *.pem
 *.key
 /references/
-# ForgeLoop and Claude Code tooling (local project management, not part of the crate)
+# AxonLoop and Claude Code tooling (local project management, not part of the crate)
 .claude/
 .mcp.json
-forgeloop.cmd
+axonloop.cmd
+
+# Machine-local cargo config (points builds at the Z: RustDock drive)
+/.cargo/

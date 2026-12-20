@@ -5,7 +5,7 @@ use std::fmt;
 use std::future::Future;
 
 use crate::modules::{ModuleCatalog, ModuleError, TenantModules};
-use crate::tenant::TenantId;
+use crate::scope::TenantScope;
 
 /// Why loading or changing a tenant's modules failed. `E` is the store's own error type.
 #[derive(Debug)]
@@ -36,7 +36,7 @@ pub trait ModuleStore: Send + Sync {
     /// The `module_key` of every row for the tenant.
     fn load(
         &self,
-        tenant: &TenantId,
+        tenant: &TenantScope,
     ) -> impl Future<Output = Result<Vec<String>, Self::Error>> + Send;
 
     /// Inserts rows for the tenant. A key that already has a row is left as it is. `enabled_by`
@@ -44,7 +44,7 @@ pub trait ModuleStore: Send + Sync {
     /// current time.
     fn insert(
         &self,
-        tenant: &TenantId,
+        tenant: &TenantScope,
         modules: &[String],
         enabled_by: Option<&str>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
@@ -52,7 +52,7 @@ pub trait ModuleStore: Send + Sync {
     /// Deletes the row for one module. Never drops module data.
     fn remove(
         &self,
-        tenant: &TenantId,
+        tenant: &TenantScope,
         module: &str,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
@@ -80,7 +80,7 @@ impl<S: ModuleStore> ModuleAssignments<S> {
     /// gets a module that was removed from the catalog.
     pub async fn load(
         &self,
-        tenant: &TenantId,
+        tenant: &TenantScope,
     ) -> Result<TenantModules, AssignmentError<S::Error>> {
         let rows = self
             .store
@@ -95,7 +95,7 @@ impl<S: ModuleStore> ModuleAssignments<S> {
     /// written when there are none.
     pub async fn enable(
         &self,
-        tenant: &TenantId,
+        tenant: &TenantScope,
         module: &str,
         enabled_by: Option<&str>,
     ) -> Result<Vec<String>, AssignmentError<S::Error>> {
@@ -116,7 +116,7 @@ impl<S: ModuleStore> ModuleAssignments<S> {
     /// disabled. Returns whether a module was removed.
     pub async fn disable(
         &self,
-        tenant: &TenantId,
+        tenant: &TenantScope,
         module: &str,
     ) -> Result<bool, AssignmentError<S::Error>> {
         let mut modules = self.load(tenant).await?;

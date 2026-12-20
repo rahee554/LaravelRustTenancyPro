@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/bare_tenant_id.rs:13:29
+   |
+13 |     let _ = mailers.resolve(&id, message);
+   |                     ------- ^^^ expected `&TenantScope`, found `&TenantId`
+   |                     |
+   |                     arguments to this method are incorrect
+   |
+   = note: expected reference `&TenantScope`
+              found reference `&TenantId`
+note: method defined here
+  --> src/mail.rs
+   |
+   |     pub fn resolve(&self, scope: &TenantScope, message: Outgoing) -> Result<Resolved, MailError> {
+   |            ^^^^^^^

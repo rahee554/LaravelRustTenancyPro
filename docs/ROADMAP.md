@@ -1,6 +1,6 @@
 # Roadmap
 
-Status of every planned task, read from the ForgeLoop plan. Nothing is marked done unless its acceptance checks passed and its reviews met the quorum.
+Status of every planned task, read from the AxonLoop plan. Nothing is marked done unless its acceptance checks passed and its reviews met the quorum.
 
 ## Done
 - **Domain normalization and central-domain check**: tenant hosts are normalized and matched exactly.

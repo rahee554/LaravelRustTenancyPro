@@ -93,17 +93,27 @@ cargo test
 | Symptom | Cause and fix |
 |---|---|
 | The application will not start and lists `AF_TENANCY_*` problems | fix the listed values; they are checked at boot |
-| `python` prints "Python was not found" (Windows, Forgeloop tooling only) | use `py -3` in place of `python` |
+| `python` prints "Python was not found" (Windows, Axonloop tooling only) | use `py -3` in place of `python` |
 | Docker tests fail with a missing pipe `dockerDesktopLinuxEngine` | start Docker Desktop, then retry |
 | Every tenant route answers 404 | expected until an HTTP resolver is added with `with_http` |
 
 ## 7. Upgrading the framework
 
-The crate pins one `laravel-rust` version. Check for a newer stable release with:
+The crate pins one `laravel-rust` version. Check for a newer stable release by running this from the crate root (the directory that holds `Cargo.toml`):
 
 ```bash
 bash scripts/check-framework-version.sh
 ```
+
+The script reads `Cargo.toml` by default. To check another manifest, pass its path as the only argument: `bash scripts/check-framework-version.sh path/to/Cargo.toml`.
+
+The script needs `bash`, `curl`, `grep`, `sed` and `sort`. On Windows, run it from Git Bash or WSL, or from PowerShell with the Git for Windows bash (which ships all of these tools):
+
+```powershell
+& 'C:\Program Files\Git\bin\bash.exe' scripts/check-framework-version.sh
+```
+
+The network call has a 30 second timeout and 2 retries; a failure exits with `3`.
 
 Exit codes: `0` up to date, `1` a newer stable release exists, `2` the pin could not be read, `3` crates.io could not be queried, `4` the pin is not a plain `x.y.z` version. To upgrade:
 

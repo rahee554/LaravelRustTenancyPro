@@ -22,15 +22,16 @@ if ! printf '%s' "$pinned" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
   exit 4
 fi
 
-json=$(curl -fsSL -A "af-multitenancy-compat-check/1.0" https://crates.io/api/v1/crates/laravel-rust) || {
+json=$(curl -fsSL --max-time 30 --retry 2 -A "af-multitenancy-compat-check/1.0" https://crates.io/api/v1/crates/laravel-rust) || {
   echo "check-framework-version: could not query crates.io" >&2
   exit 3
 }
-latest=$(printf '%s' "$json" | grep -o '"max_stable_version":"[^"]*"' | head -1 \
-  | sed -E 's/.*:"([^"]*)"/\1/' || true)
+# Tolerates optional whitespace around the colon in the JSON.
+latest=$(printf '%s' "$json" | grep -oE '"max_stable_version" *: *"[^"]*"' | head -1 \
+  | sed -E 's/.*: *"([^"]*)"/\1/' || true)
 if [ -z "$latest" ]; then
-  latest=$(printf '%s' "$json" | grep -o '"max_version":"[^"]*"' | head -1 \
-    | sed -E 's/.*:"([^"]*)"/\1/' || true)
+  latest=$(printf '%s' "$json" | grep -oE '"max_version" *: *"[^"]*"' | head -1 \
+    | sed -E 's/.*: *"([^"]*)"/\1/' || true)
 fi
 if [ -z "$latest" ]; then
   echo "check-framework-version: crates.io returned no version" >&2
@@ -52,5 +53,5 @@ if [ "$highest" = "$pinned" ]; then
   exit 0
 fi
 
-echo "newer laravel-rust release available: see the upgrade procedure in docs/INSTALLATION.md section 7"
+echo "newer laravel-rust release available: see the upgrade procedure in docs/INSTALLATION.md, section \"Upgrading the framework\""
 exit 1

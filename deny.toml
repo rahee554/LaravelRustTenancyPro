@@ -1,16 +1,34 @@
 # cargo-deny policy (PKG-QUALITY-001). Run: cargo deny check
+# Checked with `cargo deny --offline check` (cargo-deny 0.22.2) on the default feature set: all four
+# checks passed. Not checked: the advisory database was not refreshed (offline), and the `mysql`
+# feature tree was not separately checked, so run `cargo deny check` online before release.
+
 [advisories]
+# A yanked release was pulled by its author, usually for a bug or a security fault, so fail the build.
 yanked = "deny"
 
 [licenses]
+# Only trust license detection that is at least 90% sure, so a doubtful match is not silently allowed.
 confidence-threshold = 0.9
+# Permissive licenses only (no copyleft), so the crate can be published under MIT/Apache terms.
+# MIT and Apache-2.0: the Rust ecosystem default; most of the current tree uses them.
+# Apache-2.0 WITH LLVM-exception, BSD-3-Clause, ISC, Zlib: permissive and common in small crates;
+#   not used by the current tree but allowed so a routine dependency update does not break CI.
+# Unicode-3.0: used now by the icu_* crates (pulled in by idna) and unicode-ident.
+# Unicode-DFS-2016: older name of the same Unicode data license, kept for older crate releases;
+#   not used by the current tree.
 allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-3-Clause", "ISC", "Unicode-3.0", "Unicode-DFS-2016", "Zlib"]
 
 [bans]
+# Duplicate versions come from transitive dependencies we cannot fix, so warn instead of failing.
 multiple-versions = "warn"
+# A `*` version requirement lets any release in, which defeats a reproducible, reviewed build.
 wildcards = "deny"
 
 [sources]
+# Crates must come from a known registry, so a typo or a swapped source cannot inject code.
 unknown-registry = "deny"
+# Git dependencies are unpinned and unreviewed by the registry, so refuse them.
 unknown-git = "deny"
+# The only registry we trust is crates.io.
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]

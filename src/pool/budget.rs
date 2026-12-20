@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::connection::{ConnectionSink, tenant_connection_name};
+use super::connection::{ConnectionSink, connection_name_of};
 use super::lease::PoolLease;
 use super::limits::PoolLimits;
 use crate::tenant::{Tenant, TenantDatabase, TenantId};
@@ -170,7 +170,7 @@ impl PoolBudget {
             }
         }
 
-        let name = tenant_connection_name(&tenant.id);
+        let name = connection_name_of(&tenant.id);
         sink.register(&name, tenant, self.limits.max_connections());
         state.pools.insert(
             tenant.id.clone(),

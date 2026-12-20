@@ -5,6 +5,10 @@ fn id(s: &str) -> TenantId {
     TenantId::new(s).unwrap()
 }
 
+fn sc(s: &str) -> TenantScope {
+    crate::scope::scope_for_tests(s)
+}
+
 fn settings(from: &str, key: &str) -> TenantMailSettings {
     TenantMailSettings::new(
         Sender {
@@ -45,7 +49,7 @@ fn settings_debug_and_display_hide_the_key() {
     assert!(!debug.contains("re_super_secret_key"));
     let mut m = TenantMailers::default();
     m.set(id("a"), s.clone());
-    let all = format!("{m:?} {:#?}", m.resolve(&id("a"), mail()).unwrap());
+    let all = format!("{m:?} {:#?}", m.resolve(&sc("a"), mail()).unwrap());
     assert!(!all.contains("re_super_secret_key"));
     if let MailTransport::Resend { api_key, .. } = s.transport() {
         assert_eq!(format!("{api_key}"), "[redacted]");
@@ -63,7 +67,7 @@ fn send_as_uses_only_that_tenants_sender_and_key() {
     m.set(id("b"), settings("hello@b.test", "key-b"));
     let sink = Recorder::default();
 
-    m.send_as(&id("a"), mail(), &sink).unwrap();
+    m.send_as(&sc("a"), mail(), &sink).unwrap();
 
     let sent = sink.0.borrow();
     assert_eq!(sent.len(), 1);
@@ -76,7 +80,7 @@ fn send_as_uses_only_that_tenants_sender_and_key() {
     drop(sent);
 
     // B is unaffected: it still resolves to its own sender and key.
-    let b = m.resolve(&id("b"), mail()).unwrap();
+    let b = m.resolve(&sc("b"), mail()).unwrap();
     assert_eq!(b.sender.address, "hello@b.test");
     assert!(
         matches!(&b.transport, MailTransport::Resend { api_key, .. } if api_key.expose() == "key-b")
@@ -90,11 +94,11 @@ fn changing_one_tenant_leaves_the_other_alone() {
     m.set(id("b"), settings("hello@b.test", "key-b"));
     m.set(id("a"), settings("new@a.test", "key-a2"));
     assert_eq!(
-        m.resolve(&id("b"), mail()).unwrap().sender.address,
+        m.resolve(&sc("b"), mail()).unwrap().sender.address,
         "hello@b.test"
     );
     assert_eq!(
-        m.resolve(&id("a"), mail()).unwrap().sender.address,
+        m.resolve(&sc("a"), mail()).unwrap().sender.address,
         "new@a.test"
     );
 }
@@ -104,7 +108,7 @@ fn tenant_without_settings_fails_closed_and_sends_nothing() {
     let mut m = TenantMailers::new();
     m.set(id("a"), settings("hello@a.test", "key-a"));
     let sink = Recorder::default();
-    let err = m.send_as(&id("c"), mail(), &sink).unwrap_err();
+    let err = m.send_as(&sc("c"), mail(), &sink).unwrap_err();
     assert_eq!(err, MailError::NoSettings);
     assert!(sink.0.borrow().is_empty());
 }
@@ -189,12 +193,12 @@ fn failing_sink_returns_its_error_and_leaves_state_unchanged() {
     let mut m = TenantMailers::new();
     m.set(id("a"), settings("hello@a.test", "key-a"));
     let before = format!("{m:?}");
-    let err = m.send_as(&id("a"), mail(), &Failing).unwrap_err();
+    let err = m.send_as(&sc("a"), mail(), &Failing).unwrap_err();
     assert_eq!(err, MailError::DeliveryFailed);
     assert!(!err.to_string().contains("key-a"));
     assert_eq!(format!("{m:?}"), before);
     assert_eq!(
-        m.resolve(&id("a"), mail()).unwrap().sender.address,
+        m.resolve(&sc("a"), mail()).unwrap().sender.address,
         "hello@a.test"
     );
 }

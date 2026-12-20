@@ -31,16 +31,24 @@
 //!   another tenant or the central database.
 
 mod context;
+mod not_found;
 mod routing;
 
 #[cfg(feature = "laravel")]
 mod layer;
+#[cfg(feature = "laravel")]
+mod resolution;
 #[cfg(feature = "laravel")]
 mod settings;
 
 pub use context::TenantContext;
 #[cfg(feature = "laravel")]
 pub use layer::TenantConnection;
+#[cfg(feature = "laravel")]
+pub use not_found::not_found;
+pub use not_found::{NOT_FOUND_BODY, NOT_FOUND_CONTENT_TYPE, NOT_FOUND_HEADERS, NOT_FOUND_STATUS};
+#[cfg(feature = "laravel")]
+pub use resolution::{InitializeTenancy, ResolveRequestError, request_parts, resolve_request};
 pub use routing::{RoutingError, route};
 #[cfg(feature = "laravel")]
 pub use settings::{ConnectionSettings, HostError};

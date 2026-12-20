@@ -1,0 +1,198 @@
+//! The real [`ProcessRunner`]: spawns the tool directly, with no shell.
+//!
+//! The child is waited for on a dedicated OS thread, and the async caller awaits a hand-off, so
+//! an async worker is never blocked while `mysqldump` or `mysql` runs. This needs no runtime.
+
+use std::fs::{File, OpenOptions};
+use std::future::Future;
+use std::io::{ErrorKind, Read};
+use std::path::Path;
+use std::pin::Pin;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
+
+use crate::backend::BoxFuture;
+
+use super::{BackupError, ProcessRunner, ToolCommand, ToolIo, ToolOutput};
+
+const MAX_STDERR: usize = 500;
+const KEEP_STDERR: usize = 64 * 1024;
+const POLL: Duration = Duration::from_millis(25);
+
+/// How long a dump or restore may run before the child is killed.
+pub const TOOL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// Variables a tool would read for its target; the command sets what it needs and nothing else.
+const CLEARED_ENV: [&str; 4] = [
+    "MYSQL_PWD",
+    "MYSQL_HOST",
+    "MYSQL_TCP_PORT",
+    "MYSQL_UNIX_PORT",
+];
+
+/// Runs [`ToolCommand`]s as child processes, with a deadline of [`TOOL_TIMEOUT`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemRunner;
+
+/// Creates a new private file and returns its handle; fails if the name exists. The caller writes
+/// through this handle and never reopens the name, so a file swapped in later is never touched.
+pub(crate) fn claim_file(path: &Path) -> Result<File, BackupError> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true); // never overwrite; read to check the tail
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map_err(|e| match e.kind() {
+        ErrorKind::AlreadyExists => BackupError::AlreadyExists,
+        kind => BackupError::Io(kind.to_string()),
+    })
+}
+
+pub(crate) fn scrub(raw: &[u8], command: &ToolCommand) -> String {
+    let mut text = String::from_utf8_lossy(raw).into_owned();
+    for (_, secret) in &command.env {
+        if !secret.expose().is_empty() {
+            text = text.replace(secret.expose(), "[redacted]");
+        }
+    }
+    let text: String = text
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .collect();
+    text.trim().chars().take(MAX_STDERR).collect()
+}
+
+/// Drains the child's stderr so a full pipe never stalls it, keeping the first bytes.
+fn drain_stderr(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = pipe.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            let room = KEEP_STDERR.saturating_sub(kept.len());
+            kept.extend_from_slice(&buf[..n.min(room)]);
+        }
+        kept
+    })
+}
+
+/// Blocking: starts the child with `io` as its streams and polls it until it exits. Past
+/// `timeout`, or once `cancel` is set, the child is killed and reaped.
+pub(crate) fn run_blocking(
+    command: &ToolCommand,
+    io: ToolIo,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<ToolOutput, BackupError> {
+    let mut process = Command::new(&command.program);
+    process.args(&command.args);
+    for key in CLEARED_ENV {
+        process.env_remove(key);
+    }
+    for (key, value) in &command.env {
+        process.env(key, value.expose());
+    }
+    process.stdout(io.stdout.map_or_else(Stdio::null, Stdio::from));
+    process.stdin(io.stdin.map_or_else(Stdio::null, Stdio::from));
+    process.stderr(Stdio::piped());
+    let mut child = process.spawn().map_err(|e| match e.kind() {
+        ErrorKind::NotFound => BackupError::ToolMissing(command.program.clone()),
+        kind => BackupError::Io(kind.to_string()),
+    })?;
+    let stderr = child.stderr.take().map(drain_stderr);
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(BackupError::Io(e.kind().to_string()));
+            }
+        }
+        let cancelled = cancel.load(Ordering::Relaxed);
+        if cancelled || Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(if cancelled {
+                BackupError::Io("cancelled".to_owned())
+            } else {
+                BackupError::Timeout(timeout)
+            });
+        }
+        std::thread::sleep(POLL);
+    };
+    let raw = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
+    Ok(ToolOutput {
+        success: status.success(),
+        status: status.to_string(),
+        stderr: scrub(&raw, command),
+    })
+}
+
+type Slot = Arc<Mutex<(Option<Result<ToolOutput, BackupError>>, Option<Waker>)>>;
+
+struct Handoff(Slot, Arc<AtomicBool>);
+
+/// Dropping the future (the caller was cancelled) tells the worker to kill the child.
+impl Drop for Handoff {
+    fn drop(&mut self) {
+        self.1.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Future for Handoff {
+    type Output = Result<ToolOutput, BackupError>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut slot = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        match slot.0.take() {
+            Some(result) => Poll::Ready(result),
+            None => {
+                slot.1 = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+}
+
+impl ProcessRunner for SystemRunner {
+    fn run<'a>(
+        &'a self,
+        command: &'a ToolCommand,
+        io: ToolIo,
+    ) -> BoxFuture<'a, Result<ToolOutput, BackupError>> {
+        let command = command.clone();
+        let slot: Slot = Arc::new(Mutex::new((None, None)));
+        let worker = slot.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let spawned = std::thread::Builder::new()
+            .name("af-tenancy-tool".to_owned())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_blocking(&command, io, TOOL_TIMEOUT, &flag)
+                }))
+                .unwrap_or_else(|_| Err(BackupError::Io("tool thread panicked".to_owned())));
+                let mut slot = worker.lock().unwrap_or_else(|p| p.into_inner());
+                slot.0 = Some(result);
+                if let Some(waker) = slot.1.take() {
+                    waker.wake();
+                }
+            });
+        Box::pin(async move {
+            match spawned {
+                Ok(_) => Handoff(slot, cancel).await,
+                Err(e) => Err(BackupError::Io(e.kind().to_string())),
+            }
+        })
+    }
+}

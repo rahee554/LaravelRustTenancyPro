@@ -1,10 +1,16 @@
 //! Connection naming and the registration interface the budget calls.
 
+use crate::scope::TenantScope;
 use crate::tenant::{Tenant, TenantId};
 
 /// The connection name a tenant's queries run on, `tenant:<id>`. The id is validated
 /// (`[a-z0-9][a-z0-9_-]{0,63}`), so the name cannot collide across tenants.
-pub fn tenant_connection_name(tenant: &TenantId) -> String {
+pub fn tenant_connection_name(scope: &TenantScope) -> String {
+    connection_name_of(scope.tenant_id())
+}
+
+/// The same name for a tenant id the pool already holds from a resolved [`Tenant`].
+pub(crate) fn connection_name_of(tenant: &TenantId) -> String {
     format!("tenant:{}", tenant.as_str())
 }
 

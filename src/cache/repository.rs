@@ -126,9 +126,12 @@ mod integration {
     async fn tenants_are_isolated_through_a_real_framework_store() {
         in_app(async |backend| {
             let (a, b) = (tid("acme"), tid("globex"));
-            let cache_a = TenantCache::new(&backend, &a);
+            let cache_a = TenantCache::for_id(&backend, &a);
             cache_a.put("k", "A".into(), MINUTE).await.unwrap();
-            assert_eq!(TenantCache::new(&backend, &b).get("k").await.unwrap(), None);
+            assert_eq!(
+                TenantCache::for_id(&backend, &b).get("k").await.unwrap(),
+                None
+            );
             assert_eq!(cache_a.get("k").await.unwrap().as_deref(), Some("A"));
             cache_a.clear().await.unwrap();
             assert_eq!(cache_a.get("k").await.unwrap(), None);
@@ -149,7 +152,7 @@ mod integration {
                     backend.0.put(&key, &object, GENERATION_TTL).await.unwrap();
                 }
                 assert!(backend.get(&key).await.is_err(), "typed read must fail");
-                let cache = TenantCache::new(&backend, &a);
+                let cache = TenantCache::for_id(&backend, &a);
                 cache.put("k", "v".into(), MINUTE).await.unwrap();
                 assert_eq!(cache.get("k").await.unwrap().as_deref(), Some("v"));
                 let stored = backend.get(&key).await.unwrap().unwrap();

@@ -3,8 +3,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::scope::TenantScope;
 use crate::secret::Secret;
-use crate::tenant::TenantId;
 
 /// Default parent of per-tenant local roots, relative to the application base path.
 pub const DEFAULT_LOCAL_BASE: &str = "storage/tenants";
@@ -101,11 +101,12 @@ impl StorageSettings {
         })
     }
 
-    /// The local root for `tenant`, or `None` for S3 settings. The id was validated by
-    /// [`TenantId`] (`[a-z0-9][a-z0-9_-]{0,63}`), so it is a single plain path segment.
-    pub fn local_root(&self, tenant: &TenantId) -> Option<PathBuf> {
+    /// The local root for the scope's tenant, or `None` for S3 settings. The id was validated by
+    /// [`TenantId`](crate::tenant::TenantId) (`[a-z0-9][a-z0-9_-]{0,63}`), so it is a single plain
+    /// path segment.
+    pub fn local_root(&self, scope: &TenantScope) -> Option<PathBuf> {
         match self {
-            Self::Local { base } => Some(base.join(tenant.as_str())),
+            Self::Local { base } => Some(base.join(scope.tenant_id().as_str())),
             Self::S3 { .. } => None,
         }
     }

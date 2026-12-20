@@ -9,3 +9,6 @@ The decision log is `plan/DECISIONS.md` (D-001 to D-012, F-001). Each entry ther
 - D-010: host trust is the framework list plus the tenant resolver.
 - D-011: tenant identification is a runtime strategy.
 - D-012: one concern per file.
+- ADR-0004: tenant isolation scope (docs/DECISIONS/ADR-0004-tenant-isolation-scope.md).
+- ADR-0005: reserved for per-tenant database users (ISO-DBUSER-001), not yet written.
+- ADR-0006: database mode, default and dedicated (docs/DECISIONS/ADR-0006-database-mode.md).

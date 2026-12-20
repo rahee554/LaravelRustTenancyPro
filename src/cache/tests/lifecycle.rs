@@ -6,7 +6,7 @@ use super::*;
 fn clearing_twice_never_reuses_a_generation() {
     let store = Shared::default();
     let a = tid("acme");
-    let cache = TenantCache::new(&store, &a);
+    let cache = TenantCache::for_id(&store, &a);
     block_on(cache.put("k", "v".into(), MINUTE)).unwrap();
     let mut seen = vec![store.generation_of(&a).unwrap()];
     for _ in 0..3 {
@@ -21,7 +21,7 @@ fn clearing_twice_never_reuses_a_generation() {
 fn old_entries_stay_hidden_after_clear_and_after_the_generation_lapses() {
     let store = Shared::default();
     let a = tid("acme");
-    let cache = TenantCache::new(&store, &a);
+    let cache = TenantCache::for_id(&store, &a);
     let day = Duration::from_secs(24 * 60 * 60);
 
     // Clear case: the old entry is still physically live, yet unreadable.
@@ -58,7 +58,7 @@ fn losing_the_add_race_uses_the_winners_generation() {
     let key = generation_key(&a);
     store.on_next_add_start(move |s| s.set(&key, &planted, GENERATION_TTL));
 
-    let loser = TenantCache::new(&store, &a);
+    let loser = TenantCache::for_id(&store, &a);
     block_on(loser.put("k", "from-loser".into(), MINUTE)).unwrap();
 
     assert_eq!(store.generation_of(&a).as_deref(), Some(winner.as_str()));
@@ -66,7 +66,7 @@ fn losing_the_add_race_uses_the_winners_generation() {
     want.sort();
     assert_eq!(store.keys(), want);
     // Both callers see each other's writes.
-    let other = TenantCache::new(&store, &a);
+    let other = TenantCache::for_id(&store, &a);
     assert_eq!(
         block_on(other.get("k")).unwrap().as_deref(),
         Some("from-loser")
@@ -88,7 +88,7 @@ fn losing_the_add_race_when_the_winner_vanishes_still_gets_a_usable_token() {
     store.on_next_add_start(move |s| s.set(&start_key, &planted, GENERATION_TTL));
     store.on_next_add_end(move |s| s.evict(&end_key));
 
-    let cache = TenantCache::new(&store, &a);
+    let cache = TenantCache::for_id(&store, &a);
     block_on(cache.put("k", "v".into(), MINUTE)).unwrap();
 
     // The winner's token is gone; the loser used its own, never-used token.
@@ -113,7 +113,7 @@ fn a_malformed_stored_generation_is_replaced() {
     ] {
         let store = Shared::default();
         store.set(&generation_key(&a), bad, GENERATION_TTL);
-        let cache = TenantCache::new(&store, &a);
+        let cache = TenantCache::for_id(&store, &a);
         block_on(cache.put("k", "v".into(), MINUTE)).unwrap();
         let fresh = store.generation_of(&a).unwrap();
         assert_ne!(fresh, bad);
@@ -126,7 +126,7 @@ fn a_malformed_stored_generation_is_replaced() {
 fn old_entries_do_not_return_after_the_generation_is_evicted_and_cleared() {
     let store = Shared::default();
     let a = tid("acme");
-    let cache = TenantCache::new(&store, &a);
+    let cache = TenantCache::for_id(&store, &a);
     block_on(cache.put("k", "OLD".into(), MAX_TTL)).unwrap();
     let before = store.generation_of(&a).unwrap();
     store.evict(&generation_key(&a));

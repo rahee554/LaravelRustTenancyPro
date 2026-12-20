@@ -23,7 +23,7 @@ use super::guards::{CentralScopeGuard, TenantHostGuard};
 use super::{UniversalMarker, UniversalRule};
 use crate::domain::CentralDomains;
 use crate::middleware::{TenantConnection, TenantContext};
-use crate::pool::tenant_connection_name;
+use crate::pool::connection_name_of;
 
 /// Route-level tenancy for tenant-only groups. When the request already runs on its tenant's
 /// connection (the provider's `TenantConnection` in the `web` or `api` group holds the lease), it
@@ -37,7 +37,7 @@ impl Middleware for TenantScope {
         let entered = request.extension::<TenantContext>().is_some_and(|context| {
             // `default_connection_name` reads the `using_connection` override first
             // (`laravel-rust-database-0.3.0/src/db.rs:317-321`).
-            db::manager().default_connection_name() == tenant_connection_name(&context.tenant().id)
+            db::manager().default_connection_name() == connection_name_of(&context.tenant().id)
         });
         if entered {
             Ok(next.run(request).await)

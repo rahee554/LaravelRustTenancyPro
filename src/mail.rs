@@ -18,13 +18,14 @@
 //!   (`mail/drivers.rs:81`) registers a driver factory by name, not a tenant mailer at runtime. So
 //!   `mail::to(..).send(tenant_message(..))` goes out through the default mailer with the tenant's
 //!   `From`. Only a caller-implemented [`MailSink`] binds sender and transport together.
-//! * [`TenantMailers::resolve`] and [`TenantMailers::send_as`] take any `TenantId`: they do not
-//!   check that the tenant is active, and `TenantMailSettings::new` does not verify that the `From`
-//!   domain belongs to the tenant (ADR-0004 status and verified-sender checks are not done yet).
+//! * [`TenantMailers::resolve`] and [`TenantMailers::send_as`] take a [`TenantScope`], which exists only for an active
+//!   resolved tenant, so they cannot name a tenant by bare id. `TenantMailSettings::new` does not
+//!   verify that the `From` domain belongs to the tenant (ADR-0004 status and verified-sender checks are not done yet).
 
 use std::collections::HashMap;
 use std::fmt;
 
+use crate::scope::TenantScope;
 use crate::secret::Secret;
 use crate::tenant::TenantId;
 
@@ -194,7 +195,8 @@ impl TenantMailers {
     }
 
     /// Binds `message` to the tenant's own sender and transport.
-    pub fn resolve(&self, tenant: &TenantId, message: Outgoing) -> Result<Resolved, MailError> {
+    pub fn resolve(&self, scope: &TenantScope, message: Outgoing) -> Result<Resolved, MailError> {
+        let tenant = scope.tenant_id();
         let s = self.settings.get(tenant).ok_or(MailError::NoSettings)?;
         Ok(Resolved {
             tenant: tenant.clone(),
@@ -208,11 +210,11 @@ impl TenantMailers {
     /// text is dropped because it may echo a credential.
     pub fn send_as<S: MailSink>(
         &self,
-        tenant: &TenantId,
+        scope: &TenantScope,
         message: Outgoing,
         sink: &S,
     ) -> Result<(), MailError> {
-        let resolved = self.resolve(tenant, message)?;
+        let resolved = self.resolve(scope, message)?;
         sink.deliver(&resolved)
             .map_err(|_| MailError::DeliveryFailed)
     }

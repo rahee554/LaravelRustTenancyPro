@@ -1,13 +1,24 @@
 //! The tenant scope every tenant-owned operation takes (ISO-SCOPE-001).
 //!
-//! A [`TenantScope`] can only be made in three ways: from a resolved tenant that is active
-//! ([`TenantScope::for_tenant`]), from a lookup that may have found nothing
-//! ([`TenantScope::require`], which turns "nothing" into an error), or explicitly for the central
-//! database ([`TenantScope::central`]). There is no constructor that yields "no tenant" silently,
-//! and no `Default`, so code that forgets the scope does not compile instead of running unscoped.
+//! A [`TenantScope`] is proof that a request, job or command was resolved to one servable tenant.
+//! It can only be made from a [`TenantContext`], and a context is only made inside this crate by
+//! the resolution path (`resolve_request`, `restore_tenant`) from a tenant the loader returned.
+//! Request input never reaches a constructor: a client can name a tenant, but the name is looked up
+//! first. The loader the application passes to that path is a trusted root: it is the
+//! application's own tenant registry, and a loader that lies about a tenant's database can point
+//! it anywhere, with or without this crate. Everything downstream of the loader is checked (id
+//! match, servable status). There is no `Default`, no `Clone` and no constructor that takes a bare id or a
+//! [`Tenant`] directly, so code that forgets the scope does not compile instead of running
+//! unscoped.
+//!
+//! Tenant-owned operations take `&TenantScope` and read the id from it. The central database has
+//! its own type, [`CentralScope`], which cannot be passed where a [`TenantScope`] is required and
+//! whose constructor is private to the crate. A missing tenant is [`ScopeError::Missing`]; it never
+//! becomes the central scope.
 
 use std::fmt;
 
+use crate::middleware::TenantContext;
 use crate::tenant::{Tenant, TenantId, TenantStatus};
 
 /// Why a [`TenantScope`] could not be made.
@@ -37,44 +48,91 @@ impl fmt::Display for ScopeError {
 
 impl std::error::Error for ScopeError {}
 
-/// Which database a piece of work belongs to. Private variants: the only ways in are the
-/// constructors below.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Scope {
-    Tenant(TenantId),
-    Central,
-}
-
-/// Proof that work runs for one tenant, or explicitly for the central database.
+/// Proof that work runs for one resolved, active tenant.
 ///
-/// Tenant-owned operations take `&TenantScope`. The type has no unscoped variant and no `Default`.
+/// Tenant-owned operations take `&TenantScope`. The type has no unscoped variant, no `Default` and
+/// no `Clone`, and its field is private, so a scope cannot be copied out of the context it came
+/// from or built by hand. The only public way in is [`TenantScope::of`] or
+/// [`TenantScope::require`], from a [`TenantContext`] that the resolver made.
+///
+/// ```
+/// use af_multitenancy::scope::{ScopeError, TenantScope};
+///
+/// // A request that resolved to no tenant is an error, never an unscoped or central scope.
+/// assert_eq!(TenantScope::require(None), Err(ScopeError::Missing));
+/// ```
 ///
 /// An unscoped call does not build: the scope argument is required (E0061).
 ///
 /// ```compile_fail,E0061
-/// fn lookup(_scope: &af_multitenancy::scope::TenantScope) {}
-/// lookup();
+/// let mailers = af_multitenancy::mail::TenantMailers::new();
+/// let message: af_multitenancy::mail::Outgoing = todo!();
+/// let _ = mailers.resolve(message);
 /// ```
 ///
-/// There is no `Default`, so a scope cannot be made without a constructor (E0599).
+/// A bare tenant id is not a scope (E0308).
+///
+/// ```compile_fail,E0308
+/// let id = af_multitenancy::TenantId::new("acme").unwrap();
+/// let mailers = af_multitenancy::mail::TenantMailers::new();
+/// let message: af_multitenancy::mail::Outgoing = todo!();
+/// let _ = mailers.resolve(&id, message);
+/// ```
+///
+/// There is no `Default` (E0599).
 ///
 /// ```compile_fail,E0599
 /// let _ = af_multitenancy::scope::TenantScope::default();
 /// ```
 ///
-/// The field is private, so a scope cannot be built by hand (E0603 for the private type).
+/// There is no `Clone`, so a scope cannot be copied out of the context it came from (E0277).
 ///
-/// ```compile_fail,E0603
-/// let _ = af_multitenancy::scope::TenantScope(af_multitenancy::scope::Scope::Central);
+/// ```compile_fail,E0277
+/// fn must_be_clone<T: Clone>() {}
+/// must_be_clone::<af_multitenancy::scope::TenantScope>();
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TenantScope(Scope);
+///
+/// The field is private, so a scope cannot be built by hand (E0451).
+///
+/// ```compile_fail,E0451
+/// let id = af_multitenancy::TenantId::new("acme").unwrap();
+/// let _ = af_multitenancy::scope::TenantScope { id };
+/// ```
+///
+/// The field cannot be read from outside either (E0616).
+///
+/// ```compile_fail,E0616
+/// fn read(scope: &af_multitenancy::scope::TenantScope) {
+///     let _ = &scope.id;
+/// }
+/// ```
+#[derive(Debug, PartialEq, Eq)]
+pub struct TenantScope {
+    id: TenantId,
+}
 
 impl TenantScope {
-    /// The scope for a resolved tenant. Only an active tenant is served.
-    pub fn for_tenant(tenant: &Tenant) -> Result<Self, ScopeError> {
+    /// The scope for the tenant a context resolved to. Only an active tenant is served.
+    pub fn of(context: &TenantContext) -> Result<Self, ScopeError> {
+        Self::for_tenant(context.tenant())
+    }
+
+    /// The scope for a lookup that may have found no context, such as a request-extension read. A
+    /// missing context is an error, never the central scope.
+    pub fn require(context: Option<&TenantContext>) -> Result<Self, ScopeError> {
+        match context {
+            Some(context) => Self::of(context),
+            None => Err(ScopeError::Missing),
+        }
+    }
+
+    /// Crate-private: a bare [`Tenant`] is not proof of resolution, because its fields are public.
+    /// Only code that holds a registry- or loader-resolved tenant calls this.
+    pub(crate) fn for_tenant(tenant: &Tenant) -> Result<Self, ScopeError> {
         if tenant.status.is_servable() {
-            Ok(Self(Scope::Tenant(tenant.id.clone())))
+            Ok(Self {
+                id: tenant.id.clone(),
+            })
         } else {
             Err(ScopeError::NotServable {
                 id: tenant.id.clone(),
@@ -83,89 +141,37 @@ impl TenantScope {
         }
     }
 
-    /// The scope for a lookup that may have found no tenant. A missing tenant is an error, never
-    /// the central scope.
-    pub fn require(tenant: Option<&Tenant>) -> Result<Self, ScopeError> {
-        match tenant {
-            Some(tenant) => Self::for_tenant(tenant),
-            None => Err(ScopeError::Missing),
-        }
+    /// The tenant this scope belongs to.
+    pub fn tenant_id(&self) -> &TenantId {
+        &self.id
     }
+}
 
-    /// The central database, named explicitly. Use it only for work that is central by design
-    /// (the tenant registry, central migrations), never as a fallback.
-    pub fn central() -> Self {
-        Self(Scope::Central)
+/// The central database, named explicitly. A different type from [`TenantScope`], so central work
+/// cannot be passed to a tenant-owned operation and tenant work cannot silently become central.
+/// Its constructor is crate-private, so tenant request code cannot obtain it.
+///
+/// ```compile_fail,E0624
+/// let _ = af_multitenancy::scope::CentralScope::new();
+/// ```
+#[derive(Debug, PartialEq, Eq)]
+pub struct CentralScope(());
+
+impl CentralScope {
+    /// Reserved for code that is central by design (the tenant registry, central migrations).
+    #[allow(dead_code)]
+    pub(crate) fn new() -> Self {
+        Self(())
     }
+}
 
-    /// The tenant this scope belongs to, or `None` for the central scope.
-    pub fn tenant_id(&self) -> Option<&TenantId> {
-        match &self.0 {
-            Scope::Tenant(id) => Some(id),
-            Scope::Central => None,
-        }
-    }
-
-    /// Whether this is the central scope.
-    pub fn is_central(&self) -> bool {
-        matches!(self.0, Scope::Central)
+/// A scope for tests, from an id, without a resolver.
+#[cfg(test)]
+pub(crate) fn scope_for_tests(id: &str) -> TenantScope {
+    TenantScope {
+        id: TenantId::new(id).expect("valid id"),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::secret::Secret;
-    use crate::tenant::{DatabaseName, TenantDatabase};
-
-    fn tenant(id: &str, status: TenantStatus) -> Tenant {
-        Tenant {
-            id: TenantId::new(id).expect("valid id"),
-            status,
-            database: TenantDatabase {
-                host: "db.internal".to_owned(),
-                name: DatabaseName::new(format!("tenant_{id}")).expect("valid name"),
-                username: "u".to_owned(),
-                password: Secret::new("p"),
-            },
-        }
-    }
-
-    #[test]
-    fn an_active_tenant_gets_its_own_scope() {
-        let scope = TenantScope::for_tenant(&tenant("acme", TenantStatus::Active)).unwrap();
-        assert_eq!(scope.tenant_id().map(TenantId::as_str), Some("acme"));
-        assert!(!scope.is_central());
-    }
-
-    #[test]
-    fn a_missing_tenant_is_an_error_never_the_central_scope() {
-        assert_eq!(TenantScope::require(None), Err(ScopeError::Missing));
-    }
-
-    #[test]
-    fn every_non_active_tenant_is_refused() {
-        for status in [
-            TenantStatus::Inactive,
-            TenantStatus::Suspended,
-            TenantStatus::Blocked,
-        ] {
-            let err = TenantScope::require(Some(&tenant("acme", status))).unwrap_err();
-            assert!(matches!(err, ScopeError::NotServable { status: s, .. } if s == status));
-        }
-    }
-
-    #[test]
-    fn central_is_only_reached_by_name() {
-        let scope = TenantScope::central();
-        assert!(scope.is_central());
-        assert_eq!(scope.tenant_id(), None);
-    }
-
-    #[test]
-    fn a_tenant_scope_never_equals_the_central_scope() {
-        let tenant_scope =
-            TenantScope::require(Some(&tenant("acme", TenantStatus::Active))).unwrap();
-        assert_ne!(tenant_scope, TenantScope::central());
-    }
-}
+mod tests;

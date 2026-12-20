@@ -20,15 +20,15 @@ use laravel::container::Registrar;
 use laravel::http::{Middleware, Next, Request, Response};
 
 use super::{GuardAction, TENANT_KEY, guard_action};
-use crate::middleware::{RoutingError, TenantContext};
+use crate::middleware::{TenantContext, not_found};
 
 /// Middleware that drops a session created under another tenant, or under none.
 ///
 /// Put it after `StartSession` (the provider appends it to the `web` group, see `register`).
 /// For each request:
 ///
-/// - no [`TenantContext`]: refused with 404 before the handler runs. It never falls back to an
-///   unbound session;
+/// - no [`TenantContext`]: refused with the canonical not-found response before the handler runs.
+///   It never falls back to an unbound session;
 /// - the session's tenant id equals the request's tenant: the session is kept;
 /// - any other value, or none: the session is invalidated (attributes, id and CSRF token are
 ///   replaced), stamped with the current tenant, and the request continues as a guest.
@@ -38,8 +38,7 @@ pub struct TenantSessionGuard;
 impl Middleware for TenantSessionGuard {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
         let Some(context) = request.extension::<TenantContext>() else {
-            let missing = RoutingError::MissingTenant;
-            return Err(laravel::abort_with(missing.status(), missing.to_string()));
+            return Ok(not_found());
         };
         let current = &context.tenant().id;
         let session = request.session()?;

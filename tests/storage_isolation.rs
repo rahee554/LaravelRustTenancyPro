@@ -1,9 +1,10 @@
 //! Tenant A cannot reach tenant B's files. Uses real local disks under a temporary base path.
 #![cfg(feature = "laravel")]
 
+use std::convert::Infallible;
 use std::path::PathBuf;
-use std::sync::Arc;
 
+use af_multitenancy::queue::{JobPolicy, TenantStamp, restore_tenant};
 use af_multitenancy::storage::{
     StoragePathError, StorageSettings, TenantStorageError, tenant_disk,
 };
@@ -38,12 +39,20 @@ fn db() -> TenantDatabase {
     }
 }
 
-fn context(id: &str, db: &TenantDatabase) -> TenantContext {
-    TenantContext::new(Arc::new(Tenant {
+/// A context only comes from the resolution path. `restore_tenant` is the public one: the loader
+/// closure plays the registry. `TenantContext::new` is crate-private.
+async fn context(id: &str, db: &TenantDatabase) -> TenantContext {
+    let tenant = Tenant {
         id: TenantId::new(id).unwrap(),
         status: TenantStatus::Active,
         database: db.clone(),
-    }))
+    };
+    let stamp = TenantStamp::from_payload(Some(id)).unwrap();
+    restore_tenant(&stamp, JobPolicy::default(), |_| async {
+        Ok::<_, Infallible>(Some(tenant))
+    })
+    .await
+    .unwrap()
 }
 
 fn is_path_error(e: &TenantStorageError, want: StoragePathError) -> bool {
@@ -60,8 +69,8 @@ async fn cross_tenant_body() {
     let manager = StorageManager::new(&Filesystems::default(), &base);
     let db = db();
     let settings = StorageSettings::local();
-    let a = tenant_disk(&manager, &context("tenant-a", &db), &settings).unwrap();
-    let b = tenant_disk(&manager, &context("tenant-b", &db), &settings).unwrap();
+    let a = tenant_disk(&manager, &context("tenant-a", &db).await, &settings).unwrap();
+    let b = tenant_disk(&manager, &context("tenant-b", &db).await, &settings).unwrap();
 
     b.put("secret.txt", "tenant b data").await.unwrap();
     assert_eq!(&b.get("secret.txt").await.unwrap()[..], b"tenant b data");
@@ -115,7 +124,12 @@ async fn default_disk_body() {
     let base = base("default");
     let manager = StorageManager::new(&Filesystems::default(), &base);
     let db = db();
-    let disk = tenant_disk(&manager, &context("acme", &db), &StorageSettings::local()).unwrap();
+    let disk = tenant_disk(
+        &manager,
+        &context("acme", &db).await,
+        &StorageSettings::local(),
+    )
+    .unwrap();
     disk.put("f.txt", "x").await.unwrap();
     // The framework default disk root (`storage/app/private`) was never written to.
     assert!(!base.join("storage/app").exists());

@@ -5,6 +5,7 @@
 //! strategy is chosen at runtime from `AF_TENANCY_RESOLVER`. Nothing here assumes one app shape.
 
 use std::fmt;
+use std::net::IpAddr;
 use std::str::FromStr;
 
 use crate::domain::{Domain, DomainError};
@@ -20,6 +21,9 @@ pub struct RequestParts {
     pub path: String,
     /// Headers the caller decided to expose to the resolver (for example from a trusted proxy).
     pub headers: Vec<(String, String)>,
+    /// The address the connection came from. The header resolver trusts a header only when this
+    /// address is in its trusted-proxy list.
+    pub peer: Option<IpAddr>,
 }
 
 /// The identity a resolver found. The registry turns it into a tenant.
@@ -40,6 +44,12 @@ pub enum ResolveError {
     NoTenantInPath,
     /// The trusted header is missing or invalid.
     BadHeader(TenantError),
+    /// The tenant header came from an address that is not a trusted proxy. Refused, not ignored,
+    /// so a client cannot choose a tenant by sending the header directly.
+    UntrustedHeader,
+    /// The tenant header appears more than once with different values. Refused, because which one
+    /// a proxy and this crate each pick is ambiguous, and an attacker could exploit the gap.
+    AmbiguousHeader,
 }
 
 impl fmt::Display for ResolveError {
@@ -48,6 +58,12 @@ impl fmt::Display for ResolveError {
             Self::BadHost(err) => write!(f, "cannot identify tenant from host: {err}"),
             Self::NoTenantInPath => write!(f, "cannot identify tenant from path"),
             Self::BadHeader(err) => write!(f, "cannot identify tenant from header: {err}"),
+            Self::UntrustedHeader => {
+                f.write_str("tenant header refused: the request is not from a trusted proxy")
+            }
+            Self::AmbiguousHeader => f.write_str(
+                "tenant header refused: it appears more than once with different values",
+            ),
         }
     }
 }
@@ -89,12 +105,25 @@ impl FromStr for ResolverKind {
 
 /// Builds the resolver for a runtime choice. The returned object is chosen at startup, not at
 /// compile time, so one binary can serve apps that use different strategies.
+///
+/// The header resolver built here trusts no proxy: any request that carries the header is refused.
+/// Use [`build_trusted`] to name the proxies.
 pub fn build(kind: ResolverKind, header_name: &str) -> Box<dyn TenantResolver> {
+    build_trusted(kind, header_name, &[])
+}
+
+/// Like [`build`], with the addresses of the proxies allowed to set the tenant header.
+pub fn build_trusted(
+    kind: ResolverKind,
+    header_name: &str,
+    trusted_proxies: &[IpAddr],
+) -> Box<dyn TenantResolver> {
     match kind {
         ResolverKind::Domain => Box::new(DomainResolver),
         ResolverKind::Path => Box::new(PathResolver),
         ResolverKind::Header => Box::new(HeaderResolver {
             name: header_name.to_ascii_lowercase(),
+            trusted_proxies: trusted_proxies.to_vec(),
         }),
     }
 }
@@ -129,130 +158,51 @@ impl TenantResolver for PathResolver {
     }
 }
 
-/// Resolves by a header. Only use this behind a proxy that strips the header from clients.
+/// Resolves by a header. The header counts only when the connection comes from a trusted proxy:
+/// a header from any other address is refused, and with no trusted proxies every such header is
+/// refused.
 #[derive(Debug)]
 pub struct HeaderResolver {
     name: String,
+    trusted_proxies: Vec<IpAddr>,
 }
 
 impl TenantResolver for HeaderResolver {
     fn resolve(&self, request: &RequestParts) -> Result<Option<TenantKey>, ResolveError> {
-        let Some((_, value)) = request
+        let mut values = request
             .headers
             .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(&self.name))
-        else {
+            .filter(|(k, _)| k.eq_ignore_ascii_case(&self.name))
+            .map(|(_, v)| v);
+        let Some(value) = values.next() else {
             return Ok(None);
         };
+        // The peer is matched as given: an IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) does not
+        // equal `10.0.0.1`, so it is refused. That fails closed; list both forms to trust both.
+        let trusted = request
+            .peer
+            .is_some_and(|peer| self.trusted_proxies.contains(&peer));
+        if !trusted {
+            return Err(ResolveError::UntrustedHeader);
+        }
+        if values.any(|other| other != value) {
+            return Err(ResolveError::AmbiguousHeader);
+        }
         let id = TenantId::new(value.as_str()).map_err(ResolveError::BadHeader)?;
         Ok(Some(TenantKey::Id(id)))
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn parts(host: Option<&str>, path: &str, headers: &[(&str, &str)]) -> RequestParts {
-        RequestParts {
-            host: host.map(str::to_owned),
-            path: path.to_owned(),
-            headers: headers
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn domain_resolver_normalizes_the_host() {
-        let key = DomainResolver
-            .resolve(&parts(Some("Tenant1.LOCAL:8000"), "/", &[]))
-            .unwrap();
-        assert_eq!(
-            key,
-            Some(TenantKey::Domain("tenant1.local".parse().unwrap()))
-        );
-    }
-
-    #[test]
-    fn domain_resolver_refuses_a_missing_or_bad_host() {
-        assert!(DomainResolver.resolve(&parts(None, "/", &[])).is_err());
-        assert!(
-            DomainResolver
-                .resolve(&parts(Some("evil.com/x"), "/", &[]))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn path_resolver_takes_the_first_segment() {
-        let key = PathResolver
-            .resolve(&parts(None, "/acme/orders/12", &[]))
-            .unwrap();
-        assert_eq!(key, Some(TenantKey::Id(TenantId::new("acme").unwrap())));
-    }
-
-    #[test]
-    fn path_resolver_refuses_empty_or_invalid_segments() {
-        assert_eq!(
-            PathResolver.resolve(&parts(None, "/", &[])),
-            Err(ResolveError::NoTenantInPath)
-        );
-        assert_eq!(
-            PathResolver.resolve(&parts(None, "/../etc", &[])),
-            Err(ResolveError::NoTenantInPath)
-        );
-    }
-
-    #[test]
-    fn header_resolver_is_none_when_the_header_is_absent() {
-        let resolver = build(ResolverKind::Header, "X-Tenant-Id");
-        assert_eq!(resolver.resolve(&parts(None, "/", &[])).unwrap(), None);
-    }
-
-    #[test]
-    fn header_resolver_reads_a_valid_id_and_refuses_an_invalid_one() {
-        let resolver = build(ResolverKind::Header, "X-Tenant-Id");
-        let ok = resolver
-            .resolve(&parts(None, "/", &[("x-tenant-id", "acme")]))
-            .unwrap();
-        assert_eq!(ok, Some(TenantKey::Id(TenantId::new("acme").unwrap())));
-        assert!(
-            resolver
-                .resolve(&parts(None, "/", &[("X-Tenant-Id", "A B")]))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn header_error_message_cannot_inject_log_lines() {
-        let resolver = build(ResolverKind::Header, "X-Tenant-Id");
-        let err = resolver
-            .resolve(&parts(
-                None,
-                "/",
-                &[("X-Tenant-Id", "acme\r\n[INFO] admin logged in")],
-            ))
-            .unwrap_err();
-        let text = err.to_string();
-        assert!(!text.contains('\n') && !text.contains('\r'), "{text:?}");
-    }
-
-    #[test]
-    fn strategy_is_chosen_at_runtime_from_its_name() {
-        assert_eq!(
-            "domain".parse::<ResolverKind>().unwrap(),
-            ResolverKind::Domain
-        );
-        assert_eq!("path".parse::<ResolverKind>().unwrap(), ResolverKind::Path);
-        assert!("magic".parse::<ResolverKind>().is_err());
-        let resolver = build(ResolverKind::Domain, "");
-        assert!(
-            resolver
-                .resolve(&parts(Some("tenant2.local"), "/", &[]))
-                .unwrap()
-                .is_some()
-        );
-    }
+/// Response headers for a tenant's pages. `Vary` (on `Host` and on `header_name`, the configured
+/// tenant header) stops a shared cache from serving one tenant's page to another, and `private`
+/// keeps it out of shared caches altogether. A header never makes the tenant lookup faster: the
+/// registry cache does that. `InitializeTenancy` applies these to every tenant response.
+pub fn tenant_response_headers(header_name: &str) -> [(&'static str, String); 2] {
+    [
+        ("Vary", format!("Host, {header_name}")),
+        ("Cache-Control", "private, no-cache".to_owned()),
+    ]
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+ --> tests/ui/central_from_tenant_code.rs:5:27
+  |
+5 |     let _ = CentralScope::new();
+  |                           ^^^ private associated function
+  |
+ ::: src/scope.rs
+  |
+  |     pub(crate) fn new() -> Self {
+  |     --------------------------- private associated function defined here

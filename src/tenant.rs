@@ -155,6 +155,12 @@ pub struct TenantDatabase {
 }
 
 /// A tenant as the registry knows it: identity, status, and database location.
+///
+/// The fields are public so a loader can build the value it returns. A hand-built `Tenant` is not
+/// proof that the tenant was resolved: it cannot produce a [`TenantScope`](crate::scope::TenantScope),
+/// because `TenantScope::for_tenant` and `TenantContext::new` are crate-private. Only the
+/// resolution path (`resolve_request`, `restore_tenant`) wraps a loaded tenant in a context, and
+/// the loader passed to it is the application's trusted registry (see `crate::scope`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tenant {
     /// Stable id.
@@ -206,8 +212,7 @@ mod tests {
             TenantStatus::Blocked
         );
         for bad in [
-            "deleted", "Active", "ACTIVE", " active", "active ", "active
-", "",
+            "deleted", "Active", "ACTIVE", " active", "active ", "active\n", "",
         ] {
             assert_eq!(
                 bad.parse::<TenantStatus>(),

@@ -4,6 +4,7 @@ use std::fmt;
 use std::future::Future;
 
 use crate::middleware::TenantContext;
+use crate::scope::TenantScope;
 use crate::tenant::{Tenant, TenantId};
 
 /// The tenant id as stored in a job payload. With the `laravel` feature, `TenantConnection` writes
@@ -20,9 +21,9 @@ impl TenantStamp {
         Self(context.tenant().id.clone())
     }
 
-    /// Stamps a tenant id.
-    pub fn new(id: TenantId) -> Self {
-        Self(id)
+    /// Stamps the tenant of a scope.
+    pub fn new(scope: &TenantScope) -> Self {
+        Self(scope.tenant_id().clone())
     }
 
     /// Reads the stamp from the payload field. A missing, empty or malformed value is refused

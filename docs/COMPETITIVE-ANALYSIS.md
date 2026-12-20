@@ -64,13 +64,13 @@ Their README links to a full documentation site with pages for installation, eac
 - A known-limits page, stated plainly (we already have this in `docs/SECURITY.md` and the README status section; move it to a dedicated page).
 - A version-pairing table, which we have in `docs/INSTALLATION.md` and need to keep in step with releases.
 - A per-driver page for each database once drivers exist.
-- A security-review history page, copied from our ForgeLoop review records.
+- A security-review history page, copied from our AxonLoop review records.
 - A worked example app, which our roadmap already lists as planned.
 
-## Next steps (proposed, not yet recorded in ForgeLoop)
+## Next steps (proposed, not yet recorded in AxonLoop)
 
 1. Record ADR-0005 for database-enforced isolation, with the owner question on per-tenant database users.
-2. Add ForgeLoop tasks, through `fl.py project` only, for drivers (MySQL first), backup and deletion, and the compatibility matrix.
+2. Add AxonLoop tasks, through `fl.py project` only, for drivers (MySQL first), backup and deletion, and the compatibility matrix.
 3. Add the known-limits and security-history pages to the docs site.
 
 Nothing here has been pushed or published. Publishing to crates.io still needs owner authorization.

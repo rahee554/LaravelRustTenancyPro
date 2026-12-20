@@ -13,11 +13,14 @@ use laravel::storage::{Bytes, Contents, Disk, StorageManager};
 use super::path::{StoragePathError, validate_relative_path};
 use super::settings::StorageSettings;
 use crate::middleware::TenantContext;
+use crate::scope::{ScopeError, TenantScope};
 use crate::tenant::TenantId;
 
 /// Why a tenant storage call failed.
 #[derive(Debug)]
 pub enum TenantStorageError {
+    /// The context's tenant is not active, so it gets no disk.
+    Scope(ScopeError),
     /// The path was refused before any I/O.
     Path(StoragePathError),
     /// The disk could not be built from the tenant's settings.
@@ -29,6 +32,7 @@ pub enum TenantStorageError {
 impl fmt::Display for TenantStorageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Scope(e) => write!(f, "{e}"),
             Self::Path(e) => write!(f, "{e}"),
             Self::Build(e) => write!(f, "tenant disk could not be built: {e}"),
             Self::Disk(e) => write!(f, "{e}"),
@@ -68,11 +72,12 @@ pub fn tenant_disk(
     context: &TenantContext,
     settings: &StorageSettings,
 ) -> Result<TenantDisk, TenantStorageError> {
-    let tenant = context.tenant().id.clone();
+    let scope = TenantScope::of(context).map_err(TenantStorageError::Scope)?;
+    let tenant = scope.tenant_id().clone();
     let config: DiskConfig = match settings {
         StorageSettings::Local { .. } => {
             let root = settings
-                .local_root(&tenant)
+                .local_root(&scope)
                 .expect("local settings have a root");
             LocalDisk::new(root).into()
         }

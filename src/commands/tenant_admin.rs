@@ -1,0 +1,214 @@
+//! Console commands `tenant:create`, `tenant:list`, `tenant:show`, `tenant:drop` and
+//! `tenant:migrate-status`.
+//!
+//! The application registers a [`TenantAdmin`] with `Registrar::instance_as::<dyn TenantAdmin>`.
+//! Without one a command fails and writes nothing. `tenant:create` reads the database password
+//! from `--password-file` so it never appears in argv or the shell history.
+
+use laravel::console::{Console, clap};
+use laravel::container::{Inject, Registrar};
+
+use crate::backend::TenancyBackend;
+use crate::ops::admin::{
+    self, AdminError, TenantAdmin, create_tenant, drop_tenant, list_tenants, show_tenant,
+};
+use crate::secret::Secret;
+
+fn failure(err: AdminError) -> laravel::Error {
+    laravel::Error::msg(err.to_string())
+}
+
+/// The error plus a next-step line, only when the application port failed (a refusal needs none).
+/// The hint holds the tenant id and command names, never a credential.
+fn failure_with_hint(err: AdminError, hint: String) -> laravel::Error {
+    if matches!(err, AdminError::Backend(_)) {
+        laravel::Error::msg(format!(
+            "{err}
+{hint}"
+        ))
+    } else {
+        failure(err)
+    }
+}
+
+/// Register a tenant (status inactive) and provision its database.
+#[derive(clap::Parser)]
+#[command(name = "tenant:create")]
+struct TenantCreate {
+    /// The new tenant id: lowercase letters, digits, `_` and `-`.
+    id: String,
+    /// The tenant's first domain.
+    #[arg(long)]
+    domain: String,
+    /// The tenant's own database name. It must not be the central database.
+    #[arg(long)]
+    database: String,
+    /// Database host. Defaults to the application's.
+    #[arg(long)]
+    host: Option<String>,
+    /// Database user. Defaults to the application's.
+    #[arg(long)]
+    username: Option<String>,
+    /// File that holds the database password. It stays out of argv and the shell history.
+    #[arg(long)]
+    password_file: String,
+}
+
+fn read_password(path: &str) -> laravel::Result<Secret> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|_| laravel::Error::msg("cannot read the --password-file"))?;
+    let password = text.trim_end_matches(['\r', '\n']);
+    if password.is_empty() {
+        return Err(laravel::Error::msg("the --password-file is empty"));
+    }
+    Ok(Secret::new(password))
+}
+
+#[laravel::console::command]
+impl TenantCreate {
+    async fn handle(
+        self,
+        admin: Inject<dyn TenantAdmin>,
+        console: &mut Console,
+    ) -> laravel::Result<()> {
+        let password = read_password(&self.password_file)?;
+        let id = create_tenant(
+            &*admin,
+            &self.id,
+            &self.domain,
+            &self.database,
+            self.host,
+            self.username,
+            password,
+        )
+        .await
+        .map_err(|e| {
+            let hint = format!(
+                concat!(
+                    "Next: if a row for `{id}` was written it stays inactive; remove it with ",
+                    "`tenant:drop {id} --confirm={id}`, then run tenant:create again."
+                ),
+                id = self.id
+            );
+            failure_with_hint(e, hint)
+        })?;
+        console.line(format!("Created tenant: {id} (status inactive)"));
+        Ok(())
+    }
+}
+
+/// List every tenant. Read only.
+#[derive(clap::Parser)]
+#[command(name = "tenant:list")]
+struct TenantList {}
+
+#[laravel::console::command]
+impl TenantList {
+    async fn handle(
+        self,
+        admin: Inject<dyn TenantAdmin>,
+        console: &mut Console,
+    ) -> laravel::Result<()> {
+        for t in list_tenants(&*admin).await.map_err(failure)? {
+            console.line(format!(
+                "{}\t{}\t{}",
+                t.id,
+                admin::status_name(t.status),
+                t.domains.join(",")
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Show one tenant. Never prints credentials.
+#[derive(clap::Parser)]
+#[command(name = "tenant:show")]
+struct TenantShow {
+    /// The tenant id.
+    id: String,
+}
+
+#[laravel::console::command]
+impl TenantShow {
+    async fn handle(
+        self,
+        admin: Inject<dyn TenantAdmin>,
+        console: &mut Console,
+    ) -> laravel::Result<()> {
+        let tenant = show_tenant(&*admin, &self.id).await.map_err(failure)?;
+        for line in admin::summary_lines(&tenant) {
+            console.line(line);
+        }
+        Ok(())
+    }
+}
+
+/// Drop a tenant's database. Needs `--confirm=<tenant id>` and a non-active tenant.
+#[derive(clap::Parser)]
+#[command(name = "tenant:drop")]
+struct TenantDrop {
+    /// The tenant id.
+    id: String,
+    /// Must equal the tenant id exactly.
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+#[laravel::console::command]
+impl TenantDrop {
+    async fn handle(
+        self,
+        admin: Inject<dyn TenantAdmin>,
+        console: &mut Console,
+    ) -> laravel::Result<()> {
+        let id = drop_tenant(&*admin, &self.id, self.confirm.as_deref())
+            .await
+            .map_err(|e| {
+                let hint = format!(
+                    concat!("Next: rerun the same command, `tenant:drop {id} --confirm={id}`; it is safe ", "to repeat and finishes what remains."),
+                    id = self.id
+                );
+                failure_with_hint(e, hint)
+            })?;
+        console.line(format!("Dropped tenant: {id}"));
+        Ok(())
+    }
+}
+
+/// Report pending migrations and seeders per tenant. Read only.
+#[derive(clap::Parser)]
+#[command(name = "tenant:migrate-status")]
+struct TenantMigrateStatus {
+    /// Report only this tenant. Without it, every tenant.
+    id: Option<String>,
+}
+
+#[laravel::console::command]
+impl TenantMigrateStatus {
+    async fn handle(
+        self,
+        backend: Inject<dyn TenancyBackend>,
+        console: &mut Console,
+    ) -> laravel::Result<()> {
+        let entries = admin::migrate_status(&*backend, self.id.as_deref())
+            .await
+            .map_err(failure)?;
+        for entry in entries {
+            for line in entry.lines() {
+                console.line(line);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Registers the five tenant admin commands.
+pub fn register(app: &mut Registrar) {
+    app.commands()
+        .add::<TenantCreate>()
+        .add::<TenantList>()
+        .add::<TenantShow>()
+        .add::<TenantDrop>()
+        .add::<TenantMigrateStatus>();
+}

@@ -10,8 +10,11 @@ use crate::tenant::Tenant;
 pub struct TenantContext(Arc<Tenant>);
 
 impl TenantContext {
-    /// Wraps a resolved tenant.
-    pub fn new(tenant: Arc<Tenant>) -> Self {
+    /// Wraps a resolved tenant. Crate-private: only the resolution path (`resolve_request`,
+    /// `restore_tenant`) makes a context, so a [`Tenant`] becomes a
+    /// [`TenantScope`](crate::scope::TenantScope) only if the loader returned it. The loader is the
+    /// application's trusted registry (see `crate::scope`).
+    pub(crate) fn new(tenant: Arc<Tenant>) -> Self {
         Self(tenant)
     }
 

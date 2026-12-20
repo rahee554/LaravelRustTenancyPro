@@ -16,7 +16,7 @@ use laravel::foundation::ServiceProvider;
 use laravel::http::{IntoMiddleware, Middleware, MiddlewareGroup, Next, Request, Response};
 
 use crate::config::TenancyConfig;
-use crate::middleware::{RoutingError, TenantConnection};
+use crate::middleware::{TenantConnection, not_found};
 
 /// Registers tenancy configuration, commands and middleware, and checks the configuration when the
 /// application boots.
@@ -100,13 +100,12 @@ impl ServiceProvider for TenancyServiceProvider {
 }
 
 /// Front of the `web` and `api` groups when the provider has no HTTP tenancy: refuses every request
-/// with 404, before `StartSession` reads a session.
+/// with the canonical not-found response, before `StartSession` reads a session.
 #[derive(Clone, Copy, Debug)]
 struct NoHttpTenancy;
 
 impl Middleware for NoHttpTenancy {
     async fn handle(&self, _request: Request, _next: Next) -> laravel::Result<Response> {
-        let missing = RoutingError::MissingTenant;
-        Err(laravel::abort_with(missing.status(), missing.to_string()))
+        Ok(not_found())
     }
 }

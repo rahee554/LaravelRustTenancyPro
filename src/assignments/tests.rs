@@ -51,20 +51,20 @@ impl std::error::Error for Boom {}
 
 impl ModuleStore for MemStore {
     type Error = Boom;
-    async fn load(&self, tenant: &TenantId) -> Result<Vec<String>, Boom> {
+    async fn load(&self, tenant: &TenantScope) -> Result<Vec<String>, Boom> {
         if self.fail {
             return Err(Boom);
         }
         let rows = self.rows.lock().unwrap();
         Ok(rows
             .iter()
-            .filter(|r| r.0 == tenant.as_str())
+            .filter(|r| r.0 == tenant.tenant_id().as_str())
             .map(|r| r.1.clone())
             .collect())
     }
     async fn insert(
         &self,
-        tenant: &TenantId,
+        tenant: &TenantScope,
         modules: &[String],
         by: Option<&str>,
     ) -> Result<(), Boom> {
@@ -73,26 +73,33 @@ impl ModuleStore for MemStore {
         }
         let mut rows = self.rows.lock().unwrap();
         for m in modules {
-            if !rows.iter().any(|r| r.0 == tenant.as_str() && &r.1 == m) {
-                rows.push((tenant.as_str().into(), m.clone(), by.map(Into::into)));
+            if !rows
+                .iter()
+                .any(|r| r.0 == tenant.tenant_id().as_str() && &r.1 == m)
+            {
+                rows.push((
+                    tenant.tenant_id().as_str().into(),
+                    m.clone(),
+                    by.map(Into::into),
+                ));
             }
         }
         Ok(())
     }
-    async fn remove(&self, tenant: &TenantId, module: &str) -> Result<(), Boom> {
+    async fn remove(&self, tenant: &TenantScope, module: &str) -> Result<(), Boom> {
         if self.fail {
             return Err(Boom);
         }
         self.rows
             .lock()
             .unwrap()
-            .retain(|r| !(r.0 == tenant.as_str() && r.1 == module));
+            .retain(|r| !(r.0 == tenant.tenant_id().as_str() && r.1 == module));
         Ok(())
     }
 }
 
-fn tid(id: &str) -> TenantId {
-    TenantId::new(id).unwrap()
+fn tid(id: &str) -> TenantScope {
+    crate::scope::scope_for_tests(id)
 }
 
 fn keys(rows: &MemStore, tenant: &str) -> Vec<String> {

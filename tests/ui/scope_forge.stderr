@@ -1,0 +1,5 @@
+error[E0451]: field `id` of struct `TenantScope` is private
+ --> tests/ui/scope_forge.rs:7:27
+  |
+7 |     let _ = TenantScope { id };
+  |                           ^^ private field

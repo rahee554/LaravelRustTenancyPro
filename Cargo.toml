@@ -19,9 +19,12 @@ laravel-rust = { version = "0.3.0", default-features = false, optional = true }
 default = []
 laravel = ["dep:laravel-rust", "laravel-rust/database-mysql"]
 mysql = ["laravel"]
+# Lets the tests build the framework's Redis cache store (see src/cache/tests/redis.rs).
+redis = ["laravel", "laravel-rust/redis"]
 
 [lints.rust]
 unsafe_code = "forbid"
 
 [dev-dependencies]
 proptest = "1"
+trybuild = "1.0.127"

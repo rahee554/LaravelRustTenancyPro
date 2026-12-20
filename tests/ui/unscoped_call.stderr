@@ -1,0 +1,15 @@
+error[E0061]: this method takes 2 arguments but 1 argument was supplied
+  --> tests/ui/unscoped_call.rs:11:21
+   |
+11 |     let _ = mailers.resolve(message);
+   |                     ^^^^^^^ ------- argument #1 of type `&TenantScope` is missing
+   |
+note: method defined here
+  --> src/mail.rs
+   |
+   |     pub fn resolve(&self, scope: &TenantScope, message: Outgoing) -> Result<Resolved, MailError> {
+   |            ^^^^^^^
+help: provide the argument
+   |
+11 |     let _ = mailers.resolve(/* &TenantScope */, message);
+   |                             +++++++++++++++++++

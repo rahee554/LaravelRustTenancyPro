@@ -1,9 +1,16 @@
 # CI for af-multitenancy (PKG-QUALITY-001). Committed, not run against any remote until the owner
-# authorises it.
+# authorises it. This workflow has not been run or linted locally.
 name: ci
 
+# Least privilege: no job here needs to write to the repository.
+permissions:
+  contents: read
+
+# Push is limited to main so a pull request branch does not run twice (once for push, once for
+# the pull_request event).
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
@@ -11,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
+        # "1.99" is the MSRV and must match `rust-version` in Cargo.toml. Change both together.
         toolchain: ["1.99", stable]
     steps:
       - uses: actions/checkout@v4
@@ -22,13 +30,26 @@ jobs:
       - run: cargo clippy --all-targets --features mysql -- -D warnings
       - run: cargo test
       - run: cargo test --features mysql
+      # Compiles the live-Redis test (it stays ignored without a server).
+      - run: cargo clippy --all-targets --features redis -- -D warnings
 
   supply-chain:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # `check` with no list runs advisories, bans, licenses and sources (see deny.toml). The
+      # advisories check covers what `cargo audit` would, so cargo-audit is not run separately.
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
-      - run: cargo install cargo-audit --locked
-      - run: cargo audit
+
+  fuzz:
+    # cargo-fuzz needs a nightly toolchain (libFuzzer sanitizer flags), unlike the jobs above.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo install cargo-fuzz --locked
+      - run: cargo +nightly fuzz build host
+      # Short smoke run only; longer campaigns belong in a scheduled job.
+      - run: cargo +nightly fuzz run host -- -max_total_time=30

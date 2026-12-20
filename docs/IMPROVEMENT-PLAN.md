@@ -29,7 +29,7 @@ Our `Cargo.toml` pins `laravel-rust = "0.3.0"`, which is the latest stable relea
 4. **Compatibility matrix in CI** against every supported `laravel-rust` release. They support one exact version at a time.
 5. **Smaller source files.** Their `postgres_roles.rs` is 3,142 lines and `commands.rs` 2,528. Our D-012 limit is 300 lines per file.
 
-## ForgeLoop tasks to record (through `fl.py project` only, not yet added)
+## AxonLoop tasks to record (through `fl.py project` only, not yet added)
 
 - T-01 ADR-0005: per-tenant database user, with owner decision on defaults.
 - T-02 Tenant scope type that repositories require (fail closed by construction).

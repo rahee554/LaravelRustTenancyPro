@@ -66,8 +66,14 @@ fn run(raw: Option<&str>, policy: JobPolicy, ran: &Mutex<Vec<String>>) -> Result
 
 #[test]
 fn queue_names_derive_from_the_tenant_id_and_round_trip() {
-    assert_eq!(tenant_queue_name(&tid("acme-1")), "tenant-acme-1");
-    assert_ne!(tenant_queue_name(&tid("a")), tenant_queue_name(&tid("b")));
+    assert_eq!(
+        tenant_queue_name(&crate::scope::scope_for_tests("acme-1")),
+        "tenant-acme-1"
+    );
+    assert_ne!(
+        tenant_queue_name(&crate::scope::scope_for_tests("a")),
+        tenant_queue_name(&crate::scope::scope_for_tests("b"))
+    );
     assert_eq!(tenant_of_queue("tenant-acme-1"), Some(tid("acme-1")));
     assert_eq!(tenant_of_queue("default"), None);
     assert_eq!(tenant_of_queue("tenant-Bad Id"), None);
@@ -122,7 +128,7 @@ fn unknown_and_suspended_tenants_are_refused_per_policy() {
 
 #[test]
 fn a_loader_returning_another_tenant_is_refused() {
-    let stamp = TenantStamp::new(tid("a"));
+    let stamp = TenantStamp::new(&crate::scope::scope_for_tests("a"));
     let err = block_on(restore_tenant(&stamp, JobPolicy::default(), |_| async {
         Ok::<_, Infallible>(Some(tenant("b", TenantStatus::Active)))
     }))
@@ -132,7 +138,7 @@ fn a_loader_returning_another_tenant_is_refused() {
 
 #[test]
 fn a_failed_lookup_refuses_the_job() {
-    let stamp = TenantStamp::new(tid("a"));
+    let stamp = TenantStamp::new(&crate::scope::scope_for_tests("a"));
     let err = block_on(restore_tenant(&stamp, JobPolicy::default(), |_| async {
         Err::<Option<Tenant>, _>("db down")
     }))

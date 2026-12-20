@@ -1,0 +1,11 @@
+error[E0277]: the trait bound `TenantScope: Clone` is not satisfied
+ --> tests/ui/scope_clone.rs:7:21
+  |
+7 |     must_be_clone::<TenantScope>();
+  |                     ^^^^^^^^^^^ the trait `Clone` is not implemented for `TenantScope`
+  |
+note: required by a bound in `must_be_clone`
+ --> tests/ui/scope_clone.rs:3:21
+  |
+3 | fn must_be_clone<T: Clone>() {}
+  |                     ^^^^^ required by this bound in `must_be_clone`

@@ -5,6 +5,7 @@ use laravel::db::{self, DatabaseManager};
 use laravel::http::{Middleware, Next, Request, Response};
 
 use super::context::TenantContext;
+use super::not_found::not_found;
 use super::routing::{RoutingError, route};
 use super::settings::ConnectionSettings;
 use crate::config::TenancyConfig;
@@ -81,7 +82,7 @@ impl Middleware for TenantConnection {
         };
         let lease = match lease {
             Ok(lease) => lease,
-            Err(err) => return Err(abort(&err)),
+            Err(err) => return refuse(&err),
         };
         // Jobs dispatched from this request carry the tenant id the resolver put in the request
         // extensions (never raw input). Reached only with a servable tenant: `route` refused the rest.
@@ -104,6 +105,17 @@ fn abort(err: &RoutingError) -> laravel::Error {
     match err {
         RoutingError::Pool(_) => laravel::abort_with(err.status(), BUSY_MESSAGE),
         _ => laravel::abort_with(err.status(), err.to_string()),
+    }
+}
+
+/// The answer for a refused request. No tenant context and a tenant that is not servable get the
+/// canonical not-found response, the same bytes `InitializeTenancy` sends for an unknown host, so
+/// a client cannot tell a suspended tenant from a host nobody owns. The temporary (503) and
+/// configuration (500) failures stay framework errors.
+fn refuse(err: &RoutingError) -> laravel::Result<Response> {
+    match err {
+        RoutingError::MissingTenant | RoutingError::NotServable(_) => Ok(not_found()),
+        _ => Err(abort(err)),
     }
 }
 

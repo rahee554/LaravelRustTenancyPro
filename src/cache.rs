@@ -3,7 +3,8 @@
 //! The framework's cache is one global store. `Store` has only `get`, `put`, `add`, `increment`,
 //! `forget` and `flush`, and `flush` empties every prefix (the `Store` trait in
 //! `laravel-rust-cache-0.3.0/src/cache/store.rs`; `repository.rs:626`). The store cannot list or
-//! delete keys by prefix. So the namespace is built into the key, and clearing is done by generation.
+//! delete keys by prefix. So the namespace is built into the key, and clearing is done by
+//! generation.
 //!
 //! - **Namespace.** Every key a [`TenantCache`] touches is `tenant:<id>:g<generation>:<name>`.
 //!   A tenant id is `[a-z0-9_-]`, 64 bytes at most (`tenant.rs`, `TenantId::new`), so it never
@@ -11,7 +12,8 @@
 //!   generation is read from `tenant:<id>:gen` on every call.
 //! - **Clearing.** [`TenantCache::clear`] replaces that tenant's generation with a fresh,
 //!   never-used token. Every earlier key sits under an unknown token and cannot be read. No other
-//!   tenant's generation and no central key is touched, and no key listing or global `flush` is used.
+//!   tenant's generation and no central key is touched, and no key listing or global `flush` is
+//!   used.
 //! - **Never reused.** A missing generation (first use, expiry or eviction) is not generation 0.
 //!   An absent key is filled with a fresh unique token stored with add-if-absent. A present value
 //!   that is not a well-formed token (junk, or a non-string another process stored) is overwritten
@@ -30,6 +32,7 @@ use std::fmt;
 use std::future::Future;
 use std::time::Duration;
 
+use crate::scope::TenantScope;
 use crate::tenant::TenantId;
 
 mod generation;
@@ -134,8 +137,18 @@ fn namespaced_key(tenant: &TenantId, generation: &str, name: &str) -> String {
 }
 
 impl<'a, B: CacheBackend> TenantCache<'a, B> {
-    /// A cache scoped to `tenant`.
-    pub fn new(backend: &'a B, tenant: &'a TenantId) -> Self {
+    /// A cache scoped to the tenant `scope` belongs to. A scope exists only for a resolved,
+    /// servable tenant, so a cache cannot be built for a missing or suspended one.
+    pub fn new(backend: &'a B, scope: &'a TenantScope) -> Self {
+        Self {
+            backend,
+            tenant: scope.tenant_id(),
+        }
+    }
+
+    /// Test-only: a cache for a bare id, so tests need no resolved tenant.
+    #[cfg(test)]
+    pub(crate) fn for_id(backend: &'a B, tenant: &'a TenantId) -> Self {
         Self { backend, tenant }
     }
 

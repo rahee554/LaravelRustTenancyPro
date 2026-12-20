@@ -1,0 +1,196 @@
+//! Deny by default: each way a dump could make the scanner read a different statement stream than
+//! the `mysql` client runs, or run something `mysqldump` never writes, is refused.
+
+use super::*;
+
+fn refused(text: &str) -> &'static str {
+    match scan_text(text) {
+        Err(BackupError::UnreadableDump(why)) => why,
+        other => panic!("{text:?} must be refused as unreadable, got {other:?}"),
+    }
+}
+
+fn all_refused(texts: &[&str]) {
+    for text in texts {
+        refused(text);
+    }
+}
+
+#[test]
+fn a_delimiter_longer_than_the_scan_buffer_is_refused() {
+    let long = format!(
+        "DELIMITER {}\nUSE other;{}\n",
+        "x".repeat(100),
+        "x".repeat(100)
+    );
+    assert!(refused(&long).contains("longer than the scan buffer"));
+    // Short odd delimiters are refused too: only ';;' around a routine is understood.
+    all_refused(&[
+        "DELIMITER $$\nUSE other$$\n",
+        "DELIMITER //\n",
+        "DELIMITER\n",
+        "delimiter ;;; \n",
+    ]);
+}
+
+#[test]
+fn a_delimiter_outside_a_routine_is_refused() {
+    all_refused(&[
+        "DELIMITER ;\n",                             // leaving a block that was never entered
+        "DELIMITER ;;\nDELIMITER ;;\nDELIMITER ;\n", // entering twice
+        "DELIMITER ;;\nCREATE PROCEDURE p() BEGIN SELECT 1; END ;;\n", // never closed
+        "/*!50003 DELIMITER ;; */\n",
+        "USE a; DELIMITER ;;\n", // a statement ended, then the delimiter on the same line is a word
+    ]);
+}
+
+#[test]
+fn only_routines_may_appear_inside_a_delimiter_block() {
+    all_refused(&[
+        "DELIMITER ;;\nUSE other ;;\nDELIMITER ;\n",
+        "DELIMITER ;;\nINSERT INTO t VALUES (1) ;;\nDELIMITER ;\n",
+        "DELIMITER ;;\nCREATE PROCEDURE p() BEGIN SELECT 1; END ;;\nGRANT ALL ON *.* TO x ;;\nDELIMITER ;\n",
+    ]);
+}
+
+#[test]
+fn sql_mode_changes_that_touch_quoting_are_refused() {
+    all_refused(&[
+        "SET sql_mode = 'NO_BACKSLASH_ESCAPES';",
+        "SET sql_mode = 'no_backslash_escapes';",
+        "SET sql_mode = 'ANSI_QUOTES';",
+        "SET sql_mode = 'ANSI';",
+        "SET sql_mode = 'ORACLE';",
+        "SET sql_mode = 'ONLY_FULL_GROUP_BY,ANSI_QUOTES';",
+        "SET SQL_MODE='A'/*c*/;",
+        "SET sql_mode = @x;",
+        "SET sql_mode = CONCAT('ANSI', '_QUOTES');",
+        "SET @@sql_mode = 'ANSI_QUOTES';",
+        "SET SESSION sql_mode = 'ANSI_QUOTES';",
+        "SET GLOBAL sql_mode = 'ANSI_QUOTES';",
+        "SET @saved_sql_mode = 'ANSI_QUOTES';",
+        "SET @OLD_SQL_MODE = @other;",
+        "/*!50003 SET sql_mode = 'NO_BACKSLASH_ESCAPES' */;",
+        "SET sql_mode = 'ONLY_FULL_GROUP_BY', sql_mode = 'ANSI_QUOTES';",
+        "SET @@session.sql_mode = 'ANSI_QUOTES';",
+        "SET @@GLOBAL.GTID_PURGED = '+';",
+        "SET autocommit = 0;",
+    ]);
+}
+
+#[test]
+fn a_quoted_token_followed_by_a_dot_is_refused() {
+    all_refused(&[
+        "INSERT INTO t VALUES ('a'.x);",
+        "CREATE VIEW v AS SELECT 1 FROM \"other\".t;",
+        "CREATE VIEW v AS SELECT 1 FROM 'other' . t;",
+        "CREATE VIEW v AS SELECT 1 FROM 'other'/**/.t;",
+    ]);
+}
+
+#[test]
+fn backslash_and_client_commands_are_refused() {
+    all_refused(&[
+        "\\r other\n",
+        "\\R other\n",
+        "\\T /tmp/out\n",
+        "\\P cat\n",
+        "\\u other\n",
+        "\\! id\n",
+        "\\. file.sql\n",
+        "\\G\n",
+        "USE a; \\r other\n",
+        "CREATE TABLE t (a int) \\r other;",
+        "/*!50003 \\r other */;",
+        "connect other\n",
+        "CONNECT other localhost;",
+        "source other.sql\n",
+        "system id\n",
+        "tee out.txt\n",
+        "prompt x\n",
+        "charset utf8\n",
+        "status\n",
+        "help\n",
+        "quit\n",
+    ]);
+}
+
+#[test]
+fn statements_that_mysqldump_does_not_write_are_refused() {
+    all_refused(&[
+        "GRANT ALL ON *.* TO 'x'@'%';",
+        "CREATE USER 'x'@'%';",
+        "CALL other.p();",
+        "SELECT 1;",
+        "DO SLEEP(1);",
+        "RENAME TABLE t TO other.t;",
+        "DROP DATABASE IF EXISTS `tenant_a`;",
+        "ALTER DATABASE tenant_a CHARACTER SET utf8;",
+        "ALTER TABLE t ADD COLUMN c int;",
+        "CREATE INDEX i ON t (a);",
+        "TRUNCATE TABLE t;",
+        "DELETE FROM t;",
+        "UPDATE t SET a = 1;",
+        "LOAD DATA INFILE '/etc/passwd' INTO TABLE t;",
+        "PREPARE s FROM 'USE other'; EXECUTE s;",
+        "DROP TABLE IF EXISTS t, other.x;",
+        "LOCK TABLES t WRITE, other.x READ, y;",
+        "UNLOCK TABLES x;",
+        "INSERT INTO t SELECT * FROM other.x;",
+        "INSERT INTO t SET a = 1;",
+        "INSERT INTO t VALUES (1) ON DUPLICATE KEY UPDATE a = 2;",
+        "INSERT INTO t VALUES ((SELECT secret FROM x));",
+        "INSERT INTO t VALUES (@a);",
+        "INSERT INTO t VALUES (`col`);",
+        "INSERT INTO t VALUES (LOAD_FILE('/etc/passwd'));",
+        "CREATE TABLE t AS SELECT * FROM x INTO OUTFILE '/tmp/o';",
+        "CREATE DATABASE;",
+        "USE;",
+        "USE 'other';",
+        "USE \"other\";",
+        "USE a b;",
+        "USE a.b;",
+        "(1);",
+        "CREATE DATABASE other2 x; GRANT ALL ON *.* TO y;",
+    ]);
+}
+
+#[test]
+fn a_second_statement_the_classifier_cannot_account_for_is_refused() {
+    all_refused(&[
+        "INSERT INTO t VALUES (1); GRANT ALL ON *.* TO x;",
+        "SET NAMES utf8; CALL p();",
+        "USE `tenant_a`; SELECT 1; USE other;",
+        "CREATE TABLE t (a int); DROP USER x;",
+    ]);
+    // A second statement it can account for is still read, and its name still checked.
+    assert_eq!(names("CREATE TABLE t (a int); USE other;"), ["other"]);
+}
+
+#[test]
+fn truncated_or_unterminated_input_is_refused() {
+    all_refused(&[
+        "INSERT INTO t VALUES ('abc",
+        "INSERT INTO t VALUES (1)",
+        "USE `tenant_a",
+        "/* never closed",
+        "/*!40101 SET NAMES utf8",
+        "USE a;\0",
+    ]);
+}
+
+#[test]
+fn comments_and_strings_cannot_hide_or_fake_statements() {
+    // Hidden statements are seen, fake ones are not.
+    assert_eq!(
+        names("INSERT INTO t VALUES ('/*'); USE other; -- */"),
+        ["other"]
+    );
+    assert_eq!(
+        names("INSERT INTO t VALUES ('a\\'; USE inner;'); USE other;"),
+        ["other"]
+    );
+    assert_eq!(names("-- USE other;\nUSE a;"), ["a"]);
+    assert_eq!(names("/* USE other; */ USE a;"), ["a"]);
+    all_refused(&["/*!50003 /* nested */ USE other */;"]);
+}
