@@ -17,8 +17,8 @@ Nothing is marked done until it has a test. As of this commit, no command is don
 ## Installation and lifecycle
 | PHP command | Rust command | Status |
 |---|---|---|
-| tenancy-pro:install | tenancy:install | planned |
-| tenancy-pro:uninstall | tenancy:uninstall | planned |
+| tenancypro:install | tenancy:install | planned |
+| tenancypro:uninstall | tenancy:uninstall | planned |
 | tenant:create | tenant:create | planned |
 | tenant:delete | tenant:delete | planned |
 | tenant:list | tenant:list | planned |
@@ -27,7 +27,7 @@ Nothing is marked done until it has a test. As of this commit, no command is don
 | tenant:directories | tenant:directories | planned |
 | tenancy:create-test-tenants | tenancy:create-test-tenants | planned |
 | tenant:git:track | tenant:git:track | planned |
-| tenancy-pro:link-assets | tenancy:link-assets | planned |
+| tenancypro:link-assets | tenancy:link-assets | planned |
 | tenancy:validate-integrations | tenancy:validate-integrations | planned |
 | tenancy:migrate-scope | tenancy:migrate-scope | planned |
 
@@ -36,8 +36,8 @@ Nothing is marked done until it has a test. As of this commit, no command is don
 |---|---|---|
 | tenant:db | tenant:db | planned |
 | tenant:check-privileges | tenant:check-privileges | planned |
-| tenancy-pro:cleanup-orphaned | tenancy:cleanup-orphaned | planned |
-| tenancy-pro:debug-connection {domain} | tenancy:debug-connection {domain} | planned |
+| tenancypro:cleanup-orphaned | tenancy:cleanup-orphaned | planned |
+| tenancypro:debug-connection {domain} | tenancy:debug-connection {domain} | planned |
 | tenancy:fix-databases | tenancy:fix-databases | planned |
 | tenancy:test-connections | tenancy:test-connections | planned |
 | tenant:tinker | tenant:tinker | planned |
@@ -53,7 +53,7 @@ Nothing is marked done until it has a test. As of this commit, no command is don
 | tenancy:health | tenancy:health [--detailed] | planned |
 | tenancy:health-check | tenancy:health | planned (merged into tenancy:health) |
 | tenancy:diagnose-performance | tenancy:diagnose-performance | planned |
-| tenancy-pro:check-routes | tenancy:check-routes | planned |
+| tenancypro:check-routes | tenancy:check-routes | planned |
 | tenants:maintenance | tenants:maintenance | planned |
 
 ## Feature modules (PWA, SEO)

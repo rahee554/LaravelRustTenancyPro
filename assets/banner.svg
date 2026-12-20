@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" role="img" aria-labelledby="btitle bdesc">
-  <title id="btitle">tenancy-pro banner</title>
+  <title id="btitle">TenancyPro banner</title>
   <desc id="bdesc">Dark banner: one Laravel Rust application, three isolated tenant databases, tagline below the name.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -13,7 +13,7 @@
   </defs>
   <rect width="1200" height="400" fill="url(#bg)"/>
   <!-- Title block -->
-  <text x="80" y="170" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="78" font-weight="800" fill="#F9FAFB">tenancy-pro</text>
+  <text x="80" y="170" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="78" font-weight="800" fill="#F9FAFB">TenancyPro</text>
   <text x="82" y="222" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="30" font-weight="500" fill="#C7D2FE">Database-per-tenant multitenancy for Laravel Rust</text>
   <text x="82" y="268" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="24" font-weight="400" fill="#9CA3AF">One application. Many businesses. No shared data.</text>
   <rect x="82" y="302" width="180" height="6" rx="3" fill="url(#accent)"/>

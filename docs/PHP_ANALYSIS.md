@@ -1,4 +1,4 @@
-Written for: engineers implementing laravel-rust-tenancy-pro and reviewing PHP parity. Source: read-only review of `g:/Web Development/appRepositories/Packages/tenancy-pro` (not modified).
+Written for: engineers implementing laravel-rust-tenancy-pro and reviewing PHP parity. Source: read-only review of `g:/Web Development/appRepositories/Packages/TenancyPro` (not modified).
 
 # PHP reference analysis (artflow-studio/tenancy)
 

@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark-transparent.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/brand/logo-light-transparent.svg">
-    <img alt="tenancy-pro for Laravel Rust" src="assets/brand/logo-light-transparent.svg" width="560">
+    <img alt="TenancyPro for Laravel Rust" src="assets/brand/logo-light-transparent.svg" width="560">
   </picture>
 </p>
 

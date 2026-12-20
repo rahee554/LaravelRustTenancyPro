@@ -1,4 +1,4 @@
-# tenancy-pro — Tenant Gateway (Concept 10)
+# TenancyPro — Tenant Gateway (Concept 10)
 
 Brand kit for Laravel Rust. The original gateway brackets, three tenant servers and horizontal composition are retained. The original blue accents are replaced with a warm Rust-inspired orange; the Laravel accent uses #FF2D20.
 
@@ -33,7 +33,7 @@ Copy the required SVGs into your repository (for example `assets/brand/`), then 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark-transparent.svg">
   <source media="(prefers-color-scheme: light)" srcset="assets/brand/logo-light-transparent.svg">
-  <img alt="tenancy-pro — for Laravel Rust" src="assets/brand/logo-light-transparent.svg" width="560">
+  <img alt="TenancyPro — for Laravel Rust" src="assets/brand/logo-light-transparent.svg" width="560">
 </picture>
 ```
 

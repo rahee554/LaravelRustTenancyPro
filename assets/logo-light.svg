@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 120" width="480" height="120" role="img" aria-labelledby="light-title light-desc">
-  <title id="light-title">tenancy-pro for Laravel Rust (light background)</title>
+  <title id="light-title">TenancyPro for Laravel Rust (light background)</title>
   <desc id="light-desc">The same lockup for light pages: dark frame and dark wordmark.</desc>
   <defs>
     <linearGradient id="accent-l" x1="0" y1="0" x2="0" y2="1">
@@ -16,6 +16,6 @@
     <ellipse cx="48" cy="78" rx="24" ry="6" fill="#FFFFFF" fill-opacity="0.6"/>
     <path d="M24 78 V84 A24 6 0 0 0 72 84 V78 A24 6 0 0 1 24 78 Z" fill="#F9FAFB" fill-opacity="0.6"/>
   </g>
-  <text x="132" y="64" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="36" font-weight="700" letter-spacing="-0.5" fill="#111827">tenancy-pro</text>
+  <text x="132" y="64" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="36" font-weight="700" letter-spacing="-0.5" fill="#111827">TenancyPro</text>
   <text x="134" y="90" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#4338CA">for Laravel Rust</text>
 </svg>
