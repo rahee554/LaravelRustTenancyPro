@@ -6,9 +6,9 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use af_multitenancy::backend::{BackendError, BoxFuture};
-use af_multitenancy::ops::admin::{NewTenant, TenantAdmin, TenantSummary};
-use af_multitenancy::tenant::{DatabaseName, TenantId, TenantStatus};
+use laravel_rust_tenancy_pro::backend::{BackendError, BoxFuture};
+use laravel_rust_tenancy_pro::ops::admin::{NewTenant, TenantAdmin, TenantSummary};
+use laravel_rust_tenancy_pro::tenant::{DatabaseName, TenantId, TenantStatus};
 
 pub const CENTRAL: &str = "central_db";
 

@@ -31,7 +31,7 @@ cat > "$out/index.html" <<'EOF'
   <meta charset="utf-8">
   <meta http-equiv="refresh" content="0; url=docs/index.html">
   <link rel="canonical" href="docs/index.html">
-  <title>AF-MultiTenancy docs</title>
+  <title>tenancy-pro docs</title>
 </head>
 <body>
   <p>Redirecting to <a href="docs/index.html">the docs</a>.</p>

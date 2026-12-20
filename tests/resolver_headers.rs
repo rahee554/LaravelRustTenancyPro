@@ -1,8 +1,8 @@
 //! The tenant header is trusted only from a trusted proxy, and tenant responses carry
 //! headers that keep shared caches from mixing tenants.
 
-use af_multitenancy::TenantResolver;
-use af_multitenancy::{
+use laravel_rust_tenancy_pro::TenantResolver;
+use laravel_rust_tenancy_pro::{
     RequestParts, ResolveError, ResolverKind, TenantKey, build_trusted, tenant_response_headers,
 };
 
@@ -41,7 +41,7 @@ fn a_header_from_the_trusted_proxy_names_the_tenant() {
     assert_eq!(
         key,
         Some(TenantKey::Id(
-            af_multitenancy::TenantId::new("acme").unwrap()
+            laravel_rust_tenancy_pro::TenantId::new("acme").unwrap()
         ))
     );
 }
@@ -64,7 +64,7 @@ fn no_header_from_anyone_is_not_a_tenant() {
 
 #[test]
 fn the_default_build_trusts_no_proxy() {
-    let resolver = af_multitenancy::resolver::build(ResolverKind::Header, "X-Tenant-Id");
+    let resolver = laravel_rust_tenancy_pro::resolver::build(ResolverKind::Header, "X-Tenant-Id");
     assert_eq!(
         resolver.resolve(&request(Some(PROXY), Some("acme"))),
         Err(ResolveError::UntrustedHeader)
@@ -97,7 +97,7 @@ fn a_repeated_tenant_header_with_the_same_value_names_that_tenant() {
     assert_eq!(
         key,
         Some(TenantKey::Id(
-            af_multitenancy::TenantId::new("acme").unwrap()
+            laravel_rust_tenancy_pro::TenantId::new("acme").unwrap()
         ))
     );
 }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AF-MultiTenancy for Laravel Rust</title>
+  <title>tenancy-pro for Laravel Rust</title>
   <meta name="description" content="Database-per-tenant multitenancy for Laravel Rust. One application, many businesses, no shared data.">
   <link rel="icon" href="site/favicon/favicon.svg" type="image/svg+xml">
   <style>
@@ -39,7 +39,7 @@
 <body>
 
 <div class="hero">
-  <img src="../assets/brand/logo-dark-transparent.svg" alt="AF-MultiTenancy for Laravel Rust logo" width="420">
+  <img src="../assets/brand/logo-dark-transparent.svg" alt="tenancy-pro for Laravel Rust logo" width="420">
   <h1>Isolated multitenancy for Laravel Rust</h1>
   <p class="tagline">Database-per-tenant multitenancy for Laravel Rust. One application. Many businesses. No shared data.</p>
   <p class="sub">Each customer gets its own database and only the ERP modules it has bought.</p>
@@ -60,7 +60,7 @@
     <div class="card"><h3>Only the modules they bought</h3><p>A clothing store and an electronics shop run different migrations and see different routes.</p></div>
     <div class="card"><h3>Fails closed</h3><p>A request that matches no tenant is refused with a 404. The central database is never used silently.</p></div>
     <div class="card"><h3>Secrets stay secret</h3><p>Passwords are a <code>Secret</code>, always shown as <code>[redacted]</code>.</p></div>
-    <div class="card"><h3>Checked at boot</h3><p>Invalid <code>AF_TENANCY_*</code> settings stop the application before it serves a request.</p></div>
+    <div class="card"><h3>Checked at boot</h3><p>Invalid <code>TENANCY_PRO_*</code> settings stop the application before it serves a request.</p></div>
     <div class="card"><h3>Bounded by design</h3><p>Connection pools, caches and eviction all have hard limits, and leased pools are never evicted.</p></div>
   </div>
 </section>
@@ -68,10 +68,10 @@
 <section>
   <h2>Quick start</h2>
 <pre><code>[dependencies]
-af-multitenancy = { path = "../af-multitenancy", features = ["mysql"] }
+laravel-rust-tenancy-pro = { path = "../laravel-rust-tenancy-pro", features = ["mysql"] }
 
 // in your application's with_providers
-providers.add(af_multitenancy::TenancyServiceProvider::new());</code></pre>
+providers.add(laravel_rust_tenancy_pro::TenancyServiceProvider::new());</code></pre>
   <p>Tenant routes answer 404 until you add a resolver with <code>with_http</code>. The <a href="INSTALLATION.md">installation guide</a> covers the environment settings.</p>
 </section>
 
@@ -104,16 +104,16 @@ providers.add(af_multitenancy::TenancyServiceProvider::new());</code></pre>
   <h2>Configuration at a glance</h2>
   <table>
     <tr><th>Variable</th><th>Default</th><th>Meaning</th></tr>
-    <tr><td><code>AF_TENANCY_STRICT_MODE</code></td><td><code>true</code></td><td>no tenant means refused, never central</td></tr>
-    <tr><td><code>AF_TENANCY_POOL_MAX_CONNECTIONS</code></td><td><code>3</code></td><td>connections per tenant pool</td></tr>
-    <tr><td><code>AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS</code></td><td><code>300</code></td><td>connections across all tenant pools</td></tr>
-    <tr><td><code>AF_TENANCY_CACHE_TTL</code></td><td><code>300</code></td><td>seconds a tenant stays cached</td></tr>
+    <tr><td><code>TENANCY_PRO_STRICT_MODE</code></td><td><code>true</code></td><td>no tenant means refused, never central</td></tr>
+    <tr><td><code>TENANCY_PRO_POOL_MAX_CONNECTIONS</code></td><td><code>3</code></td><td>connections per tenant pool</td></tr>
+    <tr><td><code>TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS</code></td><td><code>300</code></td><td>connections across all tenant pools</td></tr>
+    <tr><td><code>TENANCY_PRO_CACHE_TTL</code></td><td><code>300</code></td><td>seconds a tenant stays cached</td></tr>
   </table>
   <p>The full list is in the <a href="INSTALLATION.md#3-configure-the-environment">installation guide</a>.</p>
 </section>
 
 <footer>
-  AF-MultiTenancy is MIT licensed. It is the Rust successor to the PHP package <code>artflow-studio/tenancy</code>.
+  tenancy-pro is MIT licensed. It is the Rust successor to the PHP package <code>artflow-studio/tenancy</code>.
 </footer>
 
 </body>

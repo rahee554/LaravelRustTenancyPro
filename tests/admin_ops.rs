@@ -3,11 +3,11 @@
 mod admin_common;
 
 use admin_common::*;
-use af_multitenancy::ops::admin::{
+use laravel_rust_tenancy_pro::ops::admin::{
     AdminError, create_tenant, drop_tenant, list_tenants, show_tenant, summary_lines,
 };
-use af_multitenancy::secret::Secret;
-use af_multitenancy::tenant::TenantStatus;
+use laravel_rust_tenancy_pro::secret::Secret;
+use laravel_rust_tenancy_pro::tenant::TenantStatus;
 
 fn block_on<F: std::future::Future>(f: F) -> F::Output {
     tokio_free_block_on(f)

@@ -2,9 +2,9 @@
 
 mod backup_common;
 
-use af_multitenancy::ops::backup::{BackupError, BackupSettings};
-use af_multitenancy::ops::restore::restore_tenant;
 use backup_common::*;
+use laravel_rust_tenancy_pro::ops::backup::{BackupError, BackupSettings};
+use laravel_rust_tenancy_pro::ops::restore::restore_tenant;
 
 /// Dumps the scanner must refuse outright are refused with `--force` too: force only skips the
 /// database-name comparison. Nothing reaches the client.

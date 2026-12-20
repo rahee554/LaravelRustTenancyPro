@@ -3,7 +3,7 @@
 //!
 //! Ignored by default. To run it, create an empty throw-away database and a login that owns it, put
 //! `mysqldump` and `mysql` on `PATH`, and run
-//! `AF_TENANCY_TEST_MYSQL_URL=mysql://user:password@host/database cargo test --features mysql --test backup_live -- --ignored`.
+//! `TENANCY_PRO_TEST_MYSQL_URL=mysql://user:password@host/database cargo test --features mysql --test backup_live -- --ignored`.
 //! The URL has no port (the tools are called with `--host` only). Never point it at real data:
 //! the test drops and recreates one table in that database.
 
@@ -12,12 +12,12 @@ mod backup_common;
 use std::collections::BTreeMap;
 use std::fs::File;
 
-use af_multitenancy::ops::backup::{
+use backup_common::*;
+use laravel_rust_tenancy_pro::ops::backup::{
     BackupSettings, ProcessRunner, SystemRunner, ToolIo, backup_tenant,
 };
-use af_multitenancy::ops::restore::{restore_command, restore_tenant};
-use af_multitenancy::{DatabaseName, Secret, TenantDatabase};
-use backup_common::*;
+use laravel_rust_tenancy_pro::ops::restore::{restore_command, restore_tenant};
+use laravel_rust_tenancy_pro::{DatabaseName, Secret, TenantDatabase};
 
 /// `mysql://user:password@host/database` into a tenant database.
 fn parse(url: &str) -> TenantDatabase {
@@ -60,9 +60,9 @@ fn query(
 #[test]
 #[ignore = "needs live MySQL"]
 fn backup_then_restore_round_trips_a_tenant_database() {
-    let Ok(url) = std::env::var("AF_TENANCY_TEST_MYSQL_URL") else {
+    let Ok(url) = std::env::var("TENANCY_PRO_TEST_MYSQL_URL") else {
         panic!(
-            "set AF_TENANCY_TEST_MYSQL_URL=mysql://user:password@host/database to run this test"
+            "set TENANCY_PRO_TEST_MYSQL_URL=mysql://user:password@host/database to run this test"
         );
     };
     let db = parse(&url);

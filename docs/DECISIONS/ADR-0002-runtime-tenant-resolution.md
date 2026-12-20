@@ -6,4 +6,4 @@ Context: applications identify tenants differently (domain, path, header, authen
 
 Decision: `TenantResolver` is a trait. `ResolverKind` picks one strategy at runtime. Host trust stays with the framework list plus the tenant resolver.
 
-Consequences: unknown or invalid input fails closed. No tenant falls back to the central database unless AF_TENANCY_ALLOW_CENTRAL_FALLBACK is set, and strict mode refuses that setting. Resolver tests in src/resolver.rs cover each strategy.
+Consequences: unknown or invalid input fails closed. No tenant falls back to the central database unless TENANCY_PRO_ALLOW_CENTRAL_FALLBACK is set, and strict mode refuses that setting. Resolver tests in src/resolver.rs cover each strategy.

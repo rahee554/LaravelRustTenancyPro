@@ -37,7 +37,7 @@ Each is an error that the caller maps to a refusal (the HTTP mapping is the midd
 |---|---|---|---|
 | R1 | Mode missing (`NULL`) | `MissingMode` | A missing mode cannot be told from a lost column; guessing `default` would put a dedicated tenant's requests in the shared database |
 | R2 | Mode is not exactly `default` or `dedicated` (case, spaces) | `UnknownMode` | Same strictness as `TenantStatus` |
-| R3 | `dedicated` with no database settings | `MissingDedicatedDatabase` | A dedicated tenant never falls back to the default database, with or without `AF_TENANCY_ALLOW_CENTRAL_FALLBACK` |
+| R3 | `dedicated` with no database settings | `MissingDedicatedDatabase` | A dedicated tenant never falls back to the default database, with or without `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` |
 | R4 | `default` that also carries database settings | `ConflictingDatabase` | Ambiguous: which one holds the data? |
 | R5 | `default`, but the operator configured no default connection | `DefaultModeRefused` | Default mode is opt-in. `DatabaseModePolicy` has no `Default` implementation, so it is never on by accident |
 | R6 | Default connection name not `[A-Za-z0-9_-]{1,64}` | `InvalidConnectionName` | The set has no `:`, so a default connection can never equal `tenant:<id>`, and the two modes can never share a connection name |
@@ -45,12 +45,12 @@ Each is an error that the caller maps to a refusal (the HTTP mapping is the midd
 A dedicated tenant resolves to its own connection under every policy. It never resolves to the default connection, because its connection name is built from its id (`tenant:<id>`) and the default name cannot contain `:` (R6).
 
 ### 4. Relation to the central fallback flag and strict mode
-`AF_TENANCY_ALLOW_CENTRAL_FALLBACK` (CLAUDE.md, ADR-0004 section 1) answers a different question: whether a request with **no resolved tenant** may use the central database. It stays refused in strict mode and has no runtime effect.
+`TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` (CLAUDE.md, ADR-0004 section 1) answers a different question: whether a request with **no resolved tenant** may use the central database. It stays refused in strict mode and has no runtime effect.
 
 Database mode answers: where does a **resolved** tenant's data live. The two do not interact:
 - The flag does not turn on default mode, and does not rescue R1 to R5.
 - Default mode does not make a missing or invalid tenant fall back to the central database. A request with no tenant is still refused. A default-mode tenant is a real tenant with a stored mode, resolved through the registry like any other.
-- Strict mode (`AF_TENANCY_STRICT_MODE`) does not refuse default mode, because it is explicit, stored and row-scoped. It keeps refusing the fallback flag.
+- Strict mode (`TENANCY_PRO_STRICT_MODE`) does not refuse default mode, because it is explicit, stored and row-scoped. It keeps refusing the fallback flag.
 
 ### 5. Shared database obligations
 `ConnectionTarget::Default` reports `requires_row_scope() == true`. For a default-mode tenant:
@@ -68,19 +68,19 @@ Implemented (this task): the `DatabaseMode`, `DefaultConnection`, `DatabaseModeP
 Not implemented (named so nobody assumes it):
 - `Tenant` still always carries a `TenantDatabase`, and the registry, `TenantConnection` middleware, `ConnectionSettings` and `PoolBudget` still treat every tenant as dedicated. A `default`-mode tenant cannot be loaded through the registry yet. That needs a breaking change to `Tenant` (a placement in place of `database`) across files outside this task: `src/middleware/*`, `src/pool/*`, and many tests.
 - The central `tenants` table has no `database_mode` column. A package migration (new, not an edit of an old one) is needed.
-- No config key for the default connection (planned `AF_TENANCY_DEFAULT_CONNECTION`) and no provider code that reads the framework's default connection name.
+- No config key for the default connection (planned `TENANCY_PRO_DEFAULT_CONNECTION`) and no provider code that reads the framework's default connection name.
 - Follow-up requirements from review: (1) bind the tenant id to its placement (carry the id inside the placement, or take a `&Tenant`/`&TenantScope`), because `resolve_target` takes them separately today and a caller could pair one tenant's id with another's database; (2) delete `impl From<&Tenant> for DatabasePlacement`, which infers `dedicated` and contradicts "stored, never inferred" once `Tenant` carries a placement; (3) make the pool use `dedicated_connection_name` instead of its own copy.
 - Row-level enforcement is the scope's job (ISO-SCOPE-001); this crate cannot prove an application's queries carry the filter.
 
 ## Owner decisions needed
 1. **Is default mode on by default?** Recommended: no. Off until the operator names a default connection (`DatabaseModePolicy::with_default`), so a deployment that wants database-per-tenant has nothing to turn off. The text above ("new tenants are created in `default` mode once enabled") follows this.
 2. **Adapters in default mode.** Database cache, sessions and locks are keyed per database today. For shared-database tenants they need a tenant key (a prefix or a column). Options: refuse default mode while those drivers are configured (strict check, recommended), or add per-tenant keys to each adapter.
-3. **Name of the column and the config key** (`tenants.database_mode`; `AF_TENANCY_DEFAULT_CONNECTION`).
+3. **Name of the column and the config key** (`tenants.database_mode`; `TENANCY_PRO_DEFAULT_CONNECTION`).
 
 ## Alternatives rejected
 - **Infer the mode from "has database settings".** A lost or `NULL` settings column would silently move a dedicated tenant into the shared database (the exact fallback R3 forbids).
 - **Make the default connection the fallback when a dedicated database is missing.** Cross-tenant reads on an operational error; violates fail-closed.
-- **Reuse `AF_TENANCY_ALLOW_CENTRAL_FALLBACK` to enable default mode.** The flag means "serve no-tenant requests from central", is refused in strict mode, and would make the safe default depend on an unrelated unsafe switch.
+- **Reuse `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` to enable default mode.** The flag means "serve no-tenant requests from central", is refused in strict mode, and would make the safe default depend on an unrelated unsafe switch.
 - **Add a `mode` field to `Tenant` now.** Breaks every struct literal of `Tenant` in files owned by other tasks at the same time. A follow-up task changes it once, with the middleware and pool.
 
 ## Evidence

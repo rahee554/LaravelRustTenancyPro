@@ -2,9 +2,9 @@
 
 mod backup_common;
 
-use af_multitenancy::ops::backup::{BackupError, BackupSettings};
-use af_multitenancy::ops::restore::restore_tenant;
 use backup_common::*;
+use laravel_rust_tenancy_pro::ops::backup::{BackupError, BackupSettings};
+use laravel_rust_tenancy_pro::ops::restore::restore_tenant;
 
 #[test]
 fn restore_refuses_another_tenants_dump_unless_forced() {

@@ -5,8 +5,8 @@ mod backup_common;
 
 use std::collections::BTreeMap;
 
-use af_multitenancy::ops::backup::{BackupError, BackupSettings, backup_tenant};
 use backup_common::*;
+use laravel_rust_tenancy_pro::ops::backup::{BackupError, BackupSettings, backup_tenant};
 
 #[test]
 fn backup_dumps_only_the_named_tenants_database_without_leaking_credentials() {
@@ -166,11 +166,11 @@ fn a_failed_dump_never_deletes_an_earlier_backup_with_the_same_name() {
 fn the_real_runner_reports_a_missing_tool_without_blocking_or_leaving_a_file() {
     let d = dir("system-runner");
     let mut settings = BackupSettings::new(&d);
-    settings.dump_program = "af-tenancy-no-such-dump-tool".to_owned();
+    settings.dump_program = "tenancy-pro-no-such-dump-tool".to_owned();
     let outcome = block_on(backup_tenant(
         &Backend(vec!["a"]),
         &connections(),
-        &af_multitenancy::ops::backup::SystemRunner,
+        &laravel_rust_tenancy_pro::ops::backup::SystemRunner,
         &settings,
         "a",
         9,

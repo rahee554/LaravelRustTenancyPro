@@ -5,13 +5,13 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::task::{Context, Poll, Waker};
 
-use af_multitenancy::queue::{JobPolicy, TenantStamp, restore_tenant};
-use af_multitenancy::scope::TenantScope;
-use af_multitenancy::site::{
+use laravel_rust_tenancy_pro::queue::{JobPolicy, TenantStamp, restore_tenant};
+use laravel_rust_tenancy_pro::scope::TenantScope;
+use laravel_rust_tenancy_pro::site::{
     MemorySiteSource, SiteError, SiteProfile, SiteResponse, serve_asset, serve_homepage,
 };
-use af_multitenancy::storage::StorageSettings;
-use af_multitenancy::{
+use laravel_rust_tenancy_pro::storage::StorageSettings;
+use laravel_rust_tenancy_pro::{
     DatabaseName, Secret, Tenant, TenantContext, TenantDatabase, TenantId, TenantStatus,
 };
 
@@ -170,7 +170,7 @@ fn oversized_asset_is_refused() {
     let dir = base.join("acme");
     std::fs::create_dir_all(&dir).unwrap();
     let f = std::fs::File::create(dir.join("big.png")).unwrap();
-    f.set_len(af_multitenancy::site::MAX_ASSET_BYTES + 1)
+    f.set_len(laravel_rust_tenancy_pro::site::MAX_ASSET_BYTES + 1)
         .unwrap();
     assert_eq!(
         serve_asset(&scope("acme"), &settings, "big.png"),

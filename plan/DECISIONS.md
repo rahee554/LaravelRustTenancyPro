@@ -1,6 +1,6 @@
 # Decisions
 
-Written for: engineers building and reviewing af-multitenancy.
+Written for: engineers building and reviewing laravel-rust-tenancy-pro.
 
 ## D-001 Use the framework's package migrations, one set per tenant
 Context: the Laravel Rust migrator (`laravel-rust-database` 0.3.0, `src/db/migrations.rs`) runs every registered migration
@@ -64,14 +64,14 @@ See D-001 notes. `laravel-rust` 0.3.0 fails to compile with `database` alone (E0
 
 ## D-011 Tenant identification is a runtime strategy, not one fixed rule
 Applications differ: some identify tenants by domain, some by path prefix, some by a header from a trusted proxy, some by the authenticated user.
-Decision: `TenantResolver` is a trait (`src/resolver.rs`). The strategy is chosen at startup from `AF_TENANCY_RESOLVER` (`domain`, `path`, `header`) and built as `Box<dyn TenantResolver>`, so one binary can serve different app shapes. Each strategy fails closed on malformed input.
+Decision: `TenantResolver` is a trait (`src/resolver.rs`). The strategy is chosen at startup from `TENANCY_PRO_RESOLVER` (`domain`, `path`, `header`) and built as `Box<dyn TenantResolver>`, so one binary can serve different app shapes. Each strategy fails closed on malformed input.
 The authenticated-user strategy needs the app's auth guard and is added with the auth integration, not in the core.
 
 ## D-012 One concern per file
 Files are split by concern. `src/domain/` is split into `error`, `value`, `normalize`, `central` and `tests`. Target: no source file over about 300 lines. A file that grows past that is split before more code is added.
 
 ## D-013 Tenant pools: full-allowance accounting, leases, LRU among idle pools
-Each process keeps one connection pool per tenant, bounded by `AF_TENANCY_POOL_MAX_CONNECTIONS` (per pool), `AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS` (total) and `AF_TENANCY_MAX_ACTIVE_POOLS` (count).
+Each process keeps one connection pool per tenant, bounded by `TENANCY_PRO_POOL_MAX_CONNECTIONS` (per pool), `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` (total) and `TENANCY_PRO_MAX_ACTIVE_POOLS` (count).
 Decision: capacity is `min(max active pools, total / per-pool)`. A registered pool is counted at its full per-pool allowance even when idle, so the budget is a conservative bound on registered pools. A pool with an active lease is never evicted. When every pool is leased, a new tenant is refused with 503. Eviction removes the least recently used idle pool. `evict` drops an idle pool explicitly; it returns `false` when the pool is leased or not open, and the caller must retry while leased.
 `acquire` compares the tenant's database settings (host, database, user, password) with those the pool was registered with. If they differ and the pool is idle, the old pool is unregistered and the new settings are registered again under the budget lock. If they differ and the pool is leased, `acquire` returns `PoolError::SettingsChanged`, which the middleware answers with 503 until the leases are released; the old pool stays meanwhile. Settings that cannot be turned into a connection (a malformed host or port) are refused with 500 before any pool is registered.
 Consequence: an evicted pool that still has checked-out connections can keep them open until they are returned, so the physical total can briefly exceed the budget. A lease covers only the handler future. Work spawned with `tokio::spawn`, or a response body read after the handler returns, holds no lease, so its pool can be evicted or replaced under it (see B-3 in `docs/ARCHITECTURE.md`).
@@ -80,7 +80,7 @@ Status: implemented in `src/pool/` and `src/middleware/` (`TenantConnection`, fe
 
 ## ARCH-002 decision record
 Decisions 1-7 were recorded with `fl.py project decision "<text>" --task ARCH-002 --by agent --topic isolation-scope`:
-1. Tenant context is one hidden context marker (`af_tenancy.tenant_id`) plus a logged `tenant` tag; every tenant resource adapter fails closed when the marker is missing, and `AF_TENANCY_ALLOW_CENTRAL_FALLBACK` never relaxes this.
+1. Tenant context is one hidden context marker (`tenancy_pro.tenant_id`) plus a logged `tenant` tag; every tenant resource adapter fails closed when the marker is missing, and `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` never relaxes this.
 2. Queue: one central queue on an explicitly named central connection; tenant jobs declare a `TenantJob` middleware that re-enters the tenant scope from the hidden marker and fails the job when the marker or tenant is missing; tenant jobs carry keys not models and guard `failed`.
 3. API and web routes: tenancy middleware is prepended to the `api` and `web` groups; no tenant means 404; routes outside both groups are central-only.
 4. Cache and sessions: `database` store and driver with no fixed connection, so data lives in the tenant DB; a Redis cache only through a `tenant`-prefixed store; strict mode refuses shared stores and `SESSION_DOMAIN`; a session guard binds each session to its tenant.

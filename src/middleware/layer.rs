@@ -48,7 +48,7 @@ impl TenantConnection {
         Self { pools, settings }
     }
 
-    /// Builds the budget and timeouts from `AF_TENANCY_POOL_*` / `AF_TENANCY_MAX_ACTIVE_POOLS`.
+    /// Builds the budget and timeouts from `TENANCY_PRO_POOL_*` / `TENANCY_PRO_MAX_ACTIVE_POOLS`.
     pub fn from_config(config: &TenancyConfig) -> Result<Self, PoolLimitsError> {
         Ok(Self::new(
             PoolBudget::new(PoolLimits::from_config(config)?),

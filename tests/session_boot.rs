@@ -4,11 +4,11 @@
 
 use std::time::Duration;
 
-use af_multitenancy::TenancyServiceProvider;
 use laravel::Application;
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::session::{Identity, SessionStore, Write};
+use laravel_rust_tenancy_pro::TenancyServiceProvider;
 
 /// Boots with exactly `envs` on top of the process environment. No session driver is preset, so
 /// an empty list boots with the framework default (`cookie`).
@@ -132,7 +132,7 @@ async fn database_driver_on_the_tenant_connection_boots() {
 #[laravel::test]
 async fn without_strict_mode_session_findings_do_not_stop_the_boot() {
     boot_with(&[
-        ("AF_TENANCY_STRICT_MODE", "false"),
+        ("TENANCY_PRO_STRICT_MODE", "false"),
         ("SESSION_DRIVER", "cookie"),
         ("SESSION_DOMAIN", ".example.test"),
     ])

@@ -8,25 +8,25 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use af_multitenancy::backend::{BackendResult, BoxFuture};
-use af_multitenancy::middleware::{
+use laravel::Application;
+use laravel::testing::{MakesHttpRequests, TestResponse};
+use laravel::time::ExactDuration;
+use laravel_rust_tenancy_pro::backend::{BackendResult, BoxFuture};
+use laravel_rust_tenancy_pro::middleware::{
     InitializeTenancy, NOT_FOUND_BODY, NOT_FOUND_CONTENT_TYPE, NOT_FOUND_HEADERS,
 };
-use af_multitenancy::plan::Target;
-use af_multitenancy::queue::TenantLoader;
-use af_multitenancy::scope::TenantScope;
-use af_multitenancy::site::{
+use laravel_rust_tenancy_pro::plan::Target;
+use laravel_rust_tenancy_pro::queue::TenantLoader;
+use laravel_rust_tenancy_pro::scope::TenantScope;
+use laravel_rust_tenancy_pro::site::{
     FileSiteSource, MemorySiteSource, SiteProfile, SiteRoutes, SiteSource, site_routes,
 };
-use af_multitenancy::storage::StorageSettings;
-use af_multitenancy::{
+use laravel_rust_tenancy_pro::storage::StorageSettings;
+use laravel_rust_tenancy_pro::{
     BackendError, CentralDomains, ConnectionSettings, DatabaseName, Domain, PoolBudget, PoolLimits,
     ResolverKind, Secret, TenancyBackend, Tenant, TenantConnection, TenantDatabase, TenantId,
     TenantStatus, build,
 };
-use laravel::Application;
-use laravel::testing::{MakesHttpRequests, TestResponse};
-use laravel::time::ExactDuration;
 
 const TENANT_HEADER: &str = "X-Tenant-Id";
 const CENTRAL: &str = "admin.example.com";

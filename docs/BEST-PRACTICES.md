@@ -1,14 +1,14 @@
 # Best practices
 
-Practices for running af-multitenancy, each tied to code in this crate or to the laravel-rust 0.3.0 source.
+Practices for running laravel-rust-tenancy-pro, each tied to code in this crate or to the laravel-rust 0.3.0 source.
 References are `file:line` and were read for this document. Framework paths are relative to
 `laravel-rust-*-0.3.0` in the Cargo registry.
 
 ## 1. Size tenant pools from the connection budget
 
-- Three limits apply: connections per tenant pool (`AF_TENANCY_POOL_MAX_CONNECTIONS`, default 3),
-  connections across all tenant pools (`AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS`, default 300) and tenant pools
-  open at once (`AF_TENANCY_MAX_ACTIVE_POOLS`, default 100). `src/config.rs:28-38`.
+- Three limits apply: connections per tenant pool (`TENANCY_PRO_POOL_MAX_CONNECTIONS`, default 3),
+  connections across all tenant pools (`TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS`, default 300) and tenant pools
+  open at once (`TENANCY_PRO_MAX_ACTIVE_POOLS`, default 100). `src/config.rs:28-38`.
 - Capacity is `min(max_active_pools, max_total_connections / max_connections)`. `src/pool/limits.rs:90-93`.
   With the defaults that is `min(100, 300 / 3)` = 100 pools.
 - Keep the total at or below what the MySQL server allows (`max_connections` on the server, minus central and
@@ -22,7 +22,7 @@ References are `file:line` and were read for this document. Framework paths are 
   response body read after the handler returns. D-013, "Consequence".
 - Boot refuses bad values: zero per pool, total below one pool, zero active pools. `src/config.rs:70-80`.
   `PoolLimits::new` applies the same checks when limits are built by hand (`src/pool/limits.rs:42-52`).
-- Set `AF_TENANCY_POOL_ACQUIRE_TIMEOUT` (default 10 s) and `AF_TENANCY_POOL_IDLE_TIMEOUT` (default 300 s)
+- Set `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT` (default 10 s) and `TENANCY_PRO_POOL_IDLE_TIMEOUT` (default 300 s)
   to match your traffic. `src/config.rs:41,45`.
 
 ## 2. Keep tenant identification fail-closed
@@ -31,7 +31,7 @@ References are `file:line` and were read for this document. Framework paths are 
   `route` takes the context as an `Option` and has no central-connection branch, so there is nothing to fall
   back to. `src/middleware/routing.rs:53-58`, status mapping at `:43`.
 - A tenant whose status is not servable is refused with 404 as well. `src/middleware/routing.rs:59-61`.
-- `AF_TENANCY_STRICT_MODE` defaults to true. `AF_TENANCY_ALLOW_CENTRAL_FALLBACK` defaults to false, and
+- `TENANCY_PRO_STRICT_MODE` defaults to true. `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` defaults to false, and
   boot validation refuses `ALLOW_CENTRAL_FALLBACK=true` while strict mode is on. `src/config.rs:17-22`,
   `:65-69`. Leave both at their defaults in production.
 - Finding: in the source read for this document, `allow_central_fallback` is read only in `src/config.rs`
@@ -40,7 +40,7 @@ References are `file:line` and were read for this document. Framework paths are 
 - Tenant resolution is a runtime strategy chosen at startup (D-011 in `plan/DECISIONS.md`; `ResolverKind`
   in `src/resolver.rs`). Use the header strategy only behind a proxy that strips the header from client
   requests.
-- Unknown hosts are remembered for `AF_TENANCY_NEGATIVE_CACHE_TTL` (default 60 s) so they do not hit the
+- Unknown hosts are remembered for `TENANCY_PRO_NEGATIVE_CACHE_TTL` (default 60 s) so they do not hit the
   database on every request. `src/config.rs:52-54`.
 
 ## 3. Wrap credentials in `Secret`

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use af_multitenancy::{DatabaseName, Secret, Tenant, TenantContext, TenantDatabase, TenantId, TenantStatus};
+use laravel_rust_tenancy_pro::{DatabaseName, Secret, Tenant, TenantContext, TenantDatabase, TenantId, TenantStatus};
 
 fn main() {
     let tenant = Tenant {

@@ -5,5 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-af-multitenancy = { path = "../..", features = ["mysql"] }
+laravel-rust-tenancy-pro = { path = "../..", features = ["mysql"] }
 laravel-rust = { version = "0.3.0", default-features = false, features = ["database-mysql"] }

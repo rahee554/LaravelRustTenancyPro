@@ -1,7 +1,7 @@
 //! Console commands `tenant:backup` and `tenant:restore`.
 //!
-//! The backup directory comes from `AF_TENANCY_BACKUP_DIR`, which is required: without it the
-//! commands fail and touch nothing. `AF_TENANCY_MYSQLDUMP` and `AF_TENANCY_MYSQL` override the
+//! The backup directory comes from `TENANCY_PRO_BACKUP_DIR`, which is required: without it the
+//! commands fail and touch nothing. `TENANCY_PRO_MYSQLDUMP` and `TENANCY_PRO_MYSQL` override the
 //! tool paths. The application registers a [`TenantConnections`] with
 //! `Registrar::instance_as::<dyn TenantConnections>`; [`register`] adds the real
 //! [`SystemRunner`] as the default [`ProcessRunner`], and a later `instance_as` replaces it.
@@ -23,15 +23,15 @@ fn failure(err: BackupError) -> laravel::Error {
 }
 
 fn settings() -> laravel::Result<BackupSettings> {
-    let dir = std::env::var("AF_TENANCY_BACKUP_DIR")
+    let dir = std::env::var("TENANCY_PRO_BACKUP_DIR")
         .ok()
         .filter(|dir| !dir.trim().is_empty())
-        .ok_or_else(|| laravel::Error::msg("AF_TENANCY_BACKUP_DIR is not set"))?;
+        .ok_or_else(|| laravel::Error::msg("TENANCY_PRO_BACKUP_DIR is not set"))?;
     let mut settings = BackupSettings::new(dir);
-    if let Ok(program) = std::env::var("AF_TENANCY_MYSQLDUMP") {
+    if let Ok(program) = std::env::var("TENANCY_PRO_MYSQLDUMP") {
         settings.dump_program = program;
     }
-    if let Ok(program) = std::env::var("AF_TENANCY_MYSQL") {
+    if let Ok(program) = std::env::var("TENANCY_PRO_MYSQL") {
         settings.client_program = program;
     }
     Ok(settings)

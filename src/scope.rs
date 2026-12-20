@@ -56,7 +56,7 @@ impl std::error::Error for ScopeError {}
 /// [`TenantScope::require`], from a [`TenantContext`] that the resolver made.
 ///
 /// ```
-/// use af_multitenancy::scope::{ScopeError, TenantScope};
+/// use laravel_rust_tenancy_pro::scope::{ScopeError, TenantScope};
 ///
 /// // A request that resolved to no tenant is an error, never an unscoped or central scope.
 /// assert_eq!(TenantScope::require(None), Err(ScopeError::Missing));
@@ -65,44 +65,44 @@ impl std::error::Error for ScopeError {}
 /// An unscoped call does not build: the scope argument is required (E0061).
 ///
 /// ```compile_fail,E0061
-/// let mailers = af_multitenancy::mail::TenantMailers::new();
-/// let message: af_multitenancy::mail::Outgoing = todo!();
+/// let mailers = laravel_rust_tenancy_pro::mail::TenantMailers::new();
+/// let message: laravel_rust_tenancy_pro::mail::Outgoing = todo!();
 /// let _ = mailers.resolve(message);
 /// ```
 ///
 /// A bare tenant id is not a scope (E0308).
 ///
 /// ```compile_fail,E0308
-/// let id = af_multitenancy::TenantId::new("acme").unwrap();
-/// let mailers = af_multitenancy::mail::TenantMailers::new();
-/// let message: af_multitenancy::mail::Outgoing = todo!();
+/// let id = laravel_rust_tenancy_pro::TenantId::new("acme").unwrap();
+/// let mailers = laravel_rust_tenancy_pro::mail::TenantMailers::new();
+/// let message: laravel_rust_tenancy_pro::mail::Outgoing = todo!();
 /// let _ = mailers.resolve(&id, message);
 /// ```
 ///
 /// There is no `Default` (E0599).
 ///
 /// ```compile_fail,E0599
-/// let _ = af_multitenancy::scope::TenantScope::default();
+/// let _ = laravel_rust_tenancy_pro::scope::TenantScope::default();
 /// ```
 ///
 /// There is no `Clone`, so a scope cannot be copied out of the context it came from (E0277).
 ///
 /// ```compile_fail,E0277
 /// fn must_be_clone<T: Clone>() {}
-/// must_be_clone::<af_multitenancy::scope::TenantScope>();
+/// must_be_clone::<laravel_rust_tenancy_pro::scope::TenantScope>();
 /// ```
 ///
 /// The field is private, so a scope cannot be built by hand (E0451).
 ///
 /// ```compile_fail,E0451
-/// let id = af_multitenancy::TenantId::new("acme").unwrap();
-/// let _ = af_multitenancy::scope::TenantScope { id };
+/// let id = laravel_rust_tenancy_pro::TenantId::new("acme").unwrap();
+/// let _ = laravel_rust_tenancy_pro::scope::TenantScope { id };
 /// ```
 ///
 /// The field cannot be read from outside either (E0616).
 ///
 /// ```compile_fail,E0616
-/// fn read(scope: &af_multitenancy::scope::TenantScope) {
+/// fn read(scope: &laravel_rust_tenancy_pro::scope::TenantScope) {
 ///     let _ = &scope.id;
 /// }
 /// ```
@@ -152,7 +152,7 @@ impl TenantScope {
 /// Its constructor is crate-private, so tenant request code cannot obtain it.
 ///
 /// ```compile_fail,E0624
-/// let _ = af_multitenancy::scope::CentralScope::new();
+/// let _ = laravel_rust_tenancy_pro::scope::CentralScope::new();
 /// ```
 #[derive(Debug, PartialEq, Eq)]
 pub struct CentralScope(());

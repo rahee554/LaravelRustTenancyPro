@@ -4,15 +4,15 @@
 use std::convert::Infallible;
 use std::path::PathBuf;
 
-use af_multitenancy::queue::{JobPolicy, TenantStamp, restore_tenant};
-use af_multitenancy::storage::{
-    StoragePathError, StorageSettings, TenantStorageError, tenant_disk,
-};
-use af_multitenancy::{
-    DatabaseName, Secret, Tenant, TenantContext, TenantDatabase, TenantId, TenantStatus,
-};
 use laravel::config::filesystems::Filesystems;
 use laravel::storage::StorageManager;
+use laravel_rust_tenancy_pro::queue::{JobPolicy, TenantStamp, restore_tenant};
+use laravel_rust_tenancy_pro::storage::{
+    StoragePathError, StorageSettings, TenantStorageError, tenant_disk,
+};
+use laravel_rust_tenancy_pro::{
+    DatabaseName, Secret, Tenant, TenantContext, TenantDatabase, TenantId, TenantStatus,
+};
 
 /// Local disks spawn blocking tasks, which the framework allows only inside an application scope
 /// (`laravel-rust-0.3.0/src/foundation/mod.rs:179`).

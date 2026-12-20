@@ -4,8 +4,8 @@
 //! [`PoolLimits::max_connections`] physical connections. The budget admits a new tenant pool only
 //! while both limits hold:
 //!
-//! - open pools <= `AF_TENANCY_MAX_ACTIVE_POOLS`
-//! - open pools * `AF_TENANCY_POOL_MAX_CONNECTIONS` <= `AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS`
+//! - open pools <= `TENANCY_PRO_MAX_ACTIVE_POOLS`
+//! - open pools * `TENANCY_PRO_POOL_MAX_CONNECTIONS` <= `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS`
 //!
 //! (env names as read by `src/config.rs`). A pool counts against the budget from registration to
 //! eviction, whether or not its physical connections are open. The bound covers registered pools

@@ -22,7 +22,7 @@ if ! printf '%s' "$pinned" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
   exit 4
 fi
 
-json=$(curl -fsSL --max-time 30 --retry 2 -A "af-multitenancy-compat-check/1.0" https://crates.io/api/v1/crates/laravel-rust) || {
+json=$(curl -fsSL --max-time 30 --retry 2 -A "laravel-rust-tenancy-pro-compat-check/1.0" https://crates.io/api/v1/crates/laravel-rust) || {
   echo "check-framework-version: could not query crates.io" >&2
   exit 3
 }

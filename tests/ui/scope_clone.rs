@@ -1,4 +1,4 @@
-use af_multitenancy::scope::TenantScope;
+use laravel_rust_tenancy_pro::scope::TenantScope;
 
 fn must_be_clone<T: Clone>() {}
 

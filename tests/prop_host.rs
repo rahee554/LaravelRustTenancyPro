@@ -3,7 +3,7 @@
 //! A `Domain` is the only form a host takes after resolution, so these check the invariants every
 //! accepted host must hold, whatever the input.
 
-use af_multitenancy::Domain;
+use laravel_rust_tenancy_pro::Domain;
 use proptest::prelude::*;
 
 /// One ASCII label in either case: alphanumeric runs joined by at most one single hyphen. Labels

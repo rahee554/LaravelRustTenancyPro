@@ -24,7 +24,7 @@ You will get an acknowledgement, and the fix will be coordinated before public d
 The full threat model is in [docs/SECURITY.md](docs/SECURITY.md) and [docs/ISOLATION.md](docs/ISOLATION.md). In short:
 
 - A request with no tenant is refused. It never uses the central database.
-- `AF_TENANCY_ALLOW_CENTRAL_FALLBACK` is refused while strict mode is on.
+- `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` is refused while strict mode is on.
 - Passwords are `Secret` values and are redacted everywhere.
 - Tenant identifiers are restricted to `[a-z0-9_-]` and are safe as path segments.
 

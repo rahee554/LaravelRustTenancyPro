@@ -1,6 +1,6 @@
 #![no_main]
 
-use af_multitenancy::Domain;
+use laravel_rust_tenancy_pro::Domain;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

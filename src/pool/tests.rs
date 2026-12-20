@@ -96,7 +96,7 @@ fn same_tenant_shares_one_pool_and_counts_leases() {
 
 #[test]
 fn max_active_pools_is_enforced() {
-    // 2 pools at most (AF_TENANCY_MAX_ACTIVE_POOLS); connections are not the limit.
+    // 2 pools at most (TENANCY_PRO_MAX_ACTIVE_POOLS); connections are not the limit.
     let budget = PoolBudget::new(PoolLimits::new(3, 300, 2).unwrap());
     let sink = RecordingSink::default();
     let _a = budget.acquire(&tenant("a"), &sink).unwrap();

@@ -1,7 +1,7 @@
 //! Database mode (DBMODE-001, ADR-0006): default tenants use the default connection, dedicated
 //! tenants use their own, and a missing dedicated database is an error, never a fallback.
 
-use af_multitenancy::{
+use laravel_rust_tenancy_pro::{
     ConnectionTarget, DatabaseMode, DatabaseModeError, DatabaseModePolicy, DatabaseName,
     DatabasePlacement, DefaultConnection, Secret, Tenant, TenantDatabase, TenantId, TenantStatus,
     resolve_target,

@@ -138,7 +138,7 @@ async fn a_session_created_for_one_tenant_is_rejected_under_another(app: Applica
 async fn a_session_without_a_tenant_or_with_a_foreign_one_is_reset(app: Application) {
     let user = BTreeMap::from([("user", "mallory")]);
     let stamped =
-        |id: &'static str| BTreeMap::from([("af_tenancy", BTreeMap::from([("tenant_id", id)]))]);
+        |id: &'static str| BTreeMap::from([("tenancy_pro", BTreeMap::from([("tenant_id", id)]))]);
 
     // No tenant key (a session issued before the guard existed): never adopted.
     let unstamped = app

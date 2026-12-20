@@ -1,5 +1,5 @@
-use af_multitenancy::TenantId;
-use af_multitenancy::scope::TenantScope;
+use laravel_rust_tenancy_pro::TenantId;
+use laravel_rust_tenancy_pro::scope::TenantScope;
 
 fn main() {
     let id = TenantId::new("acme").unwrap();

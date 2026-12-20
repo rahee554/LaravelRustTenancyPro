@@ -42,8 +42,8 @@ pub use guard::TenantSessionGuard;
 pub(crate) use guard::register;
 
 /// The session key that holds the id of the tenant the session was created under. Dot notation:
-/// the framework stores it as `{"af_tenancy": {"tenant_id": "<id>"}}`.
-pub const TENANT_KEY: &str = "af_tenancy.tenant_id";
+/// the framework stores it as `{"tenancy_pro": {"tenant_id": "<id>"}}`.
+pub const TENANT_KEY: &str = "tenancy_pro.tenant_id";
 
 /// What the guard does with the request's session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

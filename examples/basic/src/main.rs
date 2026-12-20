@@ -1,13 +1,13 @@
-//! Minimal Laravel Rust application that boots with the af-multitenancy provider.
+//! Minimal Laravel Rust application that boots with the laravel-rust-tenancy-pro provider.
 
 use std::process::ExitCode;
 
-use af_multitenancy::TenancyServiceProvider;
+use laravel_rust_tenancy_pro::TenancyServiceProvider;
 use laravel::Application;
 use laravel::routing::Router;
 
 fn routes(route: &mut Router) {
-    route.get("/tenancy/status", async || "af-multitenancy: provider booted");
+    route.get("/tenancy/status", async || "laravel-rust-tenancy-pro: provider booted");
 }
 
 fn main() -> ExitCode {

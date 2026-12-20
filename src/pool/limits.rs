@@ -14,22 +14,22 @@ pub struct PoolLimits {
 /// Why a set of pool limits was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PoolLimitsError {
-    /// `AF_TENANCY_POOL_MAX_CONNECTIONS` is 0.
+    /// `TENANCY_PRO_POOL_MAX_CONNECTIONS` is 0.
     NoConnectionsPerPool,
-    /// `AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS` is smaller than one pool.
+    /// `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` is smaller than one pool.
     TotalBelowOnePool,
-    /// `AF_TENANCY_MAX_ACTIVE_POOLS` is 0.
+    /// `TENANCY_PRO_MAX_ACTIVE_POOLS` is 0.
     NoActivePools,
 }
 
 impl fmt::Display for PoolLimitsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::NoConnectionsPerPool => "AF_TENANCY_POOL_MAX_CONNECTIONS must be at least 1",
+            Self::NoConnectionsPerPool => "TENANCY_PRO_POOL_MAX_CONNECTIONS must be at least 1",
             Self::TotalBelowOnePool => {
-                "AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS must be at least AF_TENANCY_POOL_MAX_CONNECTIONS"
+                "TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS must be at least TENANCY_PRO_POOL_MAX_CONNECTIONS"
             }
-            Self::NoActivePools => "AF_TENANCY_MAX_ACTIVE_POOLS must be at least 1",
+            Self::NoActivePools => "TENANCY_PRO_MAX_ACTIVE_POOLS must be at least 1",
         })
     }
 }
@@ -60,8 +60,8 @@ impl PoolLimits {
         })
     }
 
-    /// Reads `AF_TENANCY_POOL_MAX_CONNECTIONS`, `AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS` and
-    /// `AF_TENANCY_MAX_ACTIVE_POOLS` from the tenancy configuration.
+    /// Reads `TENANCY_PRO_POOL_MAX_CONNECTIONS`, `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` and
+    /// `TENANCY_PRO_MAX_ACTIVE_POOLS` from the tenancy configuration.
     #[cfg(feature = "laravel")]
     pub fn from_config(config: &crate::config::TenancyConfig) -> Result<Self, PoolLimitsError> {
         Self::new(

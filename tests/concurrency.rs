@@ -9,8 +9,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 
-use af_multitenancy::pool::{ConnectionSink, PoolBudget, PoolError, PoolLimits};
-use af_multitenancy::{DatabaseName, Secret, Tenant, TenantDatabase, TenantId, TenantStatus};
+use laravel_rust_tenancy_pro::pool::{ConnectionSink, PoolBudget, PoolError, PoolLimits};
+use laravel_rust_tenancy_pro::{
+    DatabaseName, Secret, Tenant, TenantDatabase, TenantId, TenantStatus,
+};
 
 fn tenant(i: usize) -> Tenant {
     Tenant {
@@ -122,7 +124,7 @@ fn stress(tenants: usize, threads: usize) {
     println!(
         "MEASURED tenants={tenants} threads={threads} acquires={} granted={} refused={} \
          peak_open_pools={peak_pools} (limit {}) peak_registered_connections={peak_conns} \
-         (limit AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS={MAX_TOTAL}) final_open_pools={} final_leases={}",
+         (limit TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS={MAX_TOTAL}) final_open_pools={} final_leases={}",
         threads * ROUNDS,
         granted.load(Ordering::SeqCst),
         refused.load(Ordering::SeqCst),
@@ -161,8 +163,8 @@ fn hundred_concurrent_tenants_stay_within_pool_limits() {
 #[test]
 #[ignore = "needs live MySQL: FEAT-004-F3 blocked"]
 fn live_mysql_concurrent_tenants_see_only_their_own_rows() {
-    let url = std::env::var("AF_TENANCY_TEST_MYSQL_URL").expect(
-        "AF_TENANCY_TEST_MYSQL_URL is not set: this test needs a live MySQL server and cannot pass without one",
+    let url = std::env::var("TENANCY_PRO_TEST_MYSQL_URL").expect(
+        "TENANCY_PRO_TEST_MYSQL_URL is not set: this test needs a live MySQL server and cannot pass without one",
     );
     // The query side is not written yet: it needs the framework database API checked against
     // laravel-rust 0.3.0 once a server is available. Fail rather than pass without a check.

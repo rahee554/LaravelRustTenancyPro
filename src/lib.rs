@@ -1,4 +1,4 @@
-//! af-multitenancy: isolated database-per-tenant multitenancy for Laravel Rust.
+//! laravel-rust-tenancy-pro: isolated database-per-tenant multitenancy for Laravel Rust.
 //!
 //! Each tenant can run a different set of ERP modules. Only the migrations and routes of the
 //! modules a tenant has enabled apply to it. See `plan/DECISIONS.md`.

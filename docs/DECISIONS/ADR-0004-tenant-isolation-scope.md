@@ -23,11 +23,11 @@ The owner requires queues, API routes, cache, sessions, storage, mail, logs and 
    - 503 when the pool budget is exhausted or the tenant's settings changed under a leased pool (`routing.rs:44`; D-013);
    - 500 when the tenant's database settings are invalid (`routing.rs:45`; checked before any pool, `layer.rs:67-71`).
 
-   Elsewhere this ADR says "refused (404, 503 or 500)" for this set. The middleware will also set (planned) `context::add("tenant", <id>)`, a log tag, and `context::add_hidden("af_tenancy.tenant_id", <id>)`, the authoritative marker.
+   Elsewhere this ADR says "refused (404, 503 or 500)" for this set. The middleware will also set (planned) `context::add("tenant", <id>)`, a log tag, and `context::add_hidden("tenancy_pro.tenant_id", <id>)`, the authoritative marker.
 2. The `TenantJob` job middleware (planned, section 3).
 3. A `tenancy::within_tenant(id, fut)` helper for commands, schedules and `failed` hooks (planned). It resolves the tenant, checks its status, leases its pool (D-013), and sets marker and scope around `fut` through a guard (below).
 
-Application code never calls `add_hidden("af_tenancy.tenant_id", ..)` or `db::using_connection("tenant:..")` itself. This is a review rule, and a planned test greps for both strings outside `src/`.
+Application code never calls `add_hidden("tenancy_pro.tenant_id", ..)` or `db::using_connection("tenant:..")` itself. This is a review rule, and a planned test greps for both strings outside `src/`.
 
 **No panics outside the application.** `add`, `add_hidden`, `get_hidden` and `forget_hidden` panic outside the application (their `# Panics` sections, core `src/context/values.rs:40-46`, `:56-62`, `:86-93`, `:121-129`). Each calls `Context::expect`, which calls `Context::current()` and panics on `None` (core `src/context/mod.rs:666-673`, panic at `:451-460`). The method that reads a value without panicking, `Context::value`, is private (`values.rs:179`). So every writer above, both accessors below and the guard's drop call `Context::current()` first. On `None` they return `NoTenant::OutsideApplication` (or skip the restore) and never call a context helper.
 
@@ -48,7 +48,7 @@ Application code never calls `add_hidden("af_tenancy.tenant_id", ..)` or `db::us
 **Accessors (planned).**
 - `current_tenant() -> Result<TenantId, NoTenant>` is used by every adapter that touches tenant data. It returns the id only when all of these hold:
   1. `Context::current()` is `Some` (core `src/context/mod.rs:436-447`). Otherwise it returns `NoTenant::OutsideApplication`. This check runs first because `get_hidden` and `db::manager()` panic outside the application (core `src/context/values.rs:86-93`; db `src/db.rs:491-500`). **This is the panic guard: the accessor uses `Context::current`, not the panicking helpers, to detect "no context", and calls `get_hidden` only after it returns `Some`.**
-  2. `get_hidden::<String>("af_tenancy.tenant_id")` is `Some`. That call also returns `None` for a value that does not deserialize (`values.rs:82-84`). Otherwise `NoTenant::Missing`.
+  2. `get_hidden::<String>("tenancy_pro.tenant_id")` is `Some`. That call also returns `None` for a value that does not deserialize (`values.rs:82-84`). Otherwise `NoTenant::Missing`.
   3. `TenantId::new` accepts the value (`src/tenant.rs:58-71`). It is never unwrapped. Otherwise `NoTenant::Invalid`.
   4. `db::manager().default_connection_name()` equals `tenant_connection_name(&id)` (db `src/db.rs:317-321`; `src/pool/connection.rs:7-9`). Otherwise `NoTenant::ScopeMismatch`.
 - `marked_tenant()` runs checks 1-3 only. It is for code that must find the tenant before any scope exists: `TenantJob`, `within_tenant` called from a `failed` hook, and the mail transport. Each of these then resolves the tenant through the registry and checks its status before acting.
@@ -57,7 +57,7 @@ Today `src/` has no `current_tenant` and writes no context values (searched `src
 
 **Missing marker means an error.** No adapter falls back to the central database, a central namespace or a default tenant.
 
-**Central fallback flag.** `AF_TENANCY_ALLOW_CENTRAL_FALLBACK` is read in one place: the boot check that refuses it while strict mode is on (`src/config.rs:65-68`, run by `src/provider.rs:25-34`). No code path reads it to serve a request, job or task from the central database. With strict mode off, it is accepted and has no effect. Its doc comment (`src/config.rs:20`) describes behaviour that does not exist; correcting it is a code task (gap G16). Giving the flag any runtime effect needs a new ADR that supersedes this section.
+**Central fallback flag.** `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` is read in one place: the boot check that refuses it while strict mode is on (`src/config.rs:65-68`, run by `src/provider.rs:25-34`). No code path reads it to serve a request, job or task from the central database. With strict mode off, it is accepted and has no effect. Its doc comment (`src/config.rs:20`) describes behaviour that does not exist; correcting it is a code task (gap G16). Giving the flag any runtime effect needs a new ADR that supersedes this section.
 
 `TenantId` is `[a-z0-9][a-z0-9_-]{0,63}` (`src/tenant.rs:58-71`; `a/../b` is rejected, `:174`). It contains no `/`, `.` or `:`, so it is safe as a path segment, a key prefix and a channel segment.
 
@@ -148,7 +148,7 @@ How a session can cross tenants:
 - **`database` driver: no adoption.** The id is looked up in the current tenant's own `sessions` table. An unknown id starts a new, random session (`middleware.rs:139-147`). Under `path` or `header`, the new cookie replaces the other tenant's cookie in that browser, so a browser holds one tenant session per host at a time.
 
 What prevents adoption (planned `TenantSessionGuard`, appended to the `web` group so it runs after `StartSession`; default `web` order at http `pipeline.rs:989`):
-- Session key `af_tenancy.tenant_id` equals `current_tenant()`: continue.
+- Session key `tenancy_pro.tenant_id` equals `current_tenant()`: continue.
 - Key present and different: `Session::invalidate` (clears the attributes, new id and CSRF token, `mod.rs:311-318`), then write the current id, then continue as a guest.
 - Key absent: also `invalidate`, then write the key. A session is never stamped with a tenant it was not created under, so cookie sessions issued before the guard existed cannot be adopted.
 - No marker: the guard errors. In practice the tenancy middleware has already refused the request (404, 503 or 500, section 1).
@@ -204,7 +204,7 @@ The guard must run before anything reads the session's user. A planned HTTP test
 
 ### 8. Suspension and in-flight work
 Statuses: `active` serves, while `inactive`, `suspended` and `blocked` serve nothing (`src/tenant.rs:107-125`). When a tenant leaves `active`:
-- **New requests.** In a process whose registry has dropped the tenant (`invalidate_tenant`, `src/registry.rs:307-318`), new requests get 404 before any pool or handler (`src/middleware/layer.rs:67-74`, `src/middleware/routing.rs:58-61`; test `src/middleware/layer/tests/suspended.rs:8-38`). Other processes keep serving until the cache entry expires, up to `AF_TENANCY_CACHE_TTL` (default 300 s, `src/config.rs:48-50`; "affects this process only", `registry.rs:311`).
+- **New requests.** In a process whose registry has dropped the tenant (`invalidate_tenant`, `src/registry.rs:307-318`), new requests get 404 before any pool or handler (`src/middleware/layer.rs:67-74`, `src/middleware/routing.rs:58-61`; test `src/middleware/layer/tests/suspended.rs:8-38`). Other processes keep serving until the cache entry expires, up to `TENANCY_PRO_CACHE_TTL` (default 300 s, `src/config.rs:48-50`; "affects this process only", `registry.rs:311`).
 - **In-flight requests** that already hold a lease run to completion on the tenant connection (`layer.rs:85-87`). Nothing cancels them.
 - **Spawned work** carrying the scope keeps running. It holds no lease (D-013, B-3).
 - **The tenant's open pool** is not closed by suspension. It is evicted as an idle pool (D-013) or explicitly with `PoolBudget::evict` (`src/pool/budget.rs:198`).

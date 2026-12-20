@@ -19,7 +19,7 @@ Put the crate next to your application, then depend on it by path:
 
 ```toml
 [dependencies]
-af-multitenancy = { path = "../af-multitenancy", features = ["mysql"] }
+laravel-rust-tenancy-pro = { path = "../laravel-rust-tenancy-pro", features = ["mysql"] }
 ```
 
 Feature choices:
@@ -38,33 +38,33 @@ cargo build --features mysql
 
 ## 3. Configure the environment
 
-The crate reads its settings from `AF_TENANCY_*` variables and the framework's own database variables. The framework reads `.env` in the working directory; real environment variables take precedence over it.
+The crate reads its settings from `TENANCY_PRO_*` variables and the framework's own database variables. The framework reads `.env` in the working directory; real environment variables take precedence over it.
 
 Set the central database connection with the framework's variables (`DB_CONNECTION`, `DATABASE_URL`). Then set any tenancy settings you need. The defaults below are the values used when a variable is unset:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AF_TENANCY_ENABLED` | `true` | turn tenancy on or off |
-| `AF_TENANCY_STRICT_MODE` | `true` | a request with no tenant fails closed |
-| `AF_TENANCY_ALLOW_CENTRAL_FALLBACK` | `false` | refused while strict mode is on |
-| `AF_TENANCY_DB_PREFIX` | `tenant_` | prefix for tenant database names (`[A-Za-z0-9_]`, at most 32 characters) |
-| `AF_TENANCY_POOL_MAX_CONNECTIONS` | `3` | connections one tenant pool may open |
-| `AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS` | `300` | connections all tenant pools may open together |
-| `AF_TENANCY_MAX_ACTIVE_POOLS` | `100` | tenant pools open at once |
-| `AF_TENANCY_POOL_IDLE_TIMEOUT` | `300` | seconds before an idle pool closes |
-| `AF_TENANCY_POOL_ACQUIRE_TIMEOUT` | `10` | seconds a request waits for a connection |
-| `AF_TENANCY_CACHE_TTL` | `300` | seconds a resolved tenant stays cached |
-| `AF_TENANCY_NEGATIVE_CACHE_TTL` | `60` | seconds an unknown host is remembered |
-| `AF_TENANCY_CACHE_MAX_ENTRIES` | `10000` | tenant entries the cache may hold |
+| `TENANCY_PRO_ENABLED` | `true` | turn tenancy on or off |
+| `TENANCY_PRO_STRICT_MODE` | `true` | a request with no tenant fails closed |
+| `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` | `false` | refused while strict mode is on |
+| `TENANCY_PRO_DB_PREFIX` | `tenant_` | prefix for tenant database names (`[A-Za-z0-9_]`, at most 32 characters) |
+| `TENANCY_PRO_POOL_MAX_CONNECTIONS` | `3` | connections one tenant pool may open |
+| `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` | `300` | connections all tenant pools may open together |
+| `TENANCY_PRO_MAX_ACTIVE_POOLS` | `100` | tenant pools open at once |
+| `TENANCY_PRO_POOL_IDLE_TIMEOUT` | `300` | seconds before an idle pool closes |
+| `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT` | `10` | seconds a request waits for a connection |
+| `TENANCY_PRO_CACHE_TTL` | `300` | seconds a resolved tenant stays cached |
+| `TENANCY_PRO_NEGATIVE_CACHE_TTL` | `60` | seconds an unknown host is remembered |
+| `TENANCY_PRO_CACHE_MAX_ENTRIES` | `10000` | tenant entries the cache may hold |
 
-Invalid values stop the application at boot, with every problem listed at once. For example, `AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS` must be at least `AF_TENANCY_POOL_MAX_CONNECTIONS`.
+Invalid values stop the application at boot, with every problem listed at once. For example, `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` must be at least `TENANCY_PRO_POOL_MAX_CONNECTIONS`.
 
 These names come from `src/config.rs`, which is the source of truth. A copy-ready `.env.example` is not in the repository yet; creating it is tracked in the project plan.
 
 ## 4. Register the provider
 
 ```rust
-use af_multitenancy::TenancyServiceProvider;
+use laravel_rust_tenancy_pro::TenancyServiceProvider;
 
 Application::configure()
     .with_providers(|providers| {
@@ -92,7 +92,7 @@ cargo test
 
 | Symptom | Cause and fix |
 |---|---|
-| The application will not start and lists `AF_TENANCY_*` problems | fix the listed values; they are checked at boot |
+| The application will not start and lists `TENANCY_PRO_*` problems | fix the listed values; they are checked at boot |
 | `python` prints "Python was not found" (Windows, Axonloop tooling only) | use `py -3` in place of `python` |
 | Docker tests fail with a missing pipe `dockerDesktopLinuxEngine` | start Docker Desktop, then retry |
 | Every tenant route answers 404 | expected until an HTTP resolver is added with `with_http` |

@@ -1,4 +1,4 @@
-# CI for af-multitenancy (PKG-QUALITY-001). Committed, not run against any remote until the owner
+# CI for laravel-rust-tenancy-pro (PKG-QUALITY-001). Committed, not run against any remote until the owner
 # authorises it. This workflow has not been run or linted locally.
 name: ci
 

@@ -5,14 +5,14 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::task::{Context, Poll, Waker};
 
-use af_multitenancy::queue::{JobPolicy, TenantStamp, restore_tenant};
-use af_multitenancy::scope::TenantScope;
-use af_multitenancy::site::{
+use laravel_rust_tenancy_pro::queue::{JobPolicy, TenantStamp, restore_tenant};
+use laravel_rust_tenancy_pro::scope::TenantScope;
+use laravel_rust_tenancy_pro::site::{
     AssetError, FileSiteSource, MemorySiteSource, SiteError, SiteProfile, SiteResponse, asset_path,
     serve_asset, serve_homepage, serve_homepage_for,
 };
-use af_multitenancy::storage::StorageSettings;
-use af_multitenancy::{
+use laravel_rust_tenancy_pro::storage::StorageSettings;
+use laravel_rust_tenancy_pro::{
     DatabaseName, Secret, Tenant, TenantContext, TenantDatabase, TenantId, TenantStatus,
 };
 

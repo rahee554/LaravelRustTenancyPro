@@ -176,7 +176,7 @@ impl ProcessRunner for SystemRunner {
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let spawned = std::thread::Builder::new()
-            .name("af-tenancy-tool".to_owned())
+            .name("tenancy-pro-tool".to_owned())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     run_blocking(&command, io, TOOL_TIMEOUT, &flag)

@@ -1,4 +1,4 @@
-# af-multitenancy: Claude Code instructions
+# laravel-rust-tenancy-pro: Claude Code instructions
 
 @AGENTS.md
 
@@ -6,7 +6,7 @@
 - Build on the Laravel Rust framework's own APIs. Verify each one against the crate source (`laravel-rust` 0.3.0) before using it. Never invent framework APIs.
 - Keep the core framework-independent. Framework code lives behind the `laravel` feature.
 - No `unsafe` code. The crate has `#![forbid(unsafe_code)]`.
-- Tenant identification fails closed. A missing or invalid tenant never falls back to the central database unless `AF_TENANCY_ALLOW_CENTRAL_FALLBACK` is set, and strict mode refuses that setting.
+- Tenant identification fails closed. A missing or invalid tenant never falls back to the central database unless `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` is set, and strict mode refuses that setting.
 - Credentials never appear in `Debug`, `Display`, logs or serialized output. Use `Secret`.
 - Central and tenant migrations and seeders are separate registries (D-005 to D-007).
 - One concern per file. Split a source file before it passes about 300 lines (D-012).

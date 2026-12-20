@@ -12,7 +12,7 @@
 //! mode, a dedicated tenant without a database, and a default tenant that also names a database.
 //! [`resolve_target`] turns a placement into a [`ConnectionTarget`] and refuses default mode unless
 //! the operator configured a default connection. No path here falls back from one mode to the
-//! other, and `AF_TENANCY_ALLOW_CENTRAL_FALLBACK` is not an input: it has no effect on this module.
+//! other, and `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` is not an input: it has no effect on this module.
 //!
 //! This module is framework-independent. It names connections; it opens none.
 

@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark-transparent.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/brand/logo-light-transparent.svg">
-    <img alt="AF-MultiTenancy for Laravel Rust" src="assets/brand/logo-light-transparent.svg" width="560">
+    <img alt="tenancy-pro for Laravel Rust" src="assets/brand/logo-light-transparent.svg" width="560">
   </picture>
 </p>
 
@@ -40,13 +40,13 @@ It is the Rust successor to the PHP package `artflow-studio/tenancy`, with that 
 
 ## Why it exists
 
-| Problem in a shared database | What af-multitenancy does |
+| Problem in a shared database | What laravel-rust-tenancy-pro does |
 |---|---|
 | One bug or one bad query can expose every customer's data | Each tenant has its own database and its own connection scope |
 | Every customer gets every module, even ones they did not buy | A tenant runs only the migrations and routes of the modules it has enabled |
 | An unknown host quietly uses the default database | A request with no tenant is refused. Central fallback is off, and strict mode refuses it |
 | Credentials leak into logs and debug output | Passwords are a `Secret`, always shown as `[redacted]` |
-| A bad setting is found in production | Invalid `AF_TENANCY_*` values stop the application at boot |
+| A bad setting is found in production | Invalid `TENANCY_PRO_*` values stop the application at boot |
 
 ## How it fits together
 
@@ -73,13 +73,13 @@ Add the crate (it is not on crates.io yet, so use the path):
 
 ```toml
 [dependencies]
-af-multitenancy = { path = "../af-multitenancy", features = ["mysql"] }
+laravel-rust-tenancy-pro = { path = "../laravel-rust-tenancy-pro", features = ["mysql"] }
 ```
 
 Register the provider. This validates configuration at boot and adds tenancy to your application:
 
 ```rust
-use af_multitenancy::TenancyServiceProvider;
+use laravel_rust_tenancy_pro::TenancyServiceProvider;
 
 Application::configure()
     .with_providers(|providers| {

@@ -138,7 +138,7 @@ fn run(cmd: &ToolCommand, limit: Duration) -> Result<ToolOutput, BackupError> {
 
 #[test]
 fn system_runner_reports_a_missing_program() {
-    let cmd = command("af-tenancy-no-such-tool".to_owned(), &[]);
+    let cmd = command("tenancy-pro-no-such-tool".to_owned(), &[]);
     assert!(matches!(run(&cmd, LONG), Err(BackupError::ToolMissing(_))));
 }
 
@@ -158,12 +158,12 @@ fn system_runner_runs_a_real_process_and_reports_its_status() {
     assert!(!bad.success && !bad.stderr.is_empty(), "{bad:?}");
 }
 
-/// Not a test of its own: when `AF_TENANCY_TEST_SLEEP` is set it sleeps for a minute, so the
+/// Not a test of its own: when `TENANCY_PRO_TEST_SLEEP` is set it sleeps for a minute, so the
 /// timeout tests below have a long-running child that works on Windows and Unix alike. Run
 /// normally (variable unset) it returns at once.
 #[test]
 fn child_that_sleeps_when_asked() {
-    if std::env::var_os("AF_TENANCY_TEST_SLEEP").is_some() {
+    if std::env::var_os("TENANCY_PRO_TEST_SLEEP").is_some() {
         std::thread::sleep(Duration::from_secs(60));
     }
 }
@@ -177,7 +177,7 @@ fn sleeper() -> ToolCommand {
         ],
     );
     cmd.env
-        .push(("AF_TENANCY_TEST_SLEEP".into(), Secret::new("1")));
+        .push(("TENANCY_PRO_TEST_SLEEP".into(), Secret::new("1")));
     cmd
 }
 

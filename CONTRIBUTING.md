@@ -1,4 +1,4 @@
-# Contributing to af-multitenancy
+# Contributing to laravel-rust-tenancy-pro
 
 Thank you for helping. This crate guards tenant data, so the bar for a change is correctness first, then clarity.
 

@@ -6,11 +6,13 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::task::{Context, Poll, Waker};
 
-use af_multitenancy::queue::{JobPolicy, TenantStamp, restore_tenant};
-use af_multitenancy::scope::TenantScope;
-use af_multitenancy::site::{FileSiteSource, MAX_PROFILE_BYTES, PROFILE_FILE, SiteSource};
-use af_multitenancy::storage::StorageSettings;
-use af_multitenancy::{DatabaseName, Secret, Tenant, TenantDatabase, TenantId, TenantStatus};
+use laravel_rust_tenancy_pro::queue::{JobPolicy, TenantStamp, restore_tenant};
+use laravel_rust_tenancy_pro::scope::TenantScope;
+use laravel_rust_tenancy_pro::site::{FileSiteSource, MAX_PROFILE_BYTES, PROFILE_FILE, SiteSource};
+use laravel_rust_tenancy_pro::storage::StorageSettings;
+use laravel_rust_tenancy_pro::{
+    DatabaseName, Secret, Tenant, TenantDatabase, TenantId, TenantStatus,
+};
 
 fn block_on<F: Future>(f: F) -> F::Output {
     let mut f = std::pin::pin!(f);
@@ -42,7 +44,7 @@ fn scope(id: &str) -> TenantScope {
 }
 
 /// Writes `bytes` as the profile of tenant `acme` in a fresh root and reads it back.
-fn read(name: &str, bytes: &[u8]) -> Option<af_multitenancy::site::SiteProfile> {
+fn read(name: &str, bytes: &[u8]) -> Option<laravel_rust_tenancy_pro::site::SiteProfile> {
     let base: PathBuf =
         std::env::temp_dir().join(format!("af-mt-profile-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);

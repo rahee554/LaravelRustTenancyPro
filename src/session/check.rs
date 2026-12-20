@@ -57,7 +57,7 @@ fn shared_driver(name: &str) -> String {
 
 fn custom_driver(name: &str) -> String {
     format!(
-        "SESSION_DRIVER={name} is a custom store that af-multitenancy cannot classify; set SESSION_DRIVER=database"
+        "SESSION_DRIVER={name} is a custom store that laravel-rust-tenancy-pro cannot classify; set SESSION_DRIVER=database"
     )
 }
 

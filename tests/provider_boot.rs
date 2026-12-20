@@ -2,8 +2,8 @@
 //! Requires the `laravel` feature.
 #![cfg(feature = "laravel")]
 
-use af_multitenancy::TenancyServiceProvider;
 use laravel::Application;
+use laravel_rust_tenancy_pro::TenancyServiceProvider;
 
 async fn boot_with(envs: &[(&str, &str)]) -> laravel::Result<()> {
     let app = Application::configure()
@@ -26,12 +26,12 @@ async fn default_configuration_boots() {
 
 #[laravel::test]
 async fn central_fallback_is_refused_in_strict_mode() {
-    let err = boot_with(&[("AF_TENANCY_ALLOW_CENTRAL_FALLBACK", "true")])
+    let err = boot_with(&[("TENANCY_PRO_ALLOW_CENTRAL_FALLBACK", "true")])
         .await
         .unwrap_err();
     assert!(
         err.to_string()
-            .contains("AF_TENANCY_ALLOW_CENTRAL_FALLBACK"),
+            .contains("TENANCY_PRO_ALLOW_CENTRAL_FALLBACK"),
         "got: {err}"
     );
 }
@@ -39,15 +39,15 @@ async fn central_fallback_is_refused_in_strict_mode() {
 #[laravel::test]
 async fn db_prefix_with_sql_metacharacters_is_refused_at_boot() {
     for prefix in ["t`;DROP", "t'x", "t x", "t;", "t-", &"a".repeat(33)] {
-        let err = boot_with(&[("AF_TENANCY_DB_PREFIX", prefix)])
+        let err = boot_with(&[("TENANCY_PRO_DB_PREFIX", prefix)])
             .await
             .unwrap_err();
         assert!(
-            err.to_string().contains("AF_TENANCY_DB_PREFIX"),
+            err.to_string().contains("TENANCY_PRO_DB_PREFIX"),
             "prefix {prefix:?} got: {err}"
         );
     }
-    boot_with(&[("AF_TENANCY_DB_PREFIX", "")])
+    boot_with(&[("TENANCY_PRO_DB_PREFIX", "")])
         .await
         .expect("an empty prefix is allowed");
 }
@@ -55,8 +55,8 @@ async fn db_prefix_with_sql_metacharacters_is_refused_at_boot() {
 #[laravel::test]
 async fn total_pool_budget_must_cover_one_pool() {
     let err = boot_with(&[
-        ("AF_TENANCY_POOL_MAX_CONNECTIONS", "10"),
-        ("AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS", "5"),
+        ("TENANCY_PRO_POOL_MAX_CONNECTIONS", "10"),
+        ("TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS", "5"),
     ])
     .await
     .unwrap_err();

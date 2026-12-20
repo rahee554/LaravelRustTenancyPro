@@ -6,13 +6,13 @@ mod admin_common;
 use std::sync::Arc;
 
 use admin_common::*;
-use af_multitenancy::backend::{BackendResult, BoxFuture, TenancyBackend};
-use af_multitenancy::domain::Domain;
-use af_multitenancy::ops::admin::TenantAdmin;
-use af_multitenancy::plan::Target;
-use af_multitenancy::tenant::TenantStatus;
 use laravel::container::Registrar;
 use laravel::testing::MakesConsoleRequests;
+use laravel_rust_tenancy_pro::backend::{BackendResult, BoxFuture, TenancyBackend};
+use laravel_rust_tenancy_pro::domain::Domain;
+use laravel_rust_tenancy_pro::ops::admin::TenantAdmin;
+use laravel_rust_tenancy_pro::plan::Target;
+use laravel_rust_tenancy_pro::tenant::TenantStatus;
 
 /// Read only backend: tenant `a` has one pending migration. Any write panics.
 struct Backend;
@@ -68,7 +68,7 @@ fn app(admin: Option<Arc<FakeAdmin>>) -> laravel::Application {
     laravel::Application::configure()
         .replace_env(laravel::config::Env::default())
         .with_services(move |app: &mut Registrar| {
-            af_multitenancy::commands::register(app);
+            laravel_rust_tenancy_pro::commands::register(app);
             app.instance_as::<dyn TenancyBackend>(Arc::new(Backend));
             if let Some(admin) = admin.clone() {
                 app.instance_as::<dyn TenantAdmin>(admin);

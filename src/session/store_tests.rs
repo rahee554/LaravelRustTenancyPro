@@ -147,7 +147,7 @@ fn configure(provider: TenancyServiceProvider, tenancy: TenantConnection) -> App
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("SESSION_DRIVER", "probe")
-        .with_env("AF_TENANCY_STRICT_MODE", "false")
+        .with_env("TENANCY_PRO_STRICT_MODE", "false")
         .with_providers(move |providers| {
             providers.add(ProbeDriver);
             providers.add(provider);

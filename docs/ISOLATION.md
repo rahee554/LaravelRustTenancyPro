@@ -1,6 +1,6 @@
 # Tenant isolation
 
-Written for: operators deploying an application that uses af-multitenancy, and developers writing tenant code in it. This page says what to configure and what to do. The reasons and the framework source references (laravel-rust 0.3.0) are in [ADR-0004](DECISIONS/ADR-0004-tenant-isolation-scope.md), cited below as "ADR §n". Parts marked (planned) are not built yet.
+Written for: operators deploying an application that uses laravel-rust-tenancy-pro, and developers writing tenant code in it. This page says what to configure and what to do. The reasons and the framework source references (laravel-rust 0.3.0) are in [ADR-0004](DECISIONS/ADR-0004-tenant-isolation-scope.md), cited below as "ADR §n". Parts marked (planned) are not built yet.
 
 ## The rule
 Every request, job or task that touches tenant data runs with a tenant marker and the tenant's database connection. Both are set together:
@@ -10,7 +10,7 @@ Every request, job or task that touches tenant data runs with a tenant marker an
 
 Tenant resources check that the marker and the connection agree. **If either is missing or they disagree, the result is an error, never the central database or a shared namespace** (ADR §1).
 
-`AF_TENANCY_ALLOW_CENTRAL_FALLBACK` does nothing at run time. Strict mode refuses it at boot, and nothing ever serves central data in place of a tenant's.
+`TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` does nothing at run time. Strict mode refuses it at boot, and nothing ever serves central data in place of a tenant's.
 
 ## What is isolated, and how
 
@@ -51,7 +51,7 @@ Tenant resources check that the marker and the connection agree. **If either is 
 - Scheduler and console commands, until they enter a tenant explicitly.
 
 ## Required configuration
-Strict mode (`AF_TENANCY_STRICT_MODE=true`, the default) checks the first eight rows at boot (planned) and refuses to start if one is wrong. Without strict mode each is a warning. The last two rows are different:
+Strict mode (`TENANCY_PRO_STRICT_MODE=true`, the default) checks the first eight rows at boot (planned) and refuses to start if one is wrong. Without strict mode each is a warning. The last two rows are different:
 - `tenant_disk()` (planned) checks the "Tenant S3 credentials" row each time it builds a disk.
 - The "Server AWS credentials" row is your IAM requirement. This crate cannot check it.
 
@@ -105,10 +105,10 @@ Cache pruning (ADR Consequences, G18):
    - Prefer one job per tenant: inside `within_tenant`, only dispatch the job. The job does the tenant's work in its own context.
    - If the work must run in the command, run it inside `within_tenant`, one tenant at a time. On exit, including on an error or a panic, `within_tenant` restores the previous tenant marker. It refuses to switch from one tenant to another.
    - Inside `within_tenant`, do not call `task::spawn`, `task::spawn_blocking` or `task::background`. A spawned task shares the command's context, so it would see the next tenant's marker.
-   - Never set the tenant marker (`af_tenancy.tenant_id`) yourself.
+   - Never set the tenant marker (`tenancy_pro.tenant_id`) yourself.
 
 ## Suspending a tenant (ADR §8)
-- New requests get 404 in processes whose registry was invalidated, and in all processes after `AF_TENANCY_CACHE_TTL` (default 300 s).
+- New requests get 404 in processes whose registry was invalidated, and in all processes after `TENANCY_PRO_CACHE_TTL` (default 300 s).
 - Requests and jobs already running finish.
 - A queued job's next attempt fails into `failed_jobs`. After reactivation, run `queue:retry <ids>`.
 - Broadcast deliveries already queued are still sent. Existing broadcast subscriptions stay open until the client disconnects.

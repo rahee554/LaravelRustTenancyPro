@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AF-MultiTenancy docs · for Laravel Rust</title>
-  <meta name="description" content="Documentation for AF-MultiTenancy: database-per-tenant multitenancy for Laravel Rust.">
+  <title>tenancy-pro docs · for Laravel Rust</title>
+  <meta name="description" content="Documentation for tenancy-pro: database-per-tenant multitenancy for Laravel Rust.">
   <link rel="icon" type="image/svg+xml" href="favicon/favicon.svg">
   <link rel="alternate icon" href="favicon/favicon.ico">
   <link rel="apple-touch-icon" href="favicon/apple-touch-icon.png">
@@ -93,7 +93,7 @@
   <nav class="side" aria-label="Documentation">
     <div class="brand">
       <img src="../../assets/brand/icon-light-transparent.svg" alt="" width="34" height="34">
-      <div><strong>AF-MultiTenancy</strong><span>for Laravel Rust</span></div>
+      <div><strong>tenancy-pro</strong><span>for Laravel Rust</span></div>
     </div>
     <input class="search" id="search" type="search" placeholder="Search the docs" aria-label="Search the docs">
 
@@ -128,7 +128,7 @@
 
     <section class="doc" id="overview" data-searchable>
       <span class="status">In development</span>
-      <h1>AF-MultiTenancy</h1>
+      <h1>tenancy-pro</h1>
       <p class="lede">Database-per-tenant multitenancy for Laravel Rust. One application, many businesses, no shared data.</p>
       <p>Each customer (tenant) gets its own database and only the ERP modules it has enabled. A request that matches no tenant is refused with a 404. It never falls back to the central database. The crate is the Rust successor to the PHP package <code>artflow-studio/tenancy</code>, with that package's weak points fixed.</p>
       <div class="cards">
@@ -155,10 +155,10 @@
       <ol class="steps">
         <li><strong>Add the dependency.</strong>
 <pre><code>[dependencies]
-af-multitenancy = { path = "../af-multitenancy", features = ["mysql"] }</code></pre></li>
+laravel-rust-tenancy-pro = { path = "../laravel-rust-tenancy-pro", features = ["mysql"] }</code></pre></li>
         <li><strong>Build it.</strong>
 <pre><code>cargo build --features mysql</code></pre></li>
-        <li><strong>Set the environment.</strong> Central database variables are the framework's (<code>DB_CONNECTION</code>, <code>DATABASE_URL</code>). Tenancy settings are the <code>AF_TENANCY_*</code> variables in the <a href="#configuration">configuration</a> section.</li>
+        <li><strong>Set the environment.</strong> Central database variables are the framework's (<code>DB_CONNECTION</code>, <code>DATABASE_URL</code>). Tenancy settings are the <code>TENANCY_PRO_*</code> variables in the <a href="#configuration">configuration</a> section.</li>
         <li><strong>Register the provider.</strong> See <a href="#quick-start">quick start</a>.</li>
         <li><strong>Run the checks.</strong>
 <pre><code>cargo fmt --all -- --check
@@ -177,30 +177,30 @@ cargo test</code></pre></li>
 
     <section class="doc" id="configuration" data-searchable>
       <h2>Configuration</h2>
-      <p class="lede">Settings come from <code>AF_TENANCY_*</code> variables. The framework reads <code>.env</code> in the working directory; real environment variables take precedence.</p>
+      <p class="lede">Settings come from <code>TENANCY_PRO_*</code> variables. The framework reads <code>.env</code> in the working directory; real environment variables take precedence.</p>
       <table>
         <tr><th>Variable</th><th>Default</th><th>Meaning</th></tr>
-        <tr><td><code>AF_TENANCY_ENABLED</code></td><td><code>true</code></td><td>turn tenancy on or off</td></tr>
-        <tr><td><code>AF_TENANCY_STRICT_MODE</code></td><td><code>true</code></td><td>a request with no tenant fails closed</td></tr>
-        <tr><td><code>AF_TENANCY_ALLOW_CENTRAL_FALLBACK</code></td><td><code>false</code></td><td>refused while strict mode is on</td></tr>
-        <tr><td><code>AF_TENANCY_DB_PREFIX</code></td><td><code>tenant_</code></td><td>prefix for tenant database names (<code>[A-Za-z0-9_]</code>, max 32)</td></tr>
-        <tr><td><code>AF_TENANCY_POOL_MAX_CONNECTIONS</code></td><td><code>3</code></td><td>connections one tenant pool may open</td></tr>
-        <tr><td><code>AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS</code></td><td><code>300</code></td><td>connections all tenant pools may open together</td></tr>
-        <tr><td><code>AF_TENANCY_MAX_ACTIVE_POOLS</code></td><td><code>100</code></td><td>tenant pools open at once</td></tr>
-        <tr><td><code>AF_TENANCY_POOL_IDLE_TIMEOUT</code></td><td><code>300</code></td><td>seconds before an idle pool closes</td></tr>
-        <tr><td><code>AF_TENANCY_POOL_ACQUIRE_TIMEOUT</code></td><td><code>10</code></td><td>seconds a request waits for a connection</td></tr>
-        <tr><td><code>AF_TENANCY_CACHE_TTL</code></td><td><code>300</code></td><td>seconds a resolved tenant stays cached</td></tr>
-        <tr><td><code>AF_TENANCY_NEGATIVE_CACHE_TTL</code></td><td><code>60</code></td><td>seconds an unknown host is remembered</td></tr>
-        <tr><td><code>AF_TENANCY_CACHE_MAX_ENTRIES</code></td><td><code>10000</code></td><td>tenant entries the cache may hold</td></tr>
+        <tr><td><code>TENANCY_PRO_ENABLED</code></td><td><code>true</code></td><td>turn tenancy on or off</td></tr>
+        <tr><td><code>TENANCY_PRO_STRICT_MODE</code></td><td><code>true</code></td><td>a request with no tenant fails closed</td></tr>
+        <tr><td><code>TENANCY_PRO_ALLOW_CENTRAL_FALLBACK</code></td><td><code>false</code></td><td>refused while strict mode is on</td></tr>
+        <tr><td><code>TENANCY_PRO_DB_PREFIX</code></td><td><code>tenant_</code></td><td>prefix for tenant database names (<code>[A-Za-z0-9_]</code>, max 32)</td></tr>
+        <tr><td><code>TENANCY_PRO_POOL_MAX_CONNECTIONS</code></td><td><code>3</code></td><td>connections one tenant pool may open</td></tr>
+        <tr><td><code>TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS</code></td><td><code>300</code></td><td>connections all tenant pools may open together</td></tr>
+        <tr><td><code>TENANCY_PRO_MAX_ACTIVE_POOLS</code></td><td><code>100</code></td><td>tenant pools open at once</td></tr>
+        <tr><td><code>TENANCY_PRO_POOL_IDLE_TIMEOUT</code></td><td><code>300</code></td><td>seconds before an idle pool closes</td></tr>
+        <tr><td><code>TENANCY_PRO_POOL_ACQUIRE_TIMEOUT</code></td><td><code>10</code></td><td>seconds a request waits for a connection</td></tr>
+        <tr><td><code>TENANCY_PRO_CACHE_TTL</code></td><td><code>300</code></td><td>seconds a resolved tenant stays cached</td></tr>
+        <tr><td><code>TENANCY_PRO_NEGATIVE_CACHE_TTL</code></td><td><code>60</code></td><td>seconds an unknown host is remembered</td></tr>
+        <tr><td><code>TENANCY_PRO_CACHE_MAX_ENTRIES</code></td><td><code>10000</code></td><td>tenant entries the cache may hold</td></tr>
       </table>
-      <div class="note warn"><strong>Checked at boot.</strong> Invalid values stop the application before it serves a request, and every problem is listed at once. For example, <code>AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS</code> must be at least <code>AF_TENANCY_POOL_MAX_CONNECTIONS</code>, and strict mode refuses the central fallback.</div>
+      <div class="note warn"><strong>Checked at boot.</strong> Invalid values stop the application before it serves a request, and every problem is listed at once. For example, <code>TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS</code> must be at least <code>TENANCY_PRO_POOL_MAX_CONNECTIONS</code>, and strict mode refuses the central fallback.</div>
       <p>The names come from <code>src/config.rs</code>, the source of truth. A ready-to-copy <code>.env.example</code> is not in the repository yet.</p>
     </section>
 
     <section class="doc" id="quick-start" data-searchable>
       <h2>Quick start</h2>
       <p class="lede">Register the provider. This validates configuration at boot.</p>
-<pre><code>use af_multitenancy::TenancyServiceProvider;
+<pre><code>use laravel_rust_tenancy_pro::TenancyServiceProvider;
 
 Application::configure()
     .with_providers(|providers| {
@@ -213,7 +213,7 @@ Application::configure()
 Application::configure()
     .with_providers(|providers| {
         providers.add(
-            af_multitenancy::TenancyServiceProvider::new()
+            laravel_rust_tenancy_pro::TenancyServiceProvider::new()
                 .with_http(resolver, tenancy),
         );
     })
@@ -227,7 +227,7 @@ Application::configure()
       <table>
         <tr><th>Part</th><th>What it is</th></tr>
         <tr><td>Central database</td><td>holds tenants, domains, module assignments and the seed ledger. Never serves tenant data.</td></tr>
-        <tr><td>Tenant database</td><td>one per customer, named from <code>AF_TENANCY_DB_PREFIX</code> and the tenant id.</td></tr>
+        <tr><td>Tenant database</td><td>one per customer, named from <code>TENANCY_PRO_DB_PREFIX</code> and the tenant id.</td></tr>
         <tr><td>Tenant id</td><td><code>[a-z0-9][a-z0-9_-]{0,63}</code>, safe in paths, cache keys and queue names.</td></tr>
         <tr><td>Status</td><td><code>active</code>, <code>inactive</code>, <code>suspended</code> or <code>blocked</code>. Only <code>active</code> is served.</td></tr>
       </table>
@@ -293,7 +293,7 @@ Application::configure()
       <h2>Troubleshooting</h2>
       <table>
         <tr><th>Symptom</th><th>Cause and fix</th></tr>
-        <tr><td>Application will not start and lists <code>AF_TENANCY_*</code> problems</td><td>fix the listed values; they are checked at boot</td></tr>
+        <tr><td>Application will not start and lists <code>TENANCY_PRO_*</code> problems</td><td>fix the listed values; they are checked at boot</td></tr>
         <tr><td>Every tenant route answers 404</td><td>expected until an HTTP resolver is added with <code>with_http</code></td></tr>
         <tr><td>Docker tests fail: missing <code>dockerDesktopLinuxEngine</code> pipe</td><td>start Docker Desktop, then retry</td></tr>
         <tr><td>Windows: <code>python</code> reports "Python was not found"</td><td>use <code>py -3</code> (Axonloop tooling only)</td></tr>
@@ -363,7 +363,7 @@ Application::configure()
     </section>
 
     <footer>
-      AF-MultiTenancy is MIT licensed. The mark is custom package artwork, not an official Laravel or Rust logo.
+      tenancy-pro is MIT licensed. The mark is custom package artwork, not an official Laravel or Rust logo.
     </footer>
   </main>
 </div>

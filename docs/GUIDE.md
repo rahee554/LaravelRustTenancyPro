@@ -1,6 +1,6 @@
-# af-multitenancy: user guide
+# laravel-rust-tenancy-pro: user guide
 
-af-multitenancy lets one Laravel Rust application serve many customers (tenants). Each tenant gets its own database, so one customer's data never mixes with another's. It also lets each tenant use only the ERP modules it has bought. This guide is a first draft. Features marked **(planned)** are not built yet.
+laravel-rust-tenancy-pro lets one Laravel Rust application serve many customers (tenants). Each tenant gets its own database, so one customer's data never mixes with another's. It also lets each tenant use only the ERP modules it has bought. This guide is a first draft. Features marked **(planned)** are not built yet.
 
 **Contents:** [What you can do](#what-you-can-do) · [Install](#install) · [First steps](#first-steps) · [Everyday tasks](#everyday-tasks) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [FAQ](#faq) · [Glossary](#glossary)
 
@@ -29,7 +29,7 @@ af-multitenancy lets one Laravel Rust application serve many customers (tenants)
 1. Add the crate to your application's `Cargo.toml`. This crate is not published to crates.io by this project yet, so use the path to your local copy:
    ```toml
    [dependencies]
-   af-multitenancy = { path = "../af-multitenancy", features = ["mysql"] }
+   laravel-rust-tenancy-pro = { path = "../laravel-rust-tenancy-pro", features = ["mysql"] }
    ```
    Use `features = ["laravel"]` instead if you do not need MySQL.
 
@@ -39,13 +39,13 @@ af-multitenancy lets one Laravel Rust application serve many customers (tenants)
    ```
    You should see a line ending in `Finished` and no errors.
 
-3. Add the tenancy provider to your application. Its module path is `af_multitenancy::TenancyServiceProvider`. `new()` alone answers every `web` and `api` route with 404, so also call `with_http` to serve tenant requests:
+3. Add the tenancy provider to your application. Its module path is `laravel_rust_tenancy_pro::TenancyServiceProvider`. `new()` alone answers every `web` and `api` route with 404, so also call `with_http` to serve tenant requests:
    ```rust
    let tenancy = TenantConnection::from_config(&config)?;
    Application::configure()
        .with_providers(|providers| {
            providers.add(
-               af_multitenancy::TenancyServiceProvider::new()
+               laravel_rust_tenancy_pro::TenancyServiceProvider::new()
                    .with_http(resolver, tenancy),
            );
        })
@@ -73,13 +73,13 @@ The shortest path to a running application is the example app in `examples/basic
 
    The example builds the provider with `new()` only, and its route is in the `api` group, so the group answers 404 before the route runs. This status was derived from the crate source; it was not captured by running the example while this guide was written. Check the address in the startup output.
 
-Note: the example's route does not show tenancy working. It shows that the provider refuses requests without a tenant. The body `af-multitenancy: provider booted` is never returned by the example as built. To see a route answer, add `with_http` (see step 3 of Install).
+Note: the example's route does not show tenancy working. It shows that the provider refuses requests without a tenant. The body `laravel-rust-tenancy-pro: provider booted` is never returned by the example as built. To see a route answer, add `with_http` (see step 3 of Install).
 
 ## Everyday tasks
 
 ### Check your tenancy settings before you deploy
-1. Set the `AF_TENANCY_*` variables you need (see [Configuration](#configuration)).
-2. Start the application. A bad value stops the start with a message such as `AF_TENANCY_ALLOW_CENTRAL_FALLBACK=true is refused while AF_TENANCY_STRICT_MODE=true`.
+1. Set the `TENANCY_PRO_*` variables you need (see [Configuration](#configuration)).
+2. Start the application. A bad value stops the start with a message such as `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true is refused while TENANCY_PRO_STRICT_MODE=true`.
 3. Fix each listed problem and start again.
 
 ### Migrate one tenant
@@ -112,7 +112,7 @@ Your application must register a `TenancyBackend` for these commands (see the mo
 The command only reads. It lists pending migrations and seeders, for example `pending seeders: inventory`.
 
 ### Turn on strict mode (the default)
-Strict mode is on by default. Leave `AF_TENANCY_STRICT_MODE` as `true`. A request with no known tenant then gets a 404. The central fallback cannot be turned on together with strict mode.
+Strict mode is on by default. Leave `TENANCY_PRO_STRICT_MODE` as `true`. A request with no known tenant then gets a 404. The central fallback cannot be turned on together with strict mode.
 
 ### Suspend a tenant (planned)
 Stopping a tenant from being served is planned. The status values exist (`Active`, `Inactive`, `Suspended`, `Blocked`), and only `Active` tenants are served. No command changes a status yet.
@@ -122,32 +122,32 @@ All settings are environment variables. Each one has a default, so you only set 
 
 | Setting | What it does | Default | Example |
 |---|---|---|---|
-| `AF_TENANCY_ENABLED` | Turns tenancy on. When off, no tenant is resolved | `true` | `false` |
-| `AF_TENANCY_STRICT_MODE` | A request with no tenant is refused. The central DB is never used silently | `true` | `true` |
-| `AF_TENANCY_ALLOW_CENTRAL_FALLBACK` | Lets tenant-less requests use the central DB. Refused while strict mode is on | `false` | `false` |
-| `AF_TENANCY_DB_PREFIX` | Prefix for tenant database names. Letters, digits and `_`, at most 32 characters | `tenant_` | `tenant_` |
-| `AF_TENANCY_POOL_MAX_CONNECTIONS` | Connections one tenant may open. At least 1 | `3` | `3` |
-| `AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS` | Connections all tenants may open together. Not less than the per-tenant value | `300` | `300` |
-| `AF_TENANCY_MAX_ACTIVE_POOLS` | Tenant pools open at once. The idle pool used least recently closes first. At least 1 | `100` | `100` |
-| `AF_TENANCY_POOL_IDLE_TIMEOUT` | Seconds an unused tenant pool stays open | `300` | `300` |
-| `AF_TENANCY_POOL_ACQUIRE_TIMEOUT` | Seconds a request waits for a connection | `10` | `10` |
-| `AF_TENANCY_CACHE_TTL` | Seconds a found tenant stays in the cache | `300` | `300` |
-| `AF_TENANCY_NEGATIVE_CACHE_TTL` | Seconds an unknown host is remembered | `60` | `60` |
-| `AF_TENANCY_CACHE_MAX_ENTRIES` | Tenants the cache may hold. At least 1 | `10000` | `10000` |
+| `TENANCY_PRO_ENABLED` | Turns tenancy on. When off, no tenant is resolved | `true` | `false` |
+| `TENANCY_PRO_STRICT_MODE` | A request with no tenant is refused. The central DB is never used silently | `true` | `true` |
+| `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` | Lets tenant-less requests use the central DB. Refused while strict mode is on | `false` | `false` |
+| `TENANCY_PRO_DB_PREFIX` | Prefix for tenant database names. Letters, digits and `_`, at most 32 characters | `tenant_` | `tenant_` |
+| `TENANCY_PRO_POOL_MAX_CONNECTIONS` | Connections one tenant may open. At least 1 | `3` | `3` |
+| `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` | Connections all tenants may open together. Not less than the per-tenant value | `300` | `300` |
+| `TENANCY_PRO_MAX_ACTIVE_POOLS` | Tenant pools open at once. The idle pool used least recently closes first. At least 1 | `100` | `100` |
+| `TENANCY_PRO_POOL_IDLE_TIMEOUT` | Seconds an unused tenant pool stays open | `300` | `300` |
+| `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT` | Seconds a request waits for a connection | `10` | `10` |
+| `TENANCY_PRO_CACHE_TTL` | Seconds a found tenant stays in the cache | `300` | `300` |
+| `TENANCY_PRO_NEGATIVE_CACHE_TTL` | Seconds an unknown host is remembered | `60` | `60` |
+| `TENANCY_PRO_CACHE_MAX_ENTRIES` | Tenants the cache may hold. At least 1 | `10000` | `10000` |
 
 Notes:
-- `AF_TENANCY_RESOLVER` (domain, path or header) is recognized by the code but not read from the environment yet (planned).
+- `TENANCY_PRO_RESOLVER` (domain, path or header) is recognized by the code but not read from the environment yet (planned).
 - The PHP package uses other names for some of these settings. See [FEATURE_PARITY.md](FEATURE_PARITY.md).
 
 ## Troubleshooting
 | You see | Why | Fix |
 |---|---|---|
-| `AF_TENANCY_ALLOW_CENTRAL_FALLBACK=true is refused while AF_TENANCY_STRICT_MODE=true` | Both settings are on. Strict mode forbids the fallback | Remove `AF_TENANCY_ALLOW_CENTRAL_FALLBACK` or set it to `false` |
-| `AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS must be at least AF_TENANCY_POOL_MAX_CONNECTIONS` | The total is smaller than one tenant's limit | Raise the total or lower the per-tenant value |
-| `AF_TENANCY_DB_PREFIX must be at most 32 characters of [A-Za-z0-9_]` | The prefix has another character or is too long | Use letters, digits and `_` only |
+| `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true is refused while TENANCY_PRO_STRICT_MODE=true` | Both settings are on. Strict mode forbids the fallback | Remove `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` or set it to `false` |
+| `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS must be at least TENANCY_PRO_POOL_MAX_CONNECTIONS` | The total is smaller than one tenant's limit | Raise the total or lower the per-tenant value |
+| `TENANCY_PRO_DB_PREFIX must be at most 32 characters of [A-Za-z0-9_]` | The prefix has another character or is too long | Use letters, digits and `_` only |
 | `no tenant owns the domain ...` | No tenant has this domain in the central DB | Check the spelling. Add the domain to the tenant first |
 | `invalid domain: ...` | The host has a port in the wrong place, a path, a wildcard, an IP address or another invalid part | Give only the host name, for example `shop.example.com` |
-| `tenant connections are busy; retry later` (HTTP 503) | All tenant connection slots are in use | Wait and retry. Raise `AF_TENANCY_MAX_ACTIVE_POOLS` or the connection limits if this is common |
+| `tenant connections are busy; retry later` (HTTP 503) | All tenant connection slots are in use | Wait and retry. Raise `TENANCY_PRO_MAX_ACTIVE_POOLS` or the connection limits if this is common |
 | `no tenant for this request` or HTTP 404 | The request did not match an active tenant | Check the host name and that the tenant is `Active` |
 | `tenant database settings are invalid` (HTTP 500) | The tenant's database host or port cannot be used | Check the tenant's database host and port settings |
 | The `tenant:migrate` command fails with a container error | No database backend is registered in your application | Register a `TenancyBackend` in your application (see `src/commands.rs`) |

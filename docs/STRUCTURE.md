@@ -5,7 +5,7 @@ Generated from the source tree. Line counts are measured (`wc -l`, 2026-12-09), 
 | Path | Lines | Concern |
 |---|---|---|
 | src/lib.rs | 67 | Public re-exports |
-| src/config.rs | 96 | TenancyConfig (AF_TENANCY_* env), boot validation |
+| src/config.rs | 96 | TenancyConfig (TENANCY_PRO_* env), boot validation |
 | src/provider.rs | 34 | ServiceProvider: config, register (central migrations, commands), boot |
 | src/laravel.rs | 163 | Module migration sets for the framework |
 | src/migrations.rs | 45 | Central migrations (`tenants`, `domains`) registration |

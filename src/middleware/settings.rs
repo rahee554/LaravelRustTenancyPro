@@ -11,9 +11,9 @@ use crate::tenant::Tenant;
 /// Timeouts applied to every tenant connection.
 #[derive(Debug, Clone, Copy)]
 pub struct ConnectionSettings {
-    /// `AF_TENANCY_POOL_ACQUIRE_TIMEOUT`: how long a query waits for a connection.
+    /// `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT`: how long a query waits for a connection.
     pub acquire_timeout: ExactDuration,
-    /// `AF_TENANCY_POOL_IDLE_TIMEOUT`: how long an unused physical connection stays open.
+    /// `TENANCY_PRO_POOL_IDLE_TIMEOUT`: how long an unused physical connection stays open.
     pub idle_timeout: ExactDuration,
 }
 

@@ -5,14 +5,14 @@ mod backup_common;
 
 use std::sync::Arc;
 
-use af_multitenancy::TenancyBackend;
-use af_multitenancy::backend::BoxFuture;
-use af_multitenancy::ops::backup::{
-    BackupError, ProcessRunner, TenantConnections, ToolCommand, ToolIo, ToolOutput,
-};
 use backup_common::*;
 use laravel::container::Registrar;
 use laravel::testing::MakesConsoleRequests;
+use laravel_rust_tenancy_pro::TenancyBackend;
+use laravel_rust_tenancy_pro::backend::BoxFuture;
+use laravel_rust_tenancy_pro::ops::backup::{
+    BackupError, ProcessRunner, TenantConnections, ToolCommand, ToolIo, ToolOutput,
+};
 
 struct Shared(Arc<FakeRunner>);
 impl ProcessRunner for Shared {
@@ -30,7 +30,7 @@ fn app(runner: &Arc<FakeRunner>) -> laravel::Application {
     laravel::Application::configure()
         .replace_env(laravel::config::Env::default())
         .with_services(move |app: &mut Registrar| {
-            af_multitenancy::commands::register(app);
+            laravel_rust_tenancy_pro::commands::register(app);
             app.instance_as::<dyn TenancyBackend>(Arc::new(Backend(vec!["a"])));
             app.instance_as::<dyn TenantConnections>(Arc::new(connections()));
             app.instance_as::<dyn ProcessRunner>(Arc::new(Shared(shared.clone())));
@@ -39,7 +39,7 @@ fn app(runner: &Arc<FakeRunner>) -> laravel::Application {
 }
 
 // `set_var` is unsafe in edition 2024 and the crate forbids unsafe, so the environment is
-// never changed: these tests run the console paths with AF_TENANCY_BACKUP_DIR unset (skipped
+// never changed: these tests run the console paths with TENANCY_PRO_BACKUP_DIR unset (skipped
 // if the machine sets it), which is the fail-closed refusal path.
 #[laravel::test]
 async fn commands_are_registered_and_parse_their_arguments() {
@@ -60,7 +60,7 @@ async fn commands_are_registered_and_parse_their_arguments() {
 
 #[laravel::test]
 async fn backup_and_restore_refuse_without_a_backup_directory() {
-    if std::env::var_os("AF_TENANCY_BACKUP_DIR").is_some() {
+    if std::env::var_os("TENANCY_PRO_BACKUP_DIR").is_some() {
         return;
     }
     let runner = Arc::new(FakeRunner::new(DUMP_A));

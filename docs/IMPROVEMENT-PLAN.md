@@ -1,6 +1,6 @@
 # Improvement plan: what we do better than laravel-rust-tenancy
 
-Written for: maintainers choosing the next af-multitenancy milestones.
+Written for: maintainers choosing the next laravel-rust-tenancy-pro milestones.
 
 Source studied: a shallow clone of `jonobuilds/laravel-rust-tenancy` at commit `f2114e7` (2026-12-08, "port-laravel-rust-0.3"), kept in `references/laravel-rust-tenancy/`. That folder is read-only reference material. It is not a workspace member and must not be built into this crate.
 

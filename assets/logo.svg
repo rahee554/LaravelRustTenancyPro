@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 120" width="480" height="120" role="img" aria-labelledby="logo-title logo-desc">
-  <title id="logo-title">AF-MultiTenancy for Laravel Rust</title>
-  <desc id="logo-desc">Three separate database cylinders in a dark rounded frame, beside the wordmark AF-MultiTenancy and the line for Laravel Rust.</desc>
+  <title id="logo-title">tenancy-pro for Laravel Rust</title>
+  <desc id="logo-desc">Three separate database cylinders in a dark rounded frame, beside the wordmark tenancy-pro and the line for Laravel Rust.</desc>
   <defs>
     <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0B1020"/>
@@ -27,6 +27,6 @@
   </g>
 
   <!-- Wordmark: natural proportions, no forced stretching -->
-  <text x="132" y="64" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="36" font-weight="700" letter-spacing="-0.5" fill="#F9FAFB">AF-MultiTenancy</text>
+  <text x="132" y="64" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="36" font-weight="700" letter-spacing="-0.5" fill="#F9FAFB">tenancy-pro</text>
   <text x="134" y="90" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#A5B4FC">for Laravel Rust</text>
 </svg>

@@ -1,4 +1,4 @@
-# How af-multitenancy works
+# How laravel-rust-tenancy-pro works
 
 Each tenant has its own database, and the central database only knows which tenant owns which domain and which modules it has enabled. A request is first matched to a tenant, and a tenant that cannot be matched or is not active is refused, never sent to the central database. Only then is the request run on that tenant's connection.
 
@@ -9,7 +9,7 @@ Each tenant has its own database, and the central database only knows which tena
 ## Flow 1: Application boot
 **Starts when:** the application starts with `TenancyServiceProvider` in its provider list. **Ends with:** the application runs, or stops with the problem list.
 
-1. `config` discovers the `AF_TENANCY_*` settings for this crate (`src/provider.rs`, `src/config.rs`).
+1. `config` discovers the `TENANCY_PRO_*` settings for this crate (`src/provider.rs`, `src/config.rs`).
 2. `register` adds the central migrations and the `tenant:migrate` and `tenancy:check` commands (`src/migrations.rs`, `src/commands.rs`).
 3. `boot` reads `TenancyConfig` and calls `problems()`. Any problem stops the application with all problems joined by `; ` (`src/provider.rs`).
 4. Pool limits are checked when a `TenantConnection` is built from config (`src/pool/limits.rs`). No database is contacted at boot.
@@ -19,7 +19,7 @@ sequenceDiagram
   participant App as Application
   participant P as TenancyServiceProvider
   participant C as TenancyConfig
-  App->>P: config (discover AF_TENANCY_*)
+  App->>P: config (discover TENANCY_PRO_*)
   App->>P: register (central migrations, commands)
   App->>P: boot
   P->>C: problems()
@@ -34,7 +34,7 @@ sequenceDiagram
 **Starts when:** an HTTP request arrives. **Ends with:** a response from the tenant's database, or a refusal (404, 503 or 500).
 
 1. The host is normalized into a `Domain` (lowercase, no port, no trailing dot, IDN to punycode). Invalid hosts are refused (`src/domain/normalize.rs`).
-2. The resolver chooses a tenant key from the request. The built-in strategies are domain, path and header (`src/resolver.rs`). The strategy is chosen by code today; reading `AF_TENANCY_RESOLVER` is not wired yet.
+2. The resolver chooses a tenant key from the request. The built-in strategies are domain, path and header (`src/resolver.rs`). The strategy is chosen by code today; reading `TENANCY_PRO_RESOLVER` is not wired yet.
 3. The registry returns the tenant for the key: a cache hit, or one call to the caller's loader on a miss (`src/registry.rs`). The loader that reads the central database is planned.
 4. The middleware refuses a request with no tenant, or a tenant whose status is not `active` (`src/middleware/routing.rs`).
 5. The middleware leases a pool for the tenant from the shared budget. It registers the connection name `tenant:<id>` if the pool is new (`src/middleware/layer.rs`, `src/pool/`).
@@ -87,7 +87,7 @@ The application supplies the backend. The crate ships no MySQL backend yet, so t
 | Only `active` tenants are served | Suspended, inactive and blocked tenants get nothing | `src/tenant.rs` (`TenantStatus::is_servable`), `src/middleware/routing.rs` |
 | Tenant ids, database names and status are validated again when loaded from the central DB | The central DB is trusted less than code | `src/tenant.rs` (`TenantId::new`, `DatabaseName::new`) |
 | Credentials are held in `Secret`, which prints `[redacted]` and has no `Serialize` | Passwords must not reach logs or output | `src/secret.rs` |
-| Each tenant's pool size is at most `AF_TENANCY_POOL_MAX_CONNECTIONS`, and all pools together at most `AF_TENANCY_POOL_MAX_TOTAL_CONNECTIONS` | One tenant cannot exhaust the database | `src/pool/limits.rs`, `src/pool/budget.rs` |
+| Each tenant's pool size is at most `TENANCY_PRO_POOL_MAX_CONNECTIONS`, and all pools together at most `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` | One tenant cannot exhaust the database | `src/pool/limits.rs`, `src/pool/budget.rs` |
 | Central and tenant migrations are separate registries | Central schema and tenant schema change for different reasons (D-005 to D-007) | `src/migrations.rs` (central), `src/laravel.rs` (tenant set) |
 | A tenant's set of migrations is only its enabled modules | Disabled modules leave no migrations to run (D-001) | `src/laravel.rs`, `src/plan.rs` |
 | Disabling a module keeps its tables | Dropping tables would destroy data (D-003) | `src/modules.rs`, `src/plan.rs` |
@@ -127,11 +127,11 @@ A leased pool is never evicted. A pool whose tenant settings changed is unregist
 | Pool budget full (`PoolError::Exhausted`) | Refused, nothing leased | 503 "tenant connections are busy; retry later" |
 | Settings changed under a leased pool (`SettingsChanged`) | Refused until the lease is released | 503, same message |
 | Tenant host or port invalid (`InvalidSettings`) | Refused before any pool is registered | 500 |
-| Invalid `AF_TENANCY_*` value | Application does not start | Boot error listing every problem |
+| Invalid `TENANCY_PRO_*` value | Application does not start | Boot error listing every problem |
 | Unknown tenant on a command (`--domain`) | Command stops | "no tenant owns the domain" |
 | Backend error on a command | Command stops with the backend's message | Error text from the backend |
 
-There is no automatic retry in the crate. A 503 tells the client to retry later. A host that matches no tenant is kept in the negative cache for `AF_TENANCY_NEGATIVE_CACHE_TTL` seconds, so repeated unknown hosts do not reach the central DB on every request (`src/registry.rs`).
+There is no automatic retry in the crate. A 503 tells the client to retry later. A host that matches no tenant is kept in the negative cache for `TENANCY_PRO_NEGATIVE_CACHE_TTL` seconds, so repeated unknown hosts do not reach the central DB on every request (`src/registry.rs`).
 
 ## Concurrency
 - **Registry cache** (`src/registry.rs`, `moka`): concurrent misses for the same host share one loader call (single flight). Invalidation by tenant or host removes entries. A load that runs during an invalidation is not cached. Each process has its own cache, so an invalidation on one instance is not seen by others until the TTL expires.

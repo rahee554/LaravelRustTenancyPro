@@ -35,7 +35,7 @@ use crate::queue::{JobRefusal, RefusalAction, TenantStamp, tenant_of_queue};
 
 /// The hidden context key that names the tenant a request, command or job runs for. Written by
 /// the tenancy middleware at dispatch time and never by application code (ADR-0004 section 1).
-pub const TENANT_MARKER: &str = "af_tenancy.tenant_id";
+pub const TENANT_MARKER: &str = "tenancy_pro.tenant_id";
 
 /// How long a job waits before it is tried again when the pool budget is full.
 const BUSY_BACKOFF_SECONDS: i32 = 5;

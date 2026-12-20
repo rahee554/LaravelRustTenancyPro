@@ -1,5 +1,5 @@
-use af_multitenancy::TenantId;
-use af_multitenancy::mail::{Outgoing, TenantMailers};
+use laravel_rust_tenancy_pro::TenantId;
+use laravel_rust_tenancy_pro::mail::{Outgoing, TenantMailers};
 
 fn main() {
     let mailers = TenantMailers::new();

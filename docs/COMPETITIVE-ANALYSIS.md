@@ -1,6 +1,6 @@
 # Competitive analysis: laravel-rust-tenancy
 
-Written for: maintainers planning the next af-multitenancy milestones.
+Written for: maintainers planning the next laravel-rust-tenancy-pro milestones.
 
 Reviewed: `laravel-rust-tenancy` 0.3.0-beta.1 (published 2026-12-08, MIT, edition 2024, Rust 1.99), read from the published crate source and its README, CHANGELOG and UPGRADE files. Its documentation site was not crawled; statements about its docs come from the README links only.
 

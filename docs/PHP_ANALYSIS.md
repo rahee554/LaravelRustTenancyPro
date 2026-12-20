@@ -1,4 +1,4 @@
-Written for: engineers implementing af-multitenancy and reviewing PHP parity. Source: read-only review of `g:/Web Development/appRepositories/Packages/AF-MultiTenancy` (not modified).
+Written for: engineers implementing laravel-rust-tenancy-pro and reviewing PHP parity. Source: read-only review of `g:/Web Development/appRepositories/Packages/tenancy-pro` (not modified).
 
 # PHP reference analysis (artflow-studio/tenancy)
 
@@ -12,7 +12,7 @@ Note: the review found no `.env.example` in the PHP repo. A root-level `.env.exa
 3. `:32-34` exact-matches `central_domains`; a match skips tenancy.
 4. `:37` calls `DomainResolver::resolve()` (`DomainResolver.php:48`):
    - Health-checks the primary cache store once per process, with fallback to `resolver_fallback_store` (`:119-130`).
-   - Cache key `af_tenancy:domain:{host}`, TTL `resolver_ttl` (default 3600), through `CentralCache` (`:57-61`, key at `:193-196`).
+   - Cache key `tenancy_pro:domain:{host}`, TTL `resolver_ttl` (default 3600), through `CentralCache` (`:57-61`, key at `:193-196`).
    - Miss: `domains JOIN tenants ON tenant_id WHERE domain = host AND tenants.status = 'active'` (`:154-180`).
    - Null results are not cached and throw `TenantCouldNotBeIdentifiedException` (`:74-76`).
 5. `:38` calls `Tenancy::initialize()` (`Tenancy.php:27-46`), which fires `InitializingTenancy` then `TenancyInitialized`.
@@ -49,7 +49,7 @@ Note: the review found no `.env.example` in the PHP repo. A root-level `.env.exa
 4. `TenancyServiceProvider.php:165-169`: maintenance bypass key is an HMAC of `app.key` alone, so one key works for every tenant. `TenantMaintenanceMode.php:166` accepts it from the query string (leaks into logs and Referer). `TenantMaintenanceModeCommand.php:820-821` prints it. Rust: per-tenant keys, header-only.
 5. `Tenant.php:103-111`: activate, deactivate and enableHomepage never call `DomainResolver::invalidateForTenant`; a deactivated tenant resolves for up to 3600 s. Rust: status changes invalidate immediately (spec §6).
 6. `DomainResolver.php:57-76`: unknown hosts never cached, so every unknown Host header hits the DB, and `InitializeTenancyByDomain.php:42` logs a warning each time. Log and DB amplification. Rust: bounded negative cache.
-7. Config line 51: `'404'` is described as the only safe production value, but nothing enforces it; `UNKNOWN_DOMAIN_ACTION=central` is not restricted to local (unlike `admin_disable_auth`, config `:113-114`). Rust: fail closed by default, no central fallback unless explicitly allowed (`AF_TENANCY_ALLOW_CENTRAL_FALLBACK`).
+7. Config line 51: `'404'` is described as the only safe production value, but nothing enforces it; `UNKNOWN_DOMAIN_ACTION=central` is not restricted to local (unlike `admin_disable_auth`, config `:113-114`). Rust: fail closed by default, no central fallback unless explicitly allowed (`TENANCY_PRO_ALLOW_CENTRAL_FALLBACK`).
 8. `TenantContextCache.php:51,:55` forget keys under the current (possibly tenant) prefix without `CentralCache`; `DomainResolver.php:86-89` writes under the central prefix, so invalidation from tenant context misses. `:77-78` always warms the `redis` store while the resolver reads `resolver_store` (default `database`), so warm-up is ineffective by default. `:107-108` `Cache::flush()` clears the whole store.
 9. `DomainResolver.php:154-177`: cached rows include `settings`, `pwa_config`, `seo_config` in plaintext; `settings.mail` may hold tenant mail data. Rust: cache only the minimal tenant context, never secrets.
 10. Config line 344, `TenancyServiceProvider.php:259-262`: `require_tenant_from` defaults false, so tenant mail silently sends as the platform identity.
@@ -58,9 +58,9 @@ Note: the review found no `.env.example` in the PHP repo. A root-level `.env.exa
 13. Migration line 49: `domain` string(255) UNIQUE under utf8mb4 may exceed old MySQL index key limits. Unverified.
 
 ## 7. Env variables the Rust port must keep (compatibility)
-- Core: `DB_CONNECTION`, `DB_ROOT_USERNAME`, `DB_ROOT_PASSWORD`, `APP_DOMAIN`, `UNKNOWN_DOMAIN_ACTION`, `UNKNOWN_DOMAIN_REDIRECT`, `AF_TENANCY_PREFIX`, `AF_TENANCY_API_PREFIX`, `AF_TENANCY_ADMIN_DISABLE_AUTH`, `AF_TENANCY_TERMINAL_ENABLED`.
+- Core: `DB_CONNECTION`, `DB_ROOT_USERNAME`, `DB_ROOT_PASSWORD`, `APP_DOMAIN`, `UNKNOWN_DOMAIN_ACTION`, `UNKNOWN_DOMAIN_REDIRECT`, `TENANCY_PRO_PREFIX`, `TENANCY_PRO_API_PREFIX`, `TENANCY_PRO_ADMIN_DISABLE_AUTH`, `TENANCY_PRO_TERMINAL_ENABLED`.
 - Database: `TENANT_DB_PREFIX`, `TENANT_TEMPLATE_CONNECTION`, `TENANT_CONNECTION_NAME`, `TENANT_DB_CHARSET`, `TENANT_DB_COLLATION`.
-- Scoping and cache: `AF_TENANCY_SCOPE_KEY`, `AF_TENANCY_CACHE_STORE`, `AF_TENANCY_CACHE_FALLBACK_STORE`, `AF_TENANCY_CACHE_TTL`, `AF_TENANCY_TRACK_INTERVAL`, `TENANT_REDIS_STRICT`, `TENANT_REDIS_PREFIX_PATTERN`.
+- Scoping and cache: `TENANCY_PRO_SCOPE_KEY`, `TENANCY_PRO_CACHE_STORE`, `TENANCY_PRO_CACHE_FALLBACK_STORE`, `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_TRACK_INTERVAL`, `TENANT_REDIS_STRICT`, `TENANT_REDIS_PREFIX_PATTERN`.
 - Queue: `TENANT_QUEUE_ISOLATE`, `TENANT_QUEUE_STRATEGY`, `TENANT_QUEUE_FAIL_CLOSED`, `TENANT_QUEUE_FAILED_TABLE`, `TENANT_QUEUE_ISOLATE_BATCHES`, `TENANT_QUEUE_PROCESSES`, `TENANT_QUEUE_SHARED_PROCESSES`, `TENANT_QUEUE_CONNECTIONS_PER_WORKER`, `TENANT_QUEUE_CONNECTION_BUDGET`, `TENANT_QUEUE_MAX_DEDICATED`, `TENANT_QUEUE_FORCE_ROOT_URL`.
 - Mail: `TENANT_MAIL_REQUIRE_FROM`, `TENANT_MAIL_SANDBOX_TO`, `TENANT_MAIL_TAG_MESSAGES`.
 - Logging: `TENANT_LOGGING_ENABLED`, `TENANT_LOGGING_STRATEGY`, `TENANT_LOGGING_DRIVER`, `TENANT_LOGGING_LEVEL`, `TENANT_LOGGING_DAYS`.

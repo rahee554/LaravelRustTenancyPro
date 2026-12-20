@@ -1,5 +1,5 @@
-use af_multitenancy::scope::TenantScope;
-use af_multitenancy::{DatabaseName, Secret, Tenant, TenantDatabase, TenantId, TenantStatus};
+use laravel_rust_tenancy_pro::scope::TenantScope;
+use laravel_rust_tenancy_pro::{DatabaseName, Secret, Tenant, TenantDatabase, TenantId, TenantStatus};
 
 fn main() {
     let tenant = Tenant {

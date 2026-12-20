@@ -1,5 +1,5 @@
-use af_multitenancy::mail::{Outgoing, TenantMailers};
-use af_multitenancy::scope::CentralScope;
+use laravel_rust_tenancy_pro::mail::{Outgoing, TenantMailers};
+use laravel_rust_tenancy_pro::scope::CentralScope;
 
 // A central scope cannot be passed where a tenant scope is required.
 fn send(mailers: &TenantMailers, central: &CentralScope) {

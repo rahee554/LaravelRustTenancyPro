@@ -6,12 +6,12 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use af_multitenancy::backend::{BackendResult, BoxFuture};
-use af_multitenancy::ops::backup::{
+use laravel_rust_tenancy_pro::backend::{BackendResult, BoxFuture};
+use laravel_rust_tenancy_pro::ops::backup::{
     BackupError, ProcessRunner, TenantConnections, ToolCommand, ToolIo, ToolOutput,
 };
-use af_multitenancy::plan::Target;
-use af_multitenancy::{DatabaseName, Domain, Secret, TenancyBackend, TenantDatabase};
+use laravel_rust_tenancy_pro::plan::Target;
+use laravel_rust_tenancy_pro::{DatabaseName, Domain, Secret, TenancyBackend, TenantDatabase};
 
 pub const PASSWORD_A: &str = "pw-for-a-9f3k";
 

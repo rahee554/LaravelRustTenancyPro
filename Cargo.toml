@@ -1,12 +1,12 @@
 [package]
-name = "af-multitenancy"
+name = "laravel-rust-tenancy-pro"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
 description = "Isolated database-per-tenant multitenancy for the Laravel Rust framework"
 readme = "README.md"
-repository = "https://github.com/artflow-studio/af-multitenancy"
+repository = "https://github.com/artflow-studio/laravel-rust-tenancy-pro"
 keywords = ["multitenancy", "tenancy", "laravel", "saas"]
 categories = ["web-programming"]
 

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-labelledby="mark-title">
-  <title id="mark-title">AF-MultiTenancy mark: three isolated tenant databases</title>
+  <title id="mark-title">tenancy-pro mark: three isolated tenant databases</title>
   <defs>
     <linearGradient id="mark-accent" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#FF6A3D"/>

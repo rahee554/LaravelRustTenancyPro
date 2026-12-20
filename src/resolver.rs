@@ -2,7 +2,7 @@
 //!
 //! Applications differ in how a request names its tenant: by domain, by a path prefix, by a header
 //! from a trusted proxy, or by the authenticated user. The resolver is therefore a trait, and the
-//! strategy is chosen at runtime from `AF_TENANCY_RESOLVER`. Nothing here assumes one app shape.
+//! strategy is chosen at runtime from `TENANCY_PRO_RESOLVER`. Nothing here assumes one app shape.
 
 use std::fmt;
 use std::net::IpAddr;
@@ -77,7 +77,7 @@ pub trait TenantResolver: Send + Sync {
     fn resolve(&self, request: &RequestParts) -> Result<Option<TenantKey>, ResolveError>;
 }
 
-/// The built-in strategies, selected by `AF_TENANCY_RESOLVER`.
+/// The built-in strategies, selected by `TENANCY_PRO_RESOLVER`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolverKind {
     /// Tenant from the host name. The default.
@@ -97,7 +97,7 @@ impl FromStr for ResolverKind {
             "path" => Ok(Self::Path),
             "header" => Ok(Self::Header),
             other => Err(format!(
-                "unknown AF_TENANCY_RESOLVER `{other}`; use domain, path or header"
+                "unknown TENANCY_PRO_RESOLVER `{other}`; use domain, path or header"
             )),
         }
     }

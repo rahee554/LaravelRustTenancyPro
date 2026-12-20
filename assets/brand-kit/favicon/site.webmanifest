@@ -1,6 +1,6 @@
 {
-  "name": "AF-MultiTenancy",
-  "short_name": "AF-MultiTenancy",
+  "name": "tenancy-pro",
+  "short_name": "tenancy-pro",
   "icons": [
     {
       "src": "android-chrome-192.png",

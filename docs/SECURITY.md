@@ -58,7 +58,7 @@ and this pass did not add a path to it. So a tenant row whose database equals th
 database's name is still accepted. This is why F-01 is only partially mitigated. The remaining
 control is part of decision D-SEC-1.
 
-Note: `AF_TENANCY_DB_PREFIX` is checked with the same function, so a prefix equal to a system
+Note: `TENANCY_PRO_DB_PREFIX` is checked with the same function, so a prefix equal to a system
 schema name (for example `sys`) is now refused at boot as well.
 
 Regression tests (`src/identifiers.rs`). Each rejected class is checked against the function,
@@ -80,7 +80,7 @@ Regression tests (`src/identifiers.rs`). Each rejected class is checked against 
 - `error_messages_never_repeat_the_input`
 
 Also still in force: `tenant::tests::database_names_reject_injection`, and the boot gate for
-`AF_TENANCY_DB_PREFIX` (`tests/provider_boot.rs::db_prefix_with_sql_metacharacters_is_refused_at_boot`).
+`TENANCY_PRO_DB_PREFIX` (`tests/provider_boot.rs::db_prefix_with_sql_metacharacters_is_refused_at_boot`).
 
 ### F-02 (Medium): provisioning DDL and credentials are not built yet (PHP weaknesses 2 and 3)
 
@@ -112,7 +112,7 @@ Decision D-SEC-1 (to be recorded by the coordinator). When provisioning is added
 
 ### F-03 (Low, fails closed): derived database names can exceed 64 bytes or contain `-`
 
-A tenant id allows `-` and up to 64 bytes. `AF_TENANCY_DB_PREFIX` allows up to 32 bytes. So
+A tenant id allows `-` and up to 64 bytes. `TENANCY_PRO_DB_PREFIX` allows up to 32 bytes. So
 `prefix + id` can be up to 96 bytes and can contain `-`, and `DatabaseName` refuses both. This is
 fail-closed (the tenant cannot be provisioned), not an injection.
 
@@ -198,8 +198,8 @@ own, and the spec requires only the password to be redacted. The crate never log
 - An exhausted pool budget, or settings that changed under a leased pool, return 503 with a fixed
   message.
 - An unknown or invalid host goes to the negative cache and never reaches the central database.
-- `AF_TENANCY_STRICT_MODE` defaults to true. With strict mode on,
-  `AF_TENANCY_ALLOW_CENTRAL_FALLBACK=true` is refused at boot (`provider.rs` `boot` calls
+- `TENANCY_PRO_STRICT_MODE` defaults to true. With strict mode on,
+  `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true` is refused at boot (`provider.rs` `boot` calls
   `TenancyConfig::problems`).
 
 Note: with strict mode off and fallback on, no code path serves central data either. The

@@ -1,6 +1,6 @@
-# AI guide: install and use af-multitenancy
+# AI guide: install and use laravel-rust-tenancy-pro
 
-This page is for AI coding assistants (Claude Code, Codex, Cursor, Copilot and others) working in an application that uses af-multitenancy, or in this crate itself. It is written to be followed step by step. Human readers should use [INSTALLATION.md](INSTALLATION.md) and [GUIDE.md](GUIDE.md).
+This page is for AI coding assistants (Claude Code, Codex, Cursor, Copilot and others) working in an application that uses laravel-rust-tenancy-pro, or in this crate itself. It is written to be followed step by step. Human readers should use [INSTALLATION.md](INSTALLATION.md) and [GUIDE.md](GUIDE.md).
 
 ## Rules to follow first
 
@@ -17,15 +17,15 @@ This page is for AI coding assistants (Claude Code, Codex, Cursor, Copilot and o
 2. Add the crate by path, with the MySQL driver:
    ```toml
    [dependencies]
-   af-multitenancy = { path = "../af-multitenancy", features = ["mysql"] }
+   laravel-rust-tenancy-pro = { path = "../laravel-rust-tenancy-pro", features = ["mysql"] }
    ```
 3. Build: `cargo build --features mysql`.
 4. Register the provider in the application's `with_providers` call:
    ```rust
-   use af_multitenancy::TenancyServiceProvider;
+   use laravel_rust_tenancy_pro::TenancyServiceProvider;
    providers.add(TenancyServiceProvider::new());
    ```
-5. Set the environment. The variable names are the `AF_TENANCY_*` set in `src/config.rs`. The framework's database variables (`DB_CONNECTION`, `DATABASE_URL`) set the central database. Full list: [INSTALLATION.md](INSTALLATION.md#3-configure-the-environment).
+5. Set the environment. The variable names are the `TENANCY_PRO_*` set in `src/config.rs`. The framework's database variables (`DB_CONNECTION`, `DATABASE_URL`) set the central database. Full list: [INSTALLATION.md](INSTALLATION.md#3-configure-the-environment).
 
 ## Verify the install
 
@@ -47,7 +47,7 @@ A passing build with only `TenancyServiceProvider::new()` is correct: tenant rou
 | `TenancyServiceProvider::new()` | register tenancy and validate configuration at boot |
 | `TenancyServiceProvider::with_http(resolver, tenancy)` | serve tenant requests |
 | `TenantConnection::from_config(&config)` | build the per-tenant connection layer |
-| `TenancyConfig` | the typed `AF_TENANCY_*` settings |
+| `TenancyConfig` | the typed `TENANCY_PRO_*` settings |
 | `TenantId`, `TenantStatus`, `Tenant` | tenant identity and state |
 | `Domain`, `CentralDomains` | normalized hosts and the central host set |
 | `ResolverKind`, `TenantResolver`, `RequestParts` | how a tenant is picked from a request |
