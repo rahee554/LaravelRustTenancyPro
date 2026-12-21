@@ -16,11 +16,10 @@ fn restore(
     block_on(restore_tenant(
         &Backend(vec!["a"]),
         &connections(),
+        &suspended(),
         runner,
         settings,
-        "a",
-        file,
-        force,
+        &request("a", file).forced(force),
     ))
     .map(drop)
 }

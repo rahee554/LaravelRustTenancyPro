@@ -23,7 +23,9 @@ const HEAD_CAP: usize = 4096;
 const FORBIDDEN: [&str; 5] = ["prepare", "execute", "outfile", "dumpfile", "load_file"];
 
 /// Words that have no place in a view, routine, trigger or event body a dump carries: they act on
-/// users, files, the server or other databases, and the body is otherwise not parsed.
+/// users, files, the server or other databases, and the body is otherwise not parsed. Routine,
+/// trigger and event bodies are refused outright unless the restore opts in (`--allow-routines`,
+/// see [`super::head::ROUTINE`]); this list is the second line for views and for that opt-in.
 const BODY_DENIED: [&str; 14] = [
     "grant",
     "revoke",
@@ -249,7 +251,12 @@ impl Stmt {
     }
 
     /// The statement ended: check its kind against what `mysqldump` writes.
-    pub(super) fn finish(&self, in_block: bool, names: &mut Names) -> Result<(), Refuse> {
-        head::check(&self.head, self.overflow, in_block, names)
+    pub(super) fn finish(
+        &self,
+        in_block: bool,
+        routines: bool,
+        names: &mut Names,
+    ) -> Result<(), Refuse> {
+        head::check(&self.head, self.overflow, in_block, routines, names)
     }
 }

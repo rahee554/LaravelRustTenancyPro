@@ -10,6 +10,7 @@ use laravel::container::Registrar;
 use laravel::testing::MakesConsoleRequests;
 use laravel_rust_tenancy_pro::TenancyBackend;
 use laravel_rust_tenancy_pro::backend::BoxFuture;
+use laravel_rust_tenancy_pro::ops::admin::TenantAdmin;
 use laravel_rust_tenancy_pro::ops::backup::{
     BackupError, ProcessRunner, TenantConnections, ToolCommand, ToolIo, ToolOutput,
 };
@@ -33,6 +34,7 @@ fn app(runner: &Arc<FakeRunner>) -> laravel::Application {
             laravel_rust_tenancy_pro::commands::register(app);
             app.instance_as::<dyn TenancyBackend>(Arc::new(Backend(vec!["a"])));
             app.instance_as::<dyn TenantConnections>(Arc::new(connections()));
+            app.instance_as::<dyn TenantAdmin>(Arc::new(suspended()));
             app.instance_as::<dyn ProcessRunner>(Arc::new(Shared(shared.clone())));
         })
         .create()
@@ -53,7 +55,15 @@ async fn commands_are_registered_and_parse_their_arguments() {
         .get_arguments()
         .map(|a| a.get_id().as_str().to_owned())
         .collect();
-    for want in ["id", "file", "force"] {
+    for want in [
+        "id",
+        "file",
+        "confirm",
+        "force",
+        "allow_routines",
+        "live",
+        "no_backup",
+    ] {
         assert!(args.iter().any(|a| a == want), "{want} in {args:?}");
     }
 }
@@ -68,6 +78,32 @@ async fn backup_and_restore_refuse_without_a_backup_directory() {
     app.command("tenant:backup a").await.assert_failed();
     app.command("tenant:restore a a.sql").await.assert_failed();
     app.command("tenant:restore a a.sql --force")
+        .await
+        .assert_failed();
+    app.command("tenant:restore a a.sql --allow-routines")
+        .await
+        .assert_failed();
+    app.command("tenant:restore a a.sql --confirm=a --live --no-backup")
+        .await
+        .assert_failed();
+    assert!(runner.calls().is_empty(), "no tool ran");
+}
+
+/// Without a registered `TenantAdmin` the restore command cannot resolve and fails closed.
+#[laravel::test]
+async fn restore_without_a_tenant_admin_fails_and_runs_nothing() {
+    let runner = Arc::new(FakeRunner::new(DUMP_A));
+    let shared = runner.clone();
+    let app = laravel::Application::configure()
+        .replace_env(laravel::config::Env::default())
+        .with_services(move |app: &mut Registrar| {
+            laravel_rust_tenancy_pro::commands::register(app);
+            app.instance_as::<dyn TenancyBackend>(Arc::new(Backend(vec!["a"])));
+            app.instance_as::<dyn TenantConnections>(Arc::new(connections()));
+            app.instance_as::<dyn ProcessRunner>(Arc::new(Shared(shared.clone())));
+        })
+        .create();
+    app.command("tenant:restore a a.sql --confirm=a")
         .await
         .assert_failed();
     assert!(runner.calls().is_empty(), "no tool ran");

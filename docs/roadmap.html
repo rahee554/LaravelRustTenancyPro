@@ -51,7 +51,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <body>
 <main>
 <h1>TenancyPro Roadmap</h1>
-<p>laravel-rust-tenancy-pro: what is done, what is in progress or blocked, what is next, and the numbers behind them. Task counts re-read from the engine on 2026-12-21 (<code>answer standup</code>, <code>answer summary</code>); older sections below carry their own dates. <b>Live MySQL 8.4 isolation and backup round trip passed once; the PostgreSQL canary passed once against postgres:16 but its CI run is pending. Line coverage is not measured.</b></p>
+<p>laravel-rust-tenancy-pro: what is done, what is in progress or blocked, what is next, and the numbers behind them. Task counts re-read from the engine on 2026-12-21 (<code>answer summary</code>, <code>answer standup</code>, revision 1255); older sections below carry their own dates. This page does not claim production readiness. <b>Live MySQL 8.4 isolation and backup round trip passed once; the PostgreSQL canary passed once against postgres:16 but its CI run is pending (needs a pushed branch). Nothing has been published. Line coverage is not measured.</b></p>
 <nav aria-label="Contents">
   <ul>
     <li><a href="#summary">Summary</a></li>
@@ -68,16 +68,16 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <section id="summary">
 <h2>Summary</h2>
 <div class="stats">
-  <div class="stat"><b>78</b><span>AxonLoop tasks done</span><div class="src">answer summary: counts.done (revision 1229)</div></div>
-  <div class="stat"><b>4</b><span>AxonLoop tasks blocked</span><div class="src">answer summary: counts.blocked</div></div>
-  <div class="stat"><b>2</b><span>AxonLoop tasks planned</span><div class="src">answer summary: counts.planned (revision 1229)</div></div>
-  <div class="stat"><b>4</b><span>AxonLoop tasks in review</span><div class="src">answer summary: counts.review</div></div>
-  <div class="stat"><b>94</b><span>AxonLoop tasks, all states</span><div class="src">78 + 4 blocked + 2 planned + 0 running + 6 cancelled + 4 review</div></div>
-  <div class="stat"><b>67 / 74</b><span>scope done (91%); was 27 / 43 (63%) before tasks were added. About 80% of all 94 tasks are done (78)</span><div class="src">answer summary: scope</div></div>
+  <div class="stat"><b>78</b><span>AxonLoop tasks done</span><div class="src">answer summary: counts.done (revision 1255)</div></div>
+  <div class="stat"><b>5</b><span>AxonLoop tasks blocked</span><div class="src">answer summary: counts.blocked</div></div>
+  <div class="stat"><b>0</b><span>AxonLoop tasks planned</span><div class="src">answer summary: counts.planned (revision 1255)</div></div>
+  <div class="stat"><b>5</b><span>AxonLoop tasks in review</span><div class="src">answer summary: counts.review</div></div>
+  <div class="stat"><b>95</b><span>AxonLoop tasks, all states</span><div class="src">78 + 5 blocked + 0 planned + 0 running + 7 cancelled + 5 review</div></div>
+  <div class="stat"><b>67 / 74</b><span>scope done (91%); was 27 / 43 (63%) before tasks were added. 78 of all 95 tasks are done</span><div class="src">answer summary: scope</div></div>
   <div class="stat"><b>10</b><span>sqlite tenants served by the test app; header and query spoofing ignored</span><div class="src">LaravelRustTenancyTestApp run, 2026-12-21</div></div>
-  <div class="stat"><b>387</b><span>lib tests passed, default build (2026-12-21)</span><div class="src">cargo test --lib, scripts/test-pieces.sh lib (no features)</div></div>
+  <div class="stat"><b>387</b><span>lib tests passed, default build (2026-12-21 run; not re-run for this revision)</span><div class="src">cargo test --lib, scripts/test-pieces.sh lib (no features)</div></div>
 </div>
-<p class="note"><b>Verified beyond unit runs:</b> per-tenant MySQL users and PostgreSQL roles (MySQL live canary passed on 8.4; PostgreSQL canary passed once on postgres:16, CI run pending, task PG-LIVE-001 in review); SQLite tenant routing; impersonation and handoff behind an admin authorization witness with audit before sign-in; live MySQL isolation suite and live backup round trip (MySQL 8.4). <b>Still open:</b> BACKUP-001 restore hardening (blocked, owner question Q-0008), OPS-002, PG-LIVE-001 CI run. Coverage percentages are not measured.</p>
+<p class="note"><b>Verified beyond unit runs:</b> per-tenant MySQL users and PostgreSQL roles (MySQL live canary passed on 8.4; PostgreSQL canary passed once on postgres:16, CI run pending, task PG-LIVE-001 in review); SQLite tenant routing; impersonation and handoff behind an admin authorization witness with audit before sign-in; live MySQL isolation suite and live backup round trip (MySQL 8.4). <b>Newly delivered (CHANGELOG Unreleased):</b> one <code>TenantEngine</code> selects the database engine for HTTP, worker and <code>tenant:seed</code> paths; PostgreSQL tenant roles are verified by catalog read-back after the grants (fails closed); SQLite tenant routing; central migrations built with the framework schema builder so a SQLite central connection works; a crates.io release workflow (<code>.github/workflows/release.yml</code>) that is committed but has never run. <b>Reported from the test app (not re-run in this repo for this revision):</b> a central console with a SQLite, MySQL and PostgreSQL concurrent matrix, and a 100-tenant scale test. <b>Still open:</b> BACKUP-001 restore hardening (blocked, owner question Q-0009), OPS-002, PG-LIVE-001 CI run. Coverage percentages are not measured.</p>
 </section>
 
 <section id="done">
@@ -111,6 +111,11 @@ Status: nothing on this page has been built or tested in this revision. Test num
   <tr><td>Laravel Rust 0.4.0 verification</td><td>REL-VERIFY-LARAVEL-040</td><td>A Laravel Rust 0.4 test app that uses the package by path passes <code>cargo check</code></td></tr>
   <tr><td>Lifecycle events on create, drop and purge</td><td>EVENTS-001</td><td><code>src/lifecycle</code>, <code>src/lifecycle/dispatch.rs</code>; lib run 2026-12-21. Activate and suspend events are still open</td></tr>
   <tr><td>Typed per-tenant settings</td><td>SETTINGS-001</td><td><code>src/tenant_settings</code>; lib run 2026-12-21. The live MySQL round-trip is pending</td></tr>
+  <tr><td>One database engine per process for every tenant path</td><td>ADR-0009 amendment</td><td><code>src/middleware/engine.rs</code> (<code>TenantEngine</code>) used by <code>TenantConnection</code>, <code>TenantJobRuntime</code> and <code>tenant:seed</code>; fails closed without an engine. Tests <code>src/middleware/engine/tests.rs</code>, <code>src/pool/engine_tests.rs</code>, <code>src/queue/worker/engine_tests.rs</code>, <code>src/commands/tenant_seed/engine_tests.rs</code></td></tr>
+  <tr><td>PostgreSQL tenant-role read-back verification</td><td>PG-LIVE-001 (in review), ADR-0010</td><td><code>src/postgres/role_provision.rs</code>, tests <code>src/postgres/tests_roles_verify.rs</code>; live canary passed once on postgres:16, CI run pending</td></tr>
+  <tr><td>SQLite tenant routing</td><td>SQLITE-DRIVER-001, ADR-0009</td><td><code>src/sqlite/</code>, <code>tests/sqlite_isolation.rs</code>; the test app served 10 sqlite tenants</td></tr>
+  <tr><td>Central console and scale test (test app)</td><td>test app</td><td>Reported from the LaravelRustTenancyTestApp: SQLite, MySQL and PostgreSQL concurrent matrix and a 100-tenant scale test. Not re-run for this page; the app is outside this repo</td></tr>
+  <tr><td>Release workflow</td><td>release CI</td><td><code>.github/workflows/release.yml</code>, <code>docs/RELEASING.md</code>. Never run on GitHub and not linted locally; nothing is published</td></tr>
 </table>
 </div>
 <h3>Test evidence from the last real runs</h3>
@@ -128,26 +133,28 @@ Status: nothing on this page has been built or tested in this revision. Test num
   <tr><td>Line coverage</td><td>Not measured</td><td><code>docs/TEST-COVERAGE.md</code>: <code>cargo llvm-cov</code> build fails on the Windows host</td></tr>
 </table>
 </div>
-<div class="note">Test attributes in source are a different measure from a run. The counts in section 4e (428 in src, 151 in tests/) measure tests that exist, not tests that pass.</div>
+<div class="note">Test attributes in source are a different measure from a run. The counts in section 4d (631 in src, 184 in tests/, counted 2026-12-21) measure tests that exist, not tests that pass.</div>
 </section>
 
 <section id="blocked">
 <h2>2. In progress and blocked</h2>
-<p>From <code>answer standup</code>, 2026-12-21: 4 blocked, 4 in review, 2 planned, 2 ready, 0 running. The earlier rows for TEST-001, TEST-002, FEAT-004-F3, ISO-DBUSER-001, SEC-H1, CMD-001-F, FEAT-008-F and the resolver follow-ups are no longer blocked.</p>
+<p>From <code>answer standup</code>, 2026-12-21 (revision 1255): 5 blocked, 5 in review, 0 planned, 0 ready, 0 running, 1 open owner question (Q-0009). The earlier rows for TEST-001, TEST-002, FEAT-004-F3, ISO-DBUSER-001, SEC-H1, CMD-001-F, FEAT-008-F and the resolver follow-ups are no longer blocked.</p>
 <div class="scroll">
 <table>
   <tr><th>Task</th><th class="v">Status</th><th>Reason</th><th>Owner action</th></tr>
-  <tr><td>BACKUP-001: per-tenant backup and restore</td><td class="v"><span class="badge blocked">blocked</span></td><td>Failed review 6 times. Question Q-0008: one more round, split, change the acceptance or cancel</td><td>Answer Q-0008</td></tr>
-  <tr><td>BACKUP-001-F1: audit fixes for backup and restore</td><td class="v"><span class="badge blocked">blocked</span></td><td>Depends on BACKUP-001</td><td>Same as BACKUP-001</td></tr>
-  <tr><td>OPS-002: tenant backup, restore and scheduled deletion commands</td><td class="v"><span class="badge blocked">blocked</span></td><td>Needs mysqldump and mysql client tools (download needs owner OK) and the Q-0008 outcome; files overlap BACKUP-001</td><td>Approve the tools; answer Q-0008</td></tr>
-  <tr><td>DOC-001-F: README and command reference</td><td class="v"><span class="badge blocked">blocked</span></td><td>Needs free space on the Z: build drive (the command guard refuses the agent)</td><td>Free space on Z:</td></tr>
+  <tr><td>BACKUP-001: per-tenant backup and restore</td><td class="v"><span class="badge blocked">blocked</span></td><td>Failed review 7 times (round 7: High findings only). Awaiting the owner's answer to Q-0009: one more round, split, change the acceptance or cancel</td><td>Answer Q-0009</td></tr>
+  <tr><td>BACKUP-001-F1: audit fixes for backup and restore</td><td class="v"><span class="badge blocked">blocked</span></td><td>Depends on BACKUP-001; blocked for the owner</td><td>Same as BACKUP-001</td></tr>
+  <tr><td>OPS-002: tenant backup, restore and scheduled deletion commands</td><td class="v"><span class="badge blocked">blocked</span></td><td>Needs mysqldump and mysql client tools (download needs owner OK) and the Q-0009 outcome; files overlap BACKUP-001</td><td>Approve the tools; answer Q-0009</td></tr>
+  <tr><td>DOC-001-F: README and command reference</td><td class="v"><span class="badge blocked">blocked</span></td><td>Needs free space on the Z: build drive: the owner must delete <code>Z:\RUST\builds\af-multitenancy</code> (16.6 GB); the command guard refuses the agent</td><td>Free space on Z:</td></tr>
+  <tr><td>PG-LIVE-001-F: follow-ups for the live PostgreSQL canary</td><td class="v"><span class="badge blocked">blocked</span></td><td>Needs a CI run of the <code>postgres-canary</code> job. The owner must authorize pushing a branch; nothing is pushed</td><td>Authorize a push</td></tr>
 </table>
 </div>
 <h3>In review</h3>
 <div class="scroll">
 <table>
   <tr><th>Task</th><th class="v">Status</th><th>Notes</th></tr>
-  <tr><td>PG-LIVE-001: live PostgreSQL isolation canary</td><td class="v"><span class="badge partial">in review</span></td><td>Passed once against postgres:16. The CI run is still pending (PG-LIVE-001-F)</td></tr>
+  <tr><td>PG-LIVE-001: live PostgreSQL isolation canary</td><td class="v"><span class="badge partial">in review</span></td><td>Passed once against postgres:16. The CI run is still pending (PG-LIVE-001-F, blocked)</td></tr>
+  <tr><td>LIVE-CANARY-MYSQL-CI-001: live MySQL and PostgreSQL canary suite in CI</td><td class="v"><span class="badge partial">in review</span></td><td>Workflow committed, never run on GitHub</td></tr>
   <tr><td>SEC-LOW-CREDS: tool passwords via a 0600 defaults file</td><td class="v"><span class="badge partial">in review</span></td><td>Part of the backup work</td></tr>
   <tr><td>SEC-M3-BACKUP-ENDPOINT: backup and restore use db.endpoint()</td><td class="v"><span class="badge partial">in review</span></td><td>Part of the backup work</td></tr>
   <tr><td>SEC-M4-RESTORE-QUALIFIED: restore --force relaxes only the header comparison</td><td class="v"><span class="badge partial">in review</span></td><td>Part of the backup work</td></tr>
@@ -159,11 +166,11 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <h2>3. Next, prioritised</h2>
 <p>Order follows AxonLoop priority and the critical path reported by <code>answer health</code> (TEST-001, EXAMPLE-001, DOC-001, DOC-003).</p>
 <ol class="prio">
-  <li><strong>Answer Q-0008 (owner).</strong> It decides BACKUP-001 restore hardening and unblocks BACKUP-001-F1 and OPS-002.</li>
-  <li><strong>PG-LIVE-001 CI run, then LIVE-CANARY-MYSQL-CI-001.</strong> Run the live MySQL and PostgreSQL isolation canaries in CI.</li>
-  <li><strong>Free space on Z: for DOC-001-F</strong> (README and command reference).</li>
+  <li><strong>Answer Q-0009 (owner).</strong> It decides BACKUP-001 after seven failed reviews and gates BACKUP-001-F1 and OPS-002.</li>
+  <li><strong>PG-LIVE-001-F: a pushed CI run (owner authorization).</strong> Then LIVE-CANARY-MYSQL-CI-001 can run the live MySQL and PostgreSQL canaries in CI.</li>
+  <li><strong>Free space on Z: for DOC-001-F</strong> (owner deletes <code>Z:\RUST\builds\af-multitenancy</code>).</li>
   <li><strong>Measure line coverage.</strong> The <code>llvm-cov</code> host failure needs a fix or a Linux CI run. No percentage is claimed.</li>
-  <li><strong>Review the four in-review tasks</strong> listed in section 2.</li>
+  <li><strong>Review the five in-review tasks</strong> listed in section 2.</li>
   <li><strong>Refresh <code>docs/FEATURE_PARITY.md</code></strong> from the test evidence.</li>
 </ol>
 <div class="note">Not claimed anywhere in this page: line-coverage percentages, a passing PostgreSQL CI run, or finished restore hardening.</div>
@@ -177,15 +184,15 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <table>
   <tr><th>Status</th><th class="v">Count</th><th>Command</th></tr>
   <tr><td>done</td><td class="v">78</td><td><code>python .axonloop/axonloop.py answer summary</code> (counts.done)</td></tr>
-  <tr><td>blocked</td><td class="v">4</td><td>same (counts.blocked)</td></tr>
-  <tr><td>planned</td><td class="v">2</td><td>same (counts.planned, revision 1229)</td></tr>
+  <tr><td>blocked</td><td class="v">5</td><td>same (counts.blocked)</td></tr>
+  <tr><td>planned</td><td class="v">0</td><td>same (counts.planned, revision 1255)</td></tr>
   <tr><td>running</td><td class="v">0</td><td>same (counts.running)</td></tr>
-  <tr><td>cancelled</td><td class="v">6</td><td>same (counts.cancelled)</td></tr>
-  <tr><td>review</td><td class="v">4</td><td>same (counts.review), 2026-12-21</td></tr>
-  <tr><td><strong>Total</strong></td><td class="v"><strong>94</strong></td><td>sum of the above</td></tr>
+  <tr><td>cancelled</td><td class="v">7</td><td>same (counts.cancelled)</td></tr>
+  <tr><td>review</td><td class="v">5</td><td>same (counts.review), 2026-12-21</td></tr>
+  <tr><td><strong>Total</strong></td><td class="v"><strong>95</strong></td><td>sum of the above</td></tr>
 </table>
 </div>
-<p>Scope: 67 of 74 done (91%). Tasks were added after work started, so the scope went from 27/43 (63%) to 74 tasks. Found work: 13 done, 3 open, 6 cancelled, 22 total. Command: <code>answer summary</code> (scope).</p>
+<p>Scope: 67 of 74 done (91%). Tasks were added after work started, so the scope went from 27/43 (63%) to 74 tasks. Found work: 13 done, 3 open, 7 cancelled, 23 total. Command: <code>answer summary</code> (scope).</p>
 
 <h3>4b. ADRs by status</h3>
 <div class="scroll">
@@ -207,21 +214,21 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <div class="scroll">
 <table>
   <tr><th>Measure</th><th class="v">Value</th><th>Command</th></tr>
-  <tr><td>Tracked files under src/</td><td class="v">123</td><td><code>git ls-files src | wc -l</code></td></tr>
-  <tr><td>Uncommitted new files under src/</td><td class="v">68</td><td><code>git ls-files --others --exclude-standard src | wc -l</code></td></tr>
-  <tr><td>All .rs files under src/</td><td class="v">191</td><td><code>find src -name '*.rs' | wc -l</code></td></tr>
-  <tr><td>Lines of Rust under src/</td><td class="v">27,413</td><td><code>find src -name '*.rs' -exec cat {} + | wc -l</code></td></tr>
+  <tr><td>Tracked files under src/</td><td class="v">248</td><td><code>git ls-files src | wc -l</code></td></tr>
+  <tr><td>Uncommitted new files under src/</td><td class="v">10</td><td><code>git ls-files --others --exclude-standard src | wc -l</code></td></tr>
+  <tr><td>All .rs files under src/</td><td class="v">258</td><td><code>find src -name '*.rs' | wc -l</code></td></tr>
+  <tr><td>Lines of Rust under src/</td><td class="v">39,714</td><td><code>find src -name '*.rs' -exec cat {} + | wc -l</code></td></tr>
 </table>
 </div>
-<p class="note">Per-directory line counts were not re-taken in this revision, so the earlier figures for src/ops, src/mysql and src/mail are dropped. The 300-line split rule (D-012) is not checked on this page.</p>
+<p class="note">Counts above taken 2026-12-21 with the commands shown. Per-directory line counts were not re-taken in this revision, so the earlier figures for src/ops, src/mysql and src/mail are dropped. The 300-line split rule (D-012) is not checked on this page.</p>
 
 <h3>4d. Test count per category</h3>
 <div class="scroll">
 <table>
   <tr><th>Category</th><th class="v">Count</th><th>Command</th></tr>
-  <tr><td>Test attributes in src/</td><td class="v">428</td><td><code>grep -rE '#\[(tokio::)?test\]' src | wc -l</code></td></tr>
-  <tr><td>Test attributes in tests/</td><td class="v">151</td><td><code>grep -rE '#\[(tokio::)?test\]' tests | wc -l</code></td></tr>
-  <tr><td>Ignored tests (need a live server)</td><td class="v">6</td><td><code>grep -rE '#\[ignore' src tests | wc -l</code></td></tr>
+  <tr><td>Test attributes in src/</td><td class="v">631</td><td><code>grep -rE '#\[(tokio::)?test\]' src | wc -l</code></td></tr>
+  <tr><td>Test attributes in tests/</td><td class="v">184</td><td><code>grep -rE '#\[(tokio::)?test\]' tests | wc -l</code></td></tr>
+  <tr><td>Ignored tests (need a live server)</td><td class="v">13</td><td><code>grep -rE '#\[ignore' src tests | wc -l</code></td></tr>
   <tr><td>Lib tests passed, default build</td><td class="v">387 (2026-12-21)</td><td><code>scripts/test-pieces.sh lib</code>, real run</td></tr>
   <tr><td>Tests passed, full default run (earlier)</td><td class="v">333</td><td>earlier full run</td></tr>
   <tr><td>Lib tests passed, mysql</td><td class="v">558 (2026-12-21)</td><td><code>scripts/test-pieces.sh lib</code>, real run; 2 ignored</td></tr>
@@ -233,7 +240,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
 
 <section id="gaps">
 <h2>Functions and commands gaps</h2>
-<p>Source: the verdict tables in <a href="comparison.html#functions">comparison.html (function table)</a> and <a href="comparison.html#commands">comparison.html (command table)</a>, dated 2026-12-20. Each row is an item where we are behind or partial. Task IDs are the ones named in those tables; this page does not create tasks. Rows marked "none" have no AxonLoop task.</p>
+<p>Source: the verdict tables in <a href="comparison.html#functions">comparison.html (function table)</a> and <a href="comparison.html#commands">comparison.html (command table)</a>, dated 2026-12-20 (SQLite row updated 2026-12-21). Each row is an item where we are behind or partial. Task IDs are the ones named in those tables; this page does not create tasks. Rows marked "none" have no AxonLoop task.</p>
 <div class="scroll">
 <table>
   <tr><th>Gap</th><th>AxonLoop task</th><th class="v">Verdict</th></tr>
@@ -252,14 +259,14 @@ Status: nothing on this page has been built or tested in this revision. Test num
   <tr><td>Pending pre-created databases</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>
   <tr><td>Sync, workflows, TenantStream, urls</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>
   <tr><td>Query and subdomain resolvers</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>
-  <tr><td>SQLite driver</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>
+  <tr><td>SQLite driver (tenant routing and file confinement delivered behind the <code>sqlite</code> feature; SQLITE-DRIVER-001 in review)</td><td><code>SQLITE-DRIVER-001</code></td><td class="v"><span class="badge partial">partial</span></td></tr>
   <tr><td>Installer command (tenancy:install)</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>
   <tr><td>Run-for-tenants command (tenants:run)</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>
   <tr><td>Redirect to primary domain</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>
   <tr><td>Reference deep audit (done: <code>docs/REF-AUDIT.md</code>, 25 gap rows)</td><td><code>REF-AUDIT-001</code></td><td class="v"><span class="badge done">done</span></td></tr>
 </table>
 </div>
-<div class="note"><b>Counts (recounted 2026-12-21 after PG-DRIVER-001 moved to match):</b> functions 55 rows: 21 match, 11 ahead, 16 behind, 6 partial, 1 n.a. (SQLite moved to partial) Commands 29 rows: 9 match, 5 ahead, 12 behind, 3 n.a. (recounted 2026-12-21) Top gaps: (1) server and tenant lifecycle control: maintenance, rolling migration, server registry; (2) impersonation, signed URLs, handoff, settings and events, now partial (ported, not wired); (3) SQLite driver.</div>
+<div class="note"><b>Counts (recounted 2026-12-21 after PG-DRIVER-001 moved to match):</b> functions 55 rows: 21 match, 11 ahead, 16 behind, 6 partial, 1 n.a. (SQLite moved to partial) Commands 29 rows: 9 match, 5 ahead, 12 behind, 3 n.a. (recounted 2026-12-21) Top gaps: (1) server and tenant lifecycle control: maintenance, rolling migration, server registry; (2) impersonation, signed URLs, handoff, settings and events, now partial (ported, not wired); (3) SQLite driver, now partial.</div>
 <h3>Stats method</h3>
 <div class="scroll">
 <table>
@@ -315,11 +322,11 @@ Status: nothing on this page has been built or tested in this revision. Test num
   <li>The uncommitted modules (src/mysql, src/mail, src/ops, src/database, src/middleware/resolution.rs) are covered by the 2026-12-21 lib and integration runs. Live MySQL isolation and backup ran once on 8.4.</li>
   <li>Reference package: <code>references/laravel-rust-tenancy/</code> is read-only. <code>docs/IMPROVEMENT-PLAN.md</code> lists where we are ahead (per-tenant DB users, modules, boot safety) and where we are behind (live database tests).</li>
   <li>Security review (<code>docs/SECURITY-REVIEW.md</code>, 2026-12-20): no remote cross-tenant path through HTTP was found. Two High findings (H1, H2) are wrong-database writes or drops in operator paths.</li>
-  <li>No commit, push, publish, or release is performed by this page. Those need owner authorization.</li>
+  <li>No commit, push, publish, or release is performed by this page. Those need owner authorization. <code>.github/workflows/release.yml</code> and the other workflows have never run on GitHub (<code>docs/RELEASING.md</code>).</li>
   <li><b>Ported from the MIT-licensed reference, not built (2026-12-20):</b> <code>src/tenant_settings.rs</code> (+ <code>validate.rs</code>), <code>src/lifecycle.rs</code>, <code>src/impersonation.rs</code> (+ <code>decide.rs</code>, <code>errors.rs</code>, <code>token.rs</code>), <code>src/handoff.rs</code>, <code>src/signed.rs</code>. Framework-independent parts only. Not ported: central table, migrations, model store, middleware, events, Auth login and session marking, <code>signed_route</code> wrapper.</li>
-  <li><b>SQLite:</b> confinement layer only, behind the <code>sqlite</code> feature. The framework driver waits on owner approval for <code>rusqlite</code>.</li>
+  <li><b>SQLite:</b> tenant routing and file confinement behind the <code>sqlite</code> feature (ADR-0009), selected through <code>TenantEngine</code>. <code>tenant:seed</code> and workers use the same engine. SQLITE-DRIVER-001 is in review.</li>
   <li><b>Open security risks:</b> impersonation issuance is not authorised by the package (any central caller can mint tokens); handoff is unreviewed in the reference; the tenant-scope check is a guard, not a wall; signature validity relies on the framework's check; some comparisons use <code>==</code> on non-secret values.</li>
-  <li><b>Open mismatch:</b> <code>CLAUDE.md</code> says laravel-rust 0.3.0; <code>Cargo.toml</code> pins 0.4.0. Resolve before framework-facing work.</li>
+  <li><b>Resolved:</b> <code>CLAUDE.md</code> now names laravel-rust 0.4.0, the version <code>Cargo.toml</code> pins.</li>
 </ul>
 </section>
 

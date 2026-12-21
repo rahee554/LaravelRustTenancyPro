@@ -26,6 +26,8 @@ Implemented commands: `tenant:migrate`, `tenancy:check`, `tenant:seed`, `tenant:
 | tenant:list | `tenant:list` | done (fake `TenantAdmin`) | `tests/commands_admin.rs::list_and_show_print_no_credentials_and_unknown_fails` |
 | tenant:activate | `tenant:activate <id> [--connection]` | partial | Tests exist (`commands::tenant_status::tests::status_commands_are_in_the_framework_command_list`, `ops::admin::status::tests::active_activates_and_suspended_or_blocked_suspend`) but no run is recorded. Reference has no equivalent. |
 | tenant:suspend | `tenant:suspend <id> [--connection]` | partial | Same tests as `tenant:activate` (`ops::admin::status::tests::activating_an_unfinished_create_is_refused_but_suspending_it_is_not`); no run recorded. |
+| (none in reference) | `tenant:schedule-drop <id> --confirm <id> [--days] [--cancel]` | partial | Written in `src/commands/tenant_delete.rs` over `ops::delete`; tests exist, no run recorded. Reference has no equivalent. |
+| (none in reference) | `tenant:purge-due [--execute] [--no-backup]` | partial | Dry run unless `--execute`; same source and status as `tenant:schedule-drop`. Reference has no equivalent. |
 | tenant:link | tenant:link | planned | | not built |
 | tenant:manage | tenant:manage | planned | | not built |
 | tenant:directories | tenant:directories | planned | | not built |
@@ -78,7 +80,7 @@ tenant:show, tenant:update, tenant:activate, tenant:suspend, tenant:clone, tenan
 
 Implemented from this list, with tests: `tenant:show` (`tests/commands_admin.rs::list_and_show_print_no_credentials_and_unknown_fails`), `tenant:restore` (`tests/backup_restore.rs::restore_refuses_another_tenants_dump_unless_forced`; the live round trip `tests/backup_live.rs` needs MySQL), `tenant:migrate`, `tenant:seed`, and `tenant:migrate-status` (`tests/commands_admin.rs::migrate_status_is_read_only_and_refuses_unknown_tenant`). Partial (tests, no recorded run): `tenant:activate`, `tenant:suspend`, `tenant:schedule-drop`, `tenant:purge-due` (`ops::delete::tests`). Not implemented: `tenant:update`, `tenant:clone`, `tenant:health`, `tenant:pools`, `tenant:stats`, `tenant:cache-clear`, `tenant:rotate-credentials`, `tenancy:config`, `tenancy:status`, `tenant:run`.
 
-Mapped to existing PHP commands: PHP `tenant:backup` maps to `tenant:backup` (same name, done, test `tests/backup_isolation.rs::backup_dumps_only_the_named_tenants_database_without_leaking_credentials`, with `tenant:restore`; both need `TENANCY_PRO_BACKUP_DIR`, and `TENANCY_PRO_MYSQLDUMP` / `TENANCY_PRO_MYSQL` override the tool paths). PHP `tenant:analytics` maps to `tenant:stats`.
+Mapped to existing PHP commands: PHP `tenant:backup` maps to `tenant:backup` (same name, done, test `tests/backup_isolation.rs::backup_dumps_only_the_named_tenants_database_without_leaking_credentials`, with `tenant:restore`; both need `TENANCY_PRO_BACKUP_DIR`, and `TENANCY_PRO_MYSQLDUMP` / `TENANCY_PRO_MYSQL` override the tool paths). Stored routines, triggers and events are off by default: `tenant:backup` dumps them only with `TENANCY_PRO_BACKUP_ROUTINES=true`, and `tenant:restore` accepts them only with `--allow-routines` (`--force` does not imply it). PHP `tenant:analytics` maps to `tenant:stats`.
 
 ## Database servers (SERVER-CMD-001)
 Names are `tenancy:server-*` (the reference uses `tenants:server-*`). The server list is derived on every call from the application's default server, the admin connection's server and the tenants' stored placements, so no password is held or printed (security review H1).

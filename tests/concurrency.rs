@@ -106,7 +106,7 @@ fn stress(tenants: usize, threads: usize) {
                         Err(PoolError::Exhausted { .. }) => {
                             refused.fetch_add(1, Ordering::SeqCst);
                         }
-                        Err(PoolError::SettingsChanged) => {
+                        Err(PoolError::SettingsChanged | PoolError::EngineMismatch) => {
                             sink.violations.fetch_add(1, Ordering::SeqCst);
                         }
                     }

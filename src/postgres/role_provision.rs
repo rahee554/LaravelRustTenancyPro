@@ -3,7 +3,9 @@
 //! Fail closed, as the MySQL per-tenant user (ADR-0005): a role of the generated name that already
 //! exists is refused before anything is made; a failed `CREATE ROLE` makes nothing; after it
 //! succeeds, any failed grant revokes what was granted and drops the role again, and the error
-//! says whether that worked. A drop removes only the stored role, and only when it is the role
+//! says whether that worked. The same undo runs when the catalog, read back after the grants,
+//! shows the role can still create objects or temporary tables (a `REVOKE` the admin may not make
+//! is only a warning). A drop removes only the stored role, and only when it is the role
 //! generated for that database; any other stored name is refused before a statement is sent.
 
 use laravel::db::{Connection, Driver};
@@ -28,8 +30,11 @@ impl PostgresDatabaseManager {
     ///
     /// # Errors
     ///
-    /// [`BackendError`] when the name is refused, the role already exists, `tenant_db` is not a
-    /// PostgreSQL connection on `database`, or a statement fails (everything made is undone).
+    /// [`BackendError`] when the name is refused, the manager has a
+    /// [`with_connect_role`](Self::with_connect_role) (the two do not combine), the role already
+    /// exists, `tenant_db` is not a PostgreSQL connection on `database`, a statement fails, or the
+    /// role can still create objects in its schema or `public` or temporary tables after the
+    /// grants (everything made is undone in the last three cases).
     pub async fn create_tenant_role(
         &self,
         database: &str,
@@ -37,6 +42,12 @@ impl PostgresDatabaseManager {
         settings: &PgRoleSettings,
     ) -> BackendResult<ProvisionedRole> {
         check_target(self.prefix(), database)?;
+        if self.connect_role().is_some() {
+            return Err(BackendError::new(
+                "refusing: per-tenant roles cannot be combined with a shared connect role \
+                 (with_connect_role), which keeps CONNECT and TEMPORARY on every tenant database",
+            ));
+        }
         let tenant_db = tenant_connection(tenant_db)?;
         create_tenant_role(self.admin(), &tenant_db, database, settings).await
     }
@@ -122,7 +133,36 @@ pub(super) async fn create_tenant_role(
             return Err(undo(server, tenant_db, database, &role, settings, &cause).await);
         }
     }
+    if let Err(cause) = verify_withheld(tenant_db, database, &role, settings).await {
+        return Err(undo(server, tenant_db, database, &role, settings, &cause).await);
+    }
     Ok(ProvisionedRole { role, password })
+}
+
+/// Reads back, one privilege per lookup, that the new role holds none of [`role_sql::forbidden`].
+/// A `REVOKE` the admin may not make only warns, so success of the statements proves nothing.
+/// `Err` is a fixed cause (no server text past the framework's error, no credential).
+async fn verify_withheld(
+    tenant_db: &impl RoleAdmin,
+    database: &str,
+    role: &PgRole,
+    settings: &PgRoleSettings,
+) -> Result<(), String> {
+    for check in role_sql::forbidden(database, settings.schema()) {
+        match tenant_db.holds(check.sql, role, &check.object).await {
+            Ok(false) => {}
+            Ok(true) => {
+                return Err(format!(
+                    "refusing: the tenant role still holds {} after the grants (PUBLIC keeps it \
+                     and the admin could not revoke it, as on PostgreSQL 14 and older when the \
+                     admin does not own the schema; see ADR-0010)",
+                    check.what
+                ));
+            }
+            Err(e) => return Err(format!("checking the tenant role's privileges failed: {e}")),
+        }
+    }
+    Ok(())
 }
 
 /// Revokes and drops the role just made, and reports `cause` with the outcome.
@@ -136,7 +176,10 @@ async fn undo(
 ) -> BackendError {
     let left = match revoke_and_drop(server, Some(tenant_db), database, role, settings).await {
         Ok(()) => "the new role was dropped again".to_owned(),
-        Err(_) => format!("the new role `{role}` was left behind and must be dropped by hand"),
+        Err(e) => format!(
+            "the new role `{role}` was left behind and must be dropped by hand; the rollback \
+             failed: {e}"
+        ),
     };
     BackendError::new(format!("{cause} ({left})"))
 }

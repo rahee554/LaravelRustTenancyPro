@@ -37,12 +37,13 @@ impl std::error::Error for RoutingError {}
 impl RoutingError {
     /// The HTTP status the middleware answers with: 404 when there is no servable tenant, 503
     /// when the pool budget is exhausted or the tenant's settings changed under a leased pool (both
-    /// temporary), 500 when the tenant's settings are invalid.
+    /// temporary), 500 when the tenant's settings are invalid or its open pool belongs to another
+    /// database engine (a wiring error that retrying does not fix).
     pub fn status(&self) -> u16 {
         match self {
             Self::MissingTenant | Self::NotServable(_) => 404,
             Self::Pool(PoolError::Exhausted { .. } | PoolError::SettingsChanged) => 503,
-            Self::InvalidSettings => 500,
+            Self::Pool(PoolError::EngineMismatch) | Self::InvalidSettings => 500,
         }
     }
 }

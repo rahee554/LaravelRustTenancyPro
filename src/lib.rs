@@ -32,6 +32,8 @@ pub use ops::{CheckEntry, MigrateReport, OpsError};
 
 #[cfg(test)]
 mod fake_backend;
+#[cfg(all(test, feature = "laravel"))]
+mod memory_queue;
 
 #[cfg(feature = "laravel")]
 pub mod commands;
@@ -51,6 +53,11 @@ pub mod migrations;
 pub mod provider;
 #[cfg(feature = "laravel")]
 pub use provider::TenancyServiceProvider;
+
+#[cfg(feature = "central-console")]
+pub mod central_console;
+#[cfg(feature = "central-console")]
+pub use central_console::TenancyConsoleProvider;
 
 pub mod database;
 pub mod identifiers;
@@ -72,6 +79,11 @@ pub use database_mode::{
 pub mod registry;
 pub use registry::{LoaderError, RegistryConfig, RegistryError, TenantRegistry};
 
+pub mod maintenance;
+pub use maintenance::{
+    MaintenanceCache, MaintenanceScope, MaintenanceSnapshot, MaintenanceState, MaintenanceStore,
+};
+
 pub mod resolver;
 pub use resolver::{
     OriginResolver, QueryResolver, RequestParts, ResolveError, ResolverKind, TenantKey,
@@ -80,14 +92,14 @@ pub use resolver::{
 
 pub mod pool;
 pub use pool::{
-    ConnectionSink, PoolBudget, PoolError, PoolLease, PoolLimits, PoolLimitsError, PoolStats,
-    tenant_connection_name,
+    ConnectionEngine, ConnectionSink, PoolBudget, PoolError, PoolLease, PoolLimits,
+    PoolLimitsError, PoolStats, tenant_connection_name,
 };
 
 pub mod middleware;
 pub mod routes;
 #[cfg(feature = "laravel")]
-pub use middleware::{ConnectionSettings, TenantConnection};
+pub use middleware::{CentralMaintenance, ConnectionSettings, TenantConnection, TenantEngine};
 pub use middleware::{RoutingError, TenantContext};
 pub use routes::{HostKind, UniversalRule};
 

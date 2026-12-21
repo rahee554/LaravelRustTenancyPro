@@ -110,8 +110,8 @@ Rules:
 - `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true` is refused while `TENANCY_PRO_STRICT_MODE=true`. Boot fails.
 - `TENANCY_PRO_DB_PREFIX` is validated but no code applies it to a name. Do not rely on it.
 - `TENANCY_PRO_RESOLVER` is not read at runtime. The resolver is chosen in code (step 6). Do not set it.
-- The cache variables `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL` and `TENANCY_PRO_CACHE_MAX_ENTRIES` are not read by any request path (`TenantRegistry` is not constructed outside tests). Do not rely on them.
-- `TENANCY_PRO_ENABLED` is defined but not read by any code. Do not rely on it.
+- The cache variables `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL` and `TENANCY_PRO_CACHE_MAX_ENTRIES` configure the request-path `TenantRegistry` (`src/config.rs:75-82`, `src/middleware/resolution.rs:186`). A TTL of 0 turns that cache off.
+- `TENANCY_PRO_ENABLED=false` makes the tenancy middleware answer every request with 404 (`src/middleware/resolution.rs:200,237`).
 
 Check (boot fails with a message when a value is invalid):
 
@@ -464,7 +464,8 @@ The MySQL backend (feature `mysql`) implements all of these. Step 6 registers th
 If you do not use the MySQL backend, implement `TenancyBackend` (six methods, `src/backend.rs`). Its `apply_migrations` must take a per-target lock and skip names already recorded. Register it with `app.instance_as::<dyn TenancyBackend>(...)`.
 
 Job runtime (not wired by the provider):
-- `TenantJobRuntime::new(loader, pools, settings)` (`src/queue/worker/runtime.rs:57`). Pass `tenancy.pools().clone()` (the `TenantConnection` budget) and `ConnectionSettings::from_config(&config)`.
+- `TenantJobRuntime::new(loader, pools, settings)` (`src/queue/worker/runtime.rs`). Pass `tenancy.pools().clone()` (the `TenantConnection` budget) and `tenancy.settings()`, then `.with_engine(tenancy.engine().clone())` so jobs open the same engine as requests (ADR-0009). When omitted, each job uses the `TenantEngine` registered in the container and fails closed when there is none; it never assumes MySQL.
+- `tenant:seed` resolves a `TenantEngine` from the container. `with_http` registers the layer's engine; without `with_http`, call `app.instance(TenantEngine::MySql)` (or the SQLite engine) or the command fails closed.
 - Attaching it to the framework's queue worker was **NOT VERIFIED**. Treat it as app work.
 
 Mail, storage, cache and broadcasting: the crate has helpers (`src/mail.rs`, `src/storage.rs`, `src/cache.rs`, `src/broadcasting.rs`). The provider does not wire them. Read [ISOLATION.md](ISOLATION.md) and the relevant ADR before use. Per-tenant mail transport needs a framework feature that is not built (see [ROADMAP.md](ROADMAP.md)).
@@ -493,8 +494,8 @@ Never register a tenant route outside `tenant_only` or a `HostSplit` universal g
 | Boot fails: `SESSION_CONNECTION is set` / `SESSION_DOMAIN is set` / `SESSION_TABLE names a schema` | `src/session/check.rs` | Unset that variable, or use an unqualified table name. |
 | Every tenant route returns 404 | Provider has no `with_http` (step 4), or the host is not a tenant, or the tenant is not `active` | Use step 6. Check `tenants.domain` and `tenants.status`. |
 | Setting `TENANCY_PRO_RESOLVER` changes nothing | Not read at runtime (`src/resolver.rs`) | Choose the resolver in code with `resolver::build`. |
-| Setting `TENANCY_PRO_CACHE_TTL` (or the other cache variables) changes nothing | Not read by any request path | No workaround in this version. |
-| Setting `TENANCY_PRO_ENABLED=false` does not disable tenant routes | Not read by code | Remove the tenant group from routing, or do not call `with_http`. |
+| A suspended tenant is still served for a while | Request-path cache keeps the entry until `TENANCY_PRO_CACHE_TTL` ends | Lower the TTL (0 turns the cache off); admin commands invalidate the entry. |
+| Setting `TENANCY_PRO_ENABLED=false` makes every tenant route answer 404 | Read by the tenancy middleware (`src/middleware/resolution.rs:237`) | Set it to `true` (the default). |
 | `tenant:create` refuses: `refusing: the database host is invalid` | `--host` is not `host[:port]` | Fix the host. |
 | `tenant:create` refuses: `--username needs --password-file` or `--password-file is only used with --username` | `--username` without `--password-file`, or the reverse | Pass both or neither. |
 | `tenant:create` refuses with a policy message | `new_tenant_mode` not allowed by policy (`MysqlSettings::with_modes`) | Default mode is off unless configured. See MIGRATE-EXISTING-APP.md. |

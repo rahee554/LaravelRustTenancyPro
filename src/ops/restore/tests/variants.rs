@@ -3,11 +3,13 @@
 
 use super::*;
 
+/// Refused even with `--allow-routines`, the more permissive mode, so routine bodies reach the
+/// deny list instead of the blanket routine refusal.
 fn refused(text: &str) {
+    let got = scan_text_with(text, true);
     assert!(
-        matches!(scan_text(text), Err(BackupError::UnreadableDump(_))),
-        "{text:?} must be refused as unreadable, got {:?}",
-        scan_text(text)
+        matches!(got, Err(BackupError::UnreadableDump(_))),
+        "{text:?} must be refused as unreadable, got {got:?}"
     );
 }
 
@@ -62,7 +64,7 @@ fn only_ascii_safe_client_charsets_are_accepted() {
 }
 
 fn refused_bytes(bytes: &[u8]) {
-    let got = scan_dump(&mut std::io::Cursor::new(bytes.to_vec()));
+    let got = scan_dump_with(&mut std::io::Cursor::new(bytes.to_vec()), true);
     assert!(
         matches!(got, Err(BackupError::UnreadableDump(_))),
         "{bytes:?} must be refused as unreadable, got {got:?}"
@@ -187,13 +189,14 @@ fn bodies_cannot_reach_other_databases_users_or_grants() {
 }
 
 #[test]
-fn ordinary_routine_bodies_are_still_accepted() {
-    scan(
-        "DELIMITER ;;\n\
+fn ordinary_routine_bodies_are_still_accepted_with_the_opt_in() {
+    let trigger = "DELIMITER ;;\n\
          /*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `t_bi` BEFORE INSERT ON `t` FOR EACH ROW BEGIN\n\
            SET NEW.created_by = USER(); SET NEW.db = DATABASE(); END */;;\n\
-         DELIMITER ;\n",
-    );
+         DELIMITER ;\n";
+    let got = scan_text_with(trigger, true);
+    assert!(got.is_ok(), "{got:?}");
+    assert!(scan_text(trigger).is_err(), "not without the opt-in");
     scan("CREATE TABLE `database` (`user` int, `use` int, `grant` int);");
 }
 

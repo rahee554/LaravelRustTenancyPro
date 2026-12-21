@@ -13,15 +13,15 @@ fn restore_refuses_another_tenants_dump_unless_forced() {
     let settings = BackupSettings::new(&d);
     let backend = Backend(vec!["a", "b"]);
     let runner = FakeRunner::new("");
+    let admin = suspended();
     let restore = |id: &str, file: &str, force: bool| {
         block_on(restore_tenant(
             &backend,
             &connections(),
+            &admin,
             &runner,
             &settings,
-            id,
-            file,
-            force,
+            &request(id, file).forced(force),
         ))
     };
     let err = restore("b", "a.sql", false).unwrap_err();
@@ -80,15 +80,15 @@ fn restore_refuses_traversal_absolute_paths_and_unnamed_dumps() {
     let settings = BackupSettings::new(&d);
     let runner = FakeRunner::new("");
     let backend = Backend(vec!["a"]);
+    let admin = suspended();
     let restore = |file: &str| {
         block_on(restore_tenant(
             &backend,
             &connections(),
+            &admin,
             &runner,
             &settings,
-            "a",
-            file,
-            false,
+            &request("a", file),
         ))
     };
     let name = outside.file_name().unwrap().to_str().unwrap().to_owned();
@@ -155,11 +155,10 @@ CREATE TABLE t (a int, FOREIGN KEY (a) REFERENCES tenant_b.p (id));
         let result = block_on(restore_tenant(
             &backend,
             &connections(),
+            &suspended(),
             &runner,
             &settings,
-            "a",
-            name,
-            false,
+            &request("a", name),
         ));
         assert!(
             matches!(result, Err(BackupError::DatabaseMismatch { .. })),

@@ -15,10 +15,16 @@ use super::identifier::{
     PgIdentifierError, quoted_pg_identifier, validate_pg_identifier, validate_pg_role,
 };
 
-/// `CREATE DATABASE "name"`. It fails when the database exists, so a tenant never adopts a
-/// database it did not create.
+/// `CREATE DATABASE "name" TEMPLATE template0`. It fails when the database exists, so a tenant
+/// never adopts a database it did not create. `template0` is the pristine template: objects,
+/// grants or extensions someone added to `template1` are not copied into tenant databases. No
+/// encoding or locale is given, so template0's (the cluster defaults from `initdb`) apply, which
+/// is always compatible; any role with `CREATEDB` may copy it (`datistemplate`).
 pub(crate) fn create_database(name: &str) -> Result<String, PgIdentifierError> {
-    Ok(format!("CREATE DATABASE {}", quoted_pg_identifier(name)?))
+    Ok(format!(
+        "CREATE DATABASE {} TEMPLATE template0",
+        quoted_pg_identifier(name)?
+    ))
 }
 
 /// `DROP DATABASE IF EXISTS "name" WITH (FORCE)` (PostgreSQL 13 or later): a retried drop
@@ -46,7 +52,7 @@ pub(crate) const CONNECT_PRIVILEGES: &str = "CONNECT, TEMPORARY";
 /// A `DO` block granting [`CONNECT_PRIVILEGES`] on `database` to `role` if such a role exists. A
 /// configured login is not always a role: a pooler such as Supavisor maps `postgres.<project>` to
 /// `postgres`, which owns what it creates and needs no grant. Both names reach the server as
-/// literals and are quoted there by `format('%I')`.
+/// literals and are quoted there by `pg_catalog.format('%I')`.
 ///
 /// The reference stripped the dollar tag from the role with one `replace` pass, which a nested tag
 /// (`$tenancy_$tenancy_grant$grant$`) survives; here the role is validated instead, so it cannot
@@ -58,8 +64,8 @@ pub(crate) fn grant_if_role_exists(
     let database = validate_pg_identifier(database)?;
     let role = validate_pg_role(role)?;
     Ok(format!(
-        "DO $tenancy_grant$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}') THEN \
-         EXECUTE format('GRANT {CONNECT_PRIVILEGES} ON DATABASE %I TO %I', '{database}', '{role}'); \
+        "DO $tenancy_grant$ BEGIN IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '{role}') THEN \
+         EXECUTE pg_catalog.format('GRANT {CONNECT_PRIVILEGES} ON DATABASE %I TO %I', '{database}', '{role}'); \
          END IF; END $tenancy_grant$"
     ))
 }

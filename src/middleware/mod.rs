@@ -35,15 +35,25 @@ mod not_found;
 mod routing;
 
 #[cfg(feature = "laravel")]
+mod engine;
+#[cfg(feature = "laravel")]
 mod layer;
+#[cfg(feature = "laravel")]
+mod maintenance;
 #[cfg(feature = "laravel")]
 mod resolution;
 #[cfg(feature = "laravel")]
 mod settings;
+#[cfg(feature = "laravel")]
+mod unavailable;
 
 pub use context::TenantContext;
 #[cfg(feature = "laravel")]
+pub use engine::TenantEngine;
+#[cfg(feature = "laravel")]
 pub use layer::TenantConnection;
+#[cfg(feature = "laravel")]
+pub use maintenance::{CentralMaintenance, maintenance_response};
 #[cfg(feature = "laravel")]
 pub use not_found::not_found;
 pub use not_found::{NOT_FOUND_BODY, NOT_FOUND_CONTENT_TYPE, NOT_FOUND_HEADERS, NOT_FOUND_STATUS};

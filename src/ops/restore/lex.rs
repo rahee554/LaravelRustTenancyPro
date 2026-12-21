@@ -7,6 +7,7 @@
 //! rest is refused with a reason:
 //!
 //! - a backslash outside a string (`\r`, `\T`, `\P`, `\!` and every other client command);
+//! - a `$` outside a string, comment or backtick name (a dollar-quoted string in the client);
 //! - a `/*` inside an executable comment, a NUL byte, an unterminated string or comment;
 //! - `--` followed by a control byte other than tab and LF (CR only as part of a CRLF line end),
 //!   or by a byte above 0x7F;
@@ -57,8 +58,9 @@ pub(super) struct Lexer {
     at_start: bool,
 }
 
+/// `$` is not a word byte: see the `$` arm in [`Lexer::normal`].
 fn is_word(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
+    b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
 }
 
 impl Lexer {
@@ -137,11 +139,13 @@ impl Lexer {
                 self.begin();
                 self.st = St::Back;
             }
-            // A `$` that starts a token can open a dollar-quoted string in a current Oracle client
-            // (`$$ ... $$`, `$tag$ ... $tag$`), inside which `;`, comments and `\\` commands are
-            // ignored. The scanner reads `$` as a word byte and would follow a different path, so a
-            // token-leading `$` is refused. A `$` inside a word (`a$b`) is still allowed.
-            b'$' => return Err("a dollar-quoted string ($$ ... $$)"),
+            // A current Oracle client opens a dollar-quoted string (`$$ ... $$`, `$tag$ ... $tag$`)
+            // at a `$` whose previous byte is not an identifier byte of its charset (or that starts
+            // a line); inside it `;`, quotes and comments are text. Whether a byte counts depends
+            // on the charset's `ident_map` and on multibyte ends, so every `$` outside a string,
+            // comment or backtick name is refused, also inside a word (`a$$`, `\xC0$$`): a `$`
+            // that ends a word also arrives here. mysqldump quotes every name in backticks.
+            b'$' => return Err("a dollar sign outside a string or quoted name ($$ ... $$)"),
             _ if is_word(b) => {
                 self.begin();
                 self.put(b, WORD_CAP);

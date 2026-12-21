@@ -41,12 +41,14 @@ mod limits;
 pub use budget::{PoolBudget, PoolError, PoolStats};
 #[cfg(feature = "laravel")]
 pub(crate) use connection::connection_name_of;
-pub use connection::{ConnectionSink, tenant_connection_name};
+pub use connection::{ConnectionEngine, ConnectionSink, tenant_connection_name};
 pub use lease::PoolLease;
 pub use limits::{PoolLimits, PoolLimitsError};
 
 #[cfg(test)]
 mod concurrency_tests;
+#[cfg(test)]
+mod engine_tests;
 #[cfg(test)]
 mod failure_tests;
 #[cfg(test)]

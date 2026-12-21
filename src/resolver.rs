@@ -1,7 +1,7 @@
 //! Pluggable tenant identification (spec section 5).
 //!
 //! Applications differ in how a request names its tenant: by domain, by a path prefix, by a header
-//! from a trusted proxy, or by the authenticated user. The resolver is therefore a trait, and the
+//! (or query or origin) honoured only from a configured trusted peer, or by the authenticated user. The resolver is therefore a trait, and the
 //! strategy is chosen at runtime from `TENANCY_PRO_RESOLVER`. Nothing here assumes one app shape.
 
 use std::fmt;

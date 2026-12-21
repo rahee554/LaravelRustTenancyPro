@@ -29,7 +29,7 @@ impl ConnectionSettings {
 
     /// The framework connection configuration for `tenant`. The password is exposed only
     /// here, to hand it to the driver options; `ConnectionConfig`'s `Debug` redacts the
-    /// source (`laravel-rust-core-0.3.0/src/config/database.rs:447-461`, `:1065-1080`).
+    /// source (`laravel-rust-core-0.4.0/src/config/database.rs:543-560`, `:1178-1195`).
     ///
     /// # Errors
     ///

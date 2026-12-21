@@ -86,7 +86,11 @@ pub enum JobRefusal {
     UnknownTenant(TenantId, RefusalAction),
     /// The tenant exists but does not serve work.
     UnservableTenant(TenantId, RefusalAction),
-    /// The registry lookup itself failed. The job fails; it is not run without a tenant.
+    /// The registry lookup itself failed, for example during a short central database outage.
+    /// The job never runs without a tenant. It is temporary ([`is_retryable`](Self::is_retryable)):
+    /// the framework worker's `TenantJob` (feature `laravel`) releases the job to try
+    /// again within its `tries`. [`action`](Self::action) still says `Fail`, for a caller of
+    /// [`run_in_tenant`] that does not retry.
     LookupFailed(TenantId),
     /// The job came from the queue of one tenant but carries the marker of another. Always fails
     /// the job.
@@ -100,6 +104,13 @@ impl JobRefusal {
             Self::UnknownTenant(_, a) | Self::UnservableTenant(_, a) => *a,
             _ => RefusalAction::Fail,
         }
+    }
+
+    /// Whether the refusal is temporary, so the job should be tried again later instead of
+    /// failing for good. Only a failed lookup is: every other refusal is about the job or the
+    /// tenant itself and would be refused again.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::LookupFailed(_))
     }
 }
 

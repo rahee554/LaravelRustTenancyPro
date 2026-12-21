@@ -10,7 +10,8 @@
 //! * The worker ([`TenantMailJob`]'s `handle`) reads the marker, requires it to equal the job's
 //!   tenant, loads the tenant through [`TenantJobRuntime::scope_for`], refuses a tenant-mismatched
 //!   queue and sends through the [`TenantMailService`]. Refusals fail the job (or delete it, as the
-//!   runtime's policy says); a sink failure is retried with backoff.
+//!   runtime's policy says); a failed tenant lookup releases it with a jittered delay (it fails on
+//!   `sync`); a sink failure is retried with backoff.
 //!
 //! The framework's own `mail::queue` job names a global mailer (`laravel-rust-notifications-0.4.0/
 //! src/mail/pending.rs:408-411`) and cannot carry a tenant mailer, so this job replaces it for
@@ -24,10 +25,9 @@ use laravel::context::{Context, add_hidden, get_hidden};
 use laravel::queue::{Attempt, Queueable, job};
 
 use super::{MailError, MailSink, Outgoing, QueuedMail, TenantMailers};
-use crate::queue::{
-    JobRefusal, RefusalAction, TENANT_MARKER, TenantJobRuntime, TenantStamp, tenant_queue_name,
-};
+use crate::queue::{JobRefusal, TENANT_MARKER, TenantJobRuntime, TenantStamp, tenant_queue_name};
 use crate::scope::TenantScope;
+use release::refuse;
 
 /// The mail registry and sink a worker sends with. Register one with `Registrar::instance` next to
 /// [`TenantJobRuntime`]. It holds the tenants' settings, so `Debug` prints no content.
@@ -102,13 +102,6 @@ pub async fn queue_tenant_mail(
     Ok(())
 }
 
-fn refuse(attempt: &Attempt, refusal: JobRefusal) {
-    match refusal.action() {
-        RefusalAction::Fail => attempt.fail(refusal),
-        RefusalAction::Discard => attempt.delete(),
-    }
-}
-
 async fn run(job: TenantMailJob, attempt: &Attempt) -> laravel::Result<()> {
     let Ok((to, subject, text)) =
         laravel::crypt::decrypt::<(Vec<String>, String, String)>(&job.sealed)
@@ -158,5 +151,8 @@ async fn run(job: TenantMailJob, attempt: &Attempt) -> laravel::Result<()> {
     }
 }
 
+mod release;
+#[cfg(test)]
+mod retry_tests;
 #[cfg(test)]
 mod tests;

@@ -19,6 +19,9 @@ pub fn register(app: &mut Registrar) {
     app.migrations().add(central_migrations());
 }
 
+#[cfg(all(test, feature = "sqlite"))]
+pub(crate) mod render;
+
 #[cfg(test)]
 mod tests {
     use super::*;

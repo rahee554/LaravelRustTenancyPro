@@ -11,6 +11,7 @@ use std::fmt;
 pub mod admin;
 pub mod backup;
 pub mod delete;
+pub mod maintenance;
 pub mod restore;
 
 use crate::backend::{BackendError, TenancyBackend};

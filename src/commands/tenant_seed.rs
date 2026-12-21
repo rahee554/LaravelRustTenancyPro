@@ -10,17 +10,27 @@
 //!    [`pending_seeders`](TenancyBackend::pending_seeders) for the tenant (enabled modules with a
 //!    seeder that the ledger does not list), or the ledger already lists it (reported as already
 //!    seeded, nothing runs).
-//! 4. The tenant's connection `tenant:<id>` is registered with the framework's `DatabaseManager`
-//!    (`add_connection`, `laravel-rust-database-0.4.0/src/db.rs:293`) unless it already is, and
-//!    each seeder runs inside `db::using_connection` on it (see [`crate::seeding`]). A
-//!    registration this command made is removed afterwards (`remove_connection`, `db.rs:460`).
+//! 4. The tenant's connection is built on the process's [`TenantEngine`] (resolved from the
+//!    container; the provider registers the HTTP layer's, ADR-0009) and registered with the
+//!    framework's `DatabaseManager` (`add_connection`, `laravel-rust-database-0.4.0/src/db.rs:293`)
+//!    under the command's private name `seed:tenant:<id>`, never the pool budget's `tenant:<id>`
+//!    (security re-review L3): the budget owns that name, so the command can neither reuse a
+//!    registration the budget may replace nor remove one the budget still counts. An existing
+//!    `seed:tenant:<id>` (another seeding in this process) is reused only when it is exactly the
+//!    connection this engine builds for the tenant ([`TenantEngine::serves`], read back with
+//!    `DatabaseManager::configuration`, `db.rs:351`); any other is refused. Each seeder runs inside
+//!    `db::using_connection` on it (see [`crate::seeding`]). A registration this command made is
+//!    removed afterwards (`remove_connection`, `db.rs:460`), when the last run in this process
+//!    that uses it finishes (reference-counted per name).
 //!
 //! The ledger is read and written on the ledger's own connection, outside the tenant scope.
-//! Anything missing (an unknown domain or tenant, a failed lookup, invalid database settings, an
-//! unregistered port) fails the command before a seeder runs; nothing falls back to the central
-//! database.
+//! Anything missing (an unknown domain or tenant, a failed lookup, invalid database settings, a
+//! missing SQLite file, no registered [`TenantEngine`], an unregistered port) fails the command
+//! before a seeder runs; nothing falls back to the central database or another engine.
 
+use std::collections::BTreeMap;
 use std::fmt::Display;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use laravel::config::database::ConnectionConfig;
 use laravel::console::{Console, clap};
@@ -30,7 +40,7 @@ use laravel::db;
 use crate::backend::TenancyBackend;
 use crate::config::TenancyConfig;
 use crate::domain::Domain;
-use crate::middleware::ConnectionSettings;
+use crate::middleware::{ConnectionSettings, TenantEngine};
 use crate::plan::Target;
 use crate::pool::PoolLimits;
 use crate::queue::TenantLoader;
@@ -62,6 +72,7 @@ impl TenantSeed {
         loader: Inject<dyn TenantLoader>,
         ledger: Inject<dyn SeedLedger>,
         seeders: Inject<ModuleSeeders>,
+        engine: Inject<TenantEngine>,
         console: &mut Console,
     ) -> laravel::Result<()> {
         let tenant = load_tenant(&*backend, &*loader, &self.domain).await?;
@@ -70,8 +81,10 @@ impl TenantSeed {
             console.line(format!("Already seeded: {}", self.module));
             return Ok(());
         }
-        let target = SeedTarget::new(scope);
-        let added = register(target.connection(), connection_config(&tenant)?);
+        let target = SeedTarget::on_private_connection(scope, seed_connection_name(&tenant.id));
+        let config = connection_config(&engine, &tenant)?;
+        // Held to the end of the command: dropping it (also on unwind) removes what was added.
+        let _added = register(target.connection(), config, &engine, &tenant)?;
         let report = seed_modules(
             &*ledger,
             &seeders,
@@ -79,9 +92,6 @@ impl TenantSeed {
             std::slice::from_ref(&self.module),
         )
         .await;
-        if added {
-            db::manager().remove_connection(target.connection());
-        }
         let report = report.map_err(fail)?;
         for module in &report.seeded {
             console.line(format!("Seeded: {module}"));
@@ -151,28 +161,101 @@ async fn needs_seeding(
     }
 }
 
-/// The tenant's connection configuration, with the pool size and timeouts of the tenancy
-/// configuration (its defaults when the section is not loaded).
-fn connection_config(tenant: &Tenant) -> laravel::Result<ConnectionConfig> {
+/// The tenant's connection configuration on `engine`, with the pool size and timeouts of the
+/// tenancy configuration (its defaults when the section is not loaded).
+fn connection_config(engine: &TenantEngine, tenant: &Tenant) -> laravel::Result<ConnectionConfig> {
     let config = laravel::config()
         .get::<TenancyConfig>()
         .cloned()
         .unwrap_or_default();
     let limits = PoolLimits::from_config(&config).map_err(fail)?;
-    ConnectionSettings::from_config(&config)
-        .connection_config(tenant, limits.max_connections())
+    engine
+        .connection_config(
+            &ConnectionSettings::from_config(&config),
+            tenant,
+            limits.max_connections(),
+        )
         .map_err(fail)
 }
 
-/// Registers `name` unless it is registered already (a tenant request or job in this process holds
-/// it; it is the same tenant's connection). Returns whether this call added it.
-fn register(name: &str, config: ConnectionConfig) -> bool {
+/// The command's private connection name for `id`, `seed:tenant:<id>`. The id is validated
+/// (`[a-z0-9][a-z0-9_-]{0,63}`), so it cannot collide across tenants, and the pool budget never
+/// registers or removes a name with this prefix.
+pub(super) fn seed_connection_name(id: &TenantId) -> String {
+    format!("seed:tenant:{}", id.as_str())
+}
+
+/// Fixed refusal for a `seed:tenant:<id>` registration that is not exactly this tenant's
+/// connection on this engine. No id, host or path.
+pub(super) const FOREIGN_REGISTRATION: &str =
+    "the tenant's connection is already registered for another database or engine";
+
+/// How many live [`Added`] guards each private name has in this process. Two `tenant:seed` runs
+/// for one tenant can overlap; the registration is removed only when the last guard is dropped.
+static HOLDERS: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
+
+fn holders() -> MutexGuard<'static, BTreeMap<String, usize>> {
+    // The counts stay valid if a holder panicked: every update is one insert or remove.
+    HOLDERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Holds the private registration for one run. Dropping the last holder of a name removes the
+/// registration, even if a seeder panics; an earlier holder's drop leaves it for the others.
+struct Added(String);
+
+impl Drop for Added {
+    fn drop(&mut self) {
+        // The registry stays locked while the connection is removed, so a run that registers the
+        // same name meanwhile cannot have its new registration removed.
+        let mut holders = holders();
+        match holders.get_mut(&self.0) {
+            Some(count) if *count > 1 => *count -= 1,
+            _ => {
+                holders.remove(&self.0);
+                db::manager().remove_connection(&self.0);
+            }
+        }
+    }
+}
+
+/// A guard for `name`, counted in `holders`. `added` is true when the caller just registered it;
+/// otherwise a guard exists only if another run of this command holds the name.
+fn hold(holders: &mut BTreeMap<String, usize>, name: &str, added: bool) -> Option<Added> {
+    match holders.get_mut(name) {
+        Some(count) => *count += 1,
+        None if added => {
+            holders.insert(name.to_owned(), 1);
+        }
+        None => return None,
+    }
+    Some(Added(name.to_owned()))
+}
+
+/// Registers `name` (the private `seed:tenant:<id>`) unless it is registered already. An existing
+/// registration is reused only when `engine` says it is exactly `tenant`'s connection; otherwise
+/// the command fails before any seeder runs. Returns a guard when this call added the name or
+/// reuses one another run of this command added and still holds; the registration is removed when
+/// the last such guard is dropped. A registration this command did not make (no holder) is reused
+/// without a guard and is never removed.
+fn register(
+    name: &str,
+    config: ConnectionConfig,
+    engine: &TenantEngine,
+    tenant: &Tenant,
+) -> laravel::Result<Option<Added>> {
     let manager = db::manager();
+    let mut holders = holders();
     if manager.connection_names().iter().any(|n| n == name) {
-        return false;
+        let existing = manager
+            .configuration(name)
+            .map_err(|_| fail(FOREIGN_REGISTRATION))?;
+        if !engine.serves(&existing, tenant) {
+            return Err(fail(FOREIGN_REGISTRATION));
+        }
+        return Ok(hold(&mut holders, name, false));
     }
     manager.add_connection(name, config);
-    true
+    Ok(hold(&mut holders, name, true))
 }
 
 /// Adds `tenant:seed` to the framework's command list.
@@ -180,5 +263,7 @@ pub(super) fn register_command(app: &mut Registrar) {
     app.commands().add::<TenantSeed>();
 }
 
+#[cfg(test)]
+mod engine_tests;
 #[cfg(test)]
 mod tests;

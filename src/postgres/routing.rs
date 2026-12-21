@@ -6,7 +6,7 @@ use laravel::db::DatabaseManager;
 
 use super::connection::PostgresConnectionSettings;
 use crate::middleware::{RoutingError, TenantContext, route};
-use crate::pool::{ConnectionSink, PoolBudget, PoolLease};
+use crate::pool::{ConnectionEngine, ConnectionSink, PoolBudget, PoolLease};
 use crate::tenant::Tenant;
 
 /// Where tenant connections are registered. The budget calls it with its lock held, so an
@@ -46,6 +46,10 @@ impl ConnectionSink for PgSink<'_> {
 
     fn unregister(&self, name: &str) {
         self.registrar.remove(name);
+    }
+
+    fn engine(&self) -> ConnectionEngine {
+        ConnectionEngine::Postgres
     }
 }
 

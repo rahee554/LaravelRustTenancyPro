@@ -37,10 +37,13 @@ laravel_core = { package = "laravel-rust-core", version = "0.4.0", default-featu
 hmac = { version = "0.13", optional = true }
 sha2 = { version = "0.11", optional = true }
 base64 = { version = "0.23", optional = true }
+# Logs the pool-exhausted 503 at warn instead of letting the framework log it at error (src/middleware/layer.rs).
+# Already in Cargo.lock through laravel-rust (0.1.44); no new crate is added.
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 
 [features]
 default = []
-laravel = ["dep:laravel-rust", "dep:laravel_core", "laravel-rust/database-mysql"]
+laravel = ["dep:laravel-rust", "dep:laravel_core", "dep:tracing", "laravel-rust/database-mysql"]
 mysql = ["laravel", "dep:laravel_database"]
 # PostgreSQL tenant databases (src/postgres/): typed connection options, pool routing and a database
 # manager, and opt-in role per tenant (ADR-0010). Turns on the framework's own PostgreSQL driver, plus
@@ -53,6 +56,10 @@ postgres = ["laravel", "laravel-rust/database-postgres", "dep:hmac", "dep:sha2",
 sqlite = ["laravel-rust?/database-sqlite"]
 # Lets the tests build the framework's Redis cache store (see src/cache/tests/redis.rs).
 redis = ["laravel", "laravel-rust/redis"]
+# The package-owned central test console (src/central_console/, ADR-0011). Off by default; a
+# feature alone is not a boundary (features unify), so it also needs `TenancyConsoleProvider`,
+# `TENANCY_PRO_CONSOLE=true`, `APP_ENV` exactly `local` or `testing`, and strict mode off.
+central-console = ["laravel"]
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -200,7 +200,7 @@ fn invalid_settings_build_no_config_and_name_nothing() {
 fn ddl_quotes_validated_names() {
     assert_eq!(
         sql::create_database("tenant_acme").unwrap(),
-        "CREATE DATABASE \"tenant_acme\""
+        "CREATE DATABASE \"tenant_acme\" TEMPLATE template0"
     );
     assert_eq!(
         sql::drop_database("tenant_acme").unwrap(),
@@ -220,7 +220,11 @@ fn ddl_quotes_validated_names() {
 #[test]
 fn a_grant_names_its_role_and_database_as_literals() {
     let sql = sql::grant_if_role_exists("tenant_acme", "postgres.abc").unwrap();
-    assert!(sql.contains("rolname = 'postgres.abc'"), "{sql}");
+    assert!(
+        sql.contains("pg_catalog.pg_roles WHERE rolname = 'postgres.abc'"),
+        "{sql}"
+    );
+    assert!(sql.contains("EXECUTE pg_catalog.format('GRANT"), "{sql}");
     assert!(sql.contains("'tenant_acme', 'postgres.abc')"), "{sql}");
     assert!(
         sql.contains("GRANT CONNECT, TEMPORARY ON DATABASE %I TO %I"),

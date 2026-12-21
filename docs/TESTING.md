@@ -11,6 +11,15 @@ cargo test
 
 CI also runs clippy and tests for `--features postgres` and `--features sqlite` (`.github/workflows/ci.yml`).
 
+The central test console (feature `central-console`, ADR-0011) is not in the CI matrix yet. Planned matrix entry, run locally until `ci.yml` adds it:
+
+```sh
+cargo clippy --lib --tests --features mysql,central-console -- -D warnings
+cargo test --features mysql,central-console --lib central_console
+```
+
+The default build (`cargo test`) compiles no console code.
+
 ### Run the tests in pieces
 
 Do not run one `cargo test` over everything. It links every integration test binary at once, and on Windows that stalled in the link phase for over 30 minutes. Use `scripts/test-pieces.sh` instead. It builds the lib unit tests once and reports them per module, then runs each integration test on its own with `--test`. Debug info is off, so each piece takes 4 to 20 seconds when the build is incremental.
@@ -69,11 +78,11 @@ The backup live round trip also needs `mysqldump` and `mysql` on `PATH` (see the
 
 ## Live PostgreSQL canary
 
-`tests/postgres_canary.rs` (PG-LIVE-001, ADR-0010) checks per-tenant PostgreSQL roles against a real server. Steps are in `tests/postgres_canary/isolation.rs` and `tests/postgres_canary/lifecycle.rs`; helpers in `tests/postgres_canary/support.rs`. It is `#[ignore]`d and gated on the `postgres` feature.
+`tests/postgres_canary.rs` (PG-LIVE-001, ADR-0010) checks per-tenant PostgreSQL roles against a real server. Steps are in `tests/postgres_canary/isolation.rs`, `central.rs`, `lifecycle.rs` and `nonsuper.rs`; helpers in `tests/postgres_canary/support.rs` and `secrets.rs`. It is `#[ignore]`d and gated on the `postgres` feature.
 
 | Variable | Purpose |
 |---|---|
-| `TENANCY_PG_URL` | `postgres://user:password@host:port/postgres?sslmode=disable` for a throw-away PostgreSQL 13+ server. The login needs `CREATEDB` and `CREATEROLE` (a superuser is simplest). Percent-encode `/`, `@` and `?` in the password. The `sslmode` is used for the tenant connections too. Never point it at real data. |
+| `TENANCY_PG_URL` | `postgres://user:password@host:port/postgres?sslmode=disable` for a throw-away PostgreSQL 13+ server. The login must be a superuser: the canary makes its own non-superuser admin and rebuilds a PostgreSQL 14 schema state. Percent-encode `/`, `@` and `?` in the password. The `sslmode` is used for the tenant connections too. Never point it at real data. |
 
 ```sh
 export TENANCY_PG_URL="postgres://postgres:<password>@127.0.0.1:5432/postgres?sslmode=disable"
@@ -82,14 +91,30 @@ cargo test --features postgres --test postgres_canary -- --ignored --test-thread
 
 What it proves, each refusal checked by the server's SQLSTATE:
 
-- Two databases are made by `PostgresDatabaseManager::create` and two roles by `create_tenant_role`. Each role reads and writes its own `canary` table and sees none of the other tenant's rows.
-- Tenant A's credentials pointed at tenant B's database are refused at login (`42501`), and the other way round as well.
+- Two databases are made by `PostgresDatabaseManager::create` (from `template0`) and two roles by `create_tenant_role`. Each role reads and writes its own `canary` table.
+- Sequences: A inserts through the `serial` default of a table made before its role and one made after it (default privileges), and `setval` on either is refused (`42501`).
+- Tenant A's credentials pointed at tenant B's database are refused at login (`42501`) for `SELECT` and `INSERT`, and B's on A's database as well.
 - In its own database, A's role is refused (`42501`) `CREATE TABLE` in `public`, temporary tables, `TRUNCATE`, `DROP TABLE`, `CREATE DATABASE`, `CREATE ROLE`, `SET ROLE` to B, `ALTER ROLE ... CREATEDB` and reading `pg_authid`.
-- The catalog, read as the admin, shows the role's attributes (`LOGIN`, nothing else) and that it belongs to no role. It has `CONNECT` on its own database only, `USAGE` on the schema, and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the table. It has no `CREATE`, `TEMPORARY`, `TRUNCATE`, `REFERENCES`, `TRIGGER` or grant option.
+- The catalog, read as the admin, shows the role's attributes (`LOGIN`, nothing else) and that it belongs to no role. It has `CONNECT` on its own database only, `USAGE` on the schema, and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the table. It has no `CREATE`, `TEMPORARY`, `TRUNCATE`, `REFERENCES`, `TRIGGER`, sequence `UPDATE` or grant option, and B's role has no `CONNECT` on A's database.
+- Central database (security verification D3): the canary makes `tp_pg_central`, revokes `PUBLIC`'s `CONNECT` and `TEMPORARY` on it as ADR-0010 tells operators to do for the central database, and A's login there is refused (`42501` from the privilege check, or `28000` if `pg_hba.conf` rejects it first; the run prints which). It also prints whether A holds `CONNECT` on the URL's own database (by default it does; the canary does not change that database).
 - `drop_tenant_role` refuses B's role passed as A's stored name. With A's real name it drops A's role and keeps B's. A's old login then fails (`28P01` or `28000`).
 - Creating B's role again is refused, and B still logs in with its original password. A role of C's generated name made beforehand (`NOLOGIN`, `CONNECTION LIMIT 3`) is refused and left unchanged, with no `CONNECT` granted.
+- Non-superuser admin: the canary creates `tp_pg_admin_ns` (`LOGIN CREATEDB CREATEROLE`, a random in-memory password) and repeats the provisioning as it. On PostgreSQL 15+ the create succeeds and the role is refused `CREATE` in `public` and temporary tables. Then the PostgreSQL 14 state is rebuilt on `tp_pg_ns_b` (the superuser owns `public` and grants `CREATE` to `PUBLIC`), so the admin's `REVOKE` is only a warning: the create must fail closed with "still holds CREATE on its schema", the role must be dropped again, and `PUBLIC` must still hold `CREATE` (proving the revoke was a no-op). On 13 and 14 that state is the default and the success step is skipped.
 
-Scratch objects are the databases `tp_pg_a`, `tp_pg_b`, `tp_pg_c` and `tp_pg_intruder`, and the roles `tr_tp_pg_a`, `tr_tp_pg_b`, `tr_tp_pg_c` (the names the crate generates for those databases) and `tp_pg_intruder`. Each is dropped by its exact name before and after the run, including after a failure. The URL and passwords are never printed. Every refusal also checks that no password appears in the error.
+Scratch objects are the databases `tp_pg_a`, `tp_pg_b`, `tp_pg_c`, `tp_pg_intruder`, `tp_pg_central`, `tp_pg_ns_a` and `tp_pg_ns_b`, and the roles `tr_tp_pg_a`, `tr_tp_pg_b`, `tr_tp_pg_c`, `tr_tp_pg_ns_a`, `tr_tp_pg_ns_b` (the names the crate generates for those databases), `tp_pg_intruder` and `tp_pg_admin_ns`. Each is dropped by its exact name before and after the run, including after a failure. The URL and passwords are never printed. Every refusal checks that no password appears in the error, and every error text from the crate is scanned for the passwords before it is printed (`secrets.rs`).
+
+Run it against a throw-away container only, with a password generated in the shell and never written to a file:
+
+```sh
+PW=$(python -c "import secrets;print(secrets.token_hex(16))")
+docker run -d --name tp-pg-fix --memory 512m -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD="$PW" postgres:16
+# wait until `docker exec tp-pg-fix pg_isready -U postgres -h 127.0.0.1` succeeds
+TENANCY_PG_URL="postgres://postgres:$PW@127.0.0.1:55432/postgres?sslmode=disable" \
+  cargo test --features postgres --test postgres_canary -- --ignored --test-threads=1 --nocapture
+docker rm -f tp-pg-fix; unset PW
+```
+
+Last live run (2026-12-21, PostgreSQL 16.16 in `postgres:16`, after the security verification fixes D1 to D5): 1 passed. It printed: A holds `CONNECT` on the URL's own database (`postgres`, the default); A on the closed central test database refused with `42501` (the `CONNECT` privilege check); the non-superuser admin's provisioning succeeded and the role is confined; with the rebuilt PostgreSQL 14 state the create failed closed. PostgreSQL 13 and 14 have not been run.
 
 Without `TENANCY_PG_URL` the live test writes a `SKIPPED ...` line to stderr and returns. libtest still counts it as passed, so a skipped run is not evidence. `cargo test --features postgres --test postgres_canary` with no flags runs only the offline URL-handling test, which prints the same skip line.
 
@@ -128,5 +153,5 @@ For PostgreSQL use the command in the PostgreSQL section against a `postgres:16`
   `tp_f3_central`), `tests/mysql_integration.rs` (TEST-001; `tp_t001_*` databases), `tests/concurrency.rs`
   (TEST-002) and `tests/tenant_user/live.rs` (ISO-DBUSER-001; `tp_dbuser_*` objects). Each is `#[ignore]`
   without `TENANCY_PRO_TEST_MYSQL_URL`. The URL needs a database name, for example `/mysql`.
-- The PostgreSQL canary `tests/postgres_canary.rs` (PG-LIVE-001; `tp_pg_*` objects) compiles and lints, and its offline test passes. It has not yet been run against a live server here (no PostgreSQL server was available). Its first live run is the CI `postgres-canary` job.
+- The PostgreSQL canary `tests/postgres_canary.rs` (PG-LIVE-001; `tp_pg_*` objects) passed live against a throw-away `postgres:16` container (see the PostgreSQL section). It has not run in CI yet, nor on PostgreSQL 13 or 14.
 - A run that could not start MySQL or compile is not a pass. Record it as blocked, not as passed.

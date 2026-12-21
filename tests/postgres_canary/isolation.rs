@@ -1,6 +1,7 @@
-//! The canary itself: tenant A's role reads and writes its own table, and the server refuses it
-//! tenant B's database, DDL, server-wide powers and the password catalog. Then the catalog is read
-//! as the admin to confirm the privileges the role holds are exactly the ones ADR-0010 grants.
+//! The canary itself: tenant A's role reads and writes its own table, uses sequences of tables made
+//! before and after the role, and the server refuses it tenant B's database, DDL, server-wide
+//! powers and the password catalog. Then the catalog is read as the admin to confirm the
+//! privileges the role holds are exactly the ones ADR-0010 grants.
 
 use laravel::db::Connection;
 use laravel_rust_tenancy_pro::postgres::ProvisionedRole;
@@ -13,7 +14,8 @@ use super::support::{
 /// Every role privilege check PostgreSQL makes ends in `insufficient_privilege`.
 const DENIED: &[&str] = &["42501"];
 
-/// A and B each log in as their own role and write their own row; neither sees the other's.
+/// A and B each log in as their own role and write their own row. Their tables are in separate
+/// databases, so the row counts only show each write landed where it was meant to.
 async fn own_data(conn_a: &Connection, conn_b: &Connection) -> Result<(), String> {
     let me = text(conn_a, "SELECT current_user::text").await?;
     check(me == ROLE_A, &format!("A's session user is {me}"))?;
@@ -32,9 +34,36 @@ async fn own_data(conn_a: &Connection, conn_b: &Connection) -> Result<(), String
     run(conn_a, "UPDATE canary SET note = 'tenant-a' WHERE id = 1").await?;
     let own = "SELECT COUNT(*) FROM canary WHERE note = 'tenant-a'";
     check(number(conn_a, own).await? == 1, "A reads its own row")?;
+    let all = "SELECT COUNT(*) FROM canary";
+    check(number(conn_a, all).await? == 1, "A's table holds one row")?;
     let other = "SELECT COUNT(*) FROM canary WHERE note = 'tenant-b'";
-    check(number(conn_a, other).await? == 0, "A sees no row of B")?;
     check(number(conn_b, other).await? == 1, "B reads its own row")
+}
+
+/// Sequences: A inserts through the `serial` default of a table made before its role (the grant
+/// on all sequences) and of one made after it (the default privileges), and may not `setval`.
+async fn sequences(conn_a: &Connection, secrets: &[&str]) -> Result<(), String> {
+    let admin_a = connection(&admin_on(DB_A))?;
+    run(
+        &admin_a,
+        "CREATE TABLE seq_after (id serial PRIMARY KEY, note text NOT NULL)",
+    )
+    .await?;
+    for table in ["seq_before", "seq_after"] {
+        run(conn_a, &format!("INSERT INTO {table} (note) VALUES ('a')")).await?;
+        let count = format!("SELECT COUNT(*) FROM {table} WHERE id = 1");
+        check(
+            number(conn_a, &count).await? == 1,
+            &format!("A's row in {table}"),
+        )?;
+    }
+    for sql in [
+        "SELECT setval('seq_after_id_seq', 100)",
+        "SELECT setval('seq_before_id_seq', 100)",
+    ] {
+        refused(conn_a, sql, DENIED, secrets).await?;
+    }
+    Ok(())
 }
 
 /// The server refuses A's role everything outside its own tables, with SQLSTATE 42501.
@@ -57,6 +86,10 @@ async fn refusals(
             "INSERT INTO canary (id, note) VALUES (2, 'from-a')",
         ),
         (&b_on_a, "SELECT note FROM canary"),
+        (
+            &b_on_a,
+            "INSERT INTO canary (id, note) VALUES (3, 'from-b')",
+        ),
     ] {
         refused(conn, sql, DENIED, secrets).await?;
     }
@@ -109,9 +142,12 @@ async fn catalog() -> Result<(), String> {
         format!("has_table_privilege('{r}', 'public.canary', 'INSERT')"),
         format!("has_table_privilege('{r}', 'public.canary', 'UPDATE')"),
         format!("has_table_privilege('{r}', 'public.canary', 'DELETE')"),
+        format!("has_sequence_privilege('{r}', 'public.seq_before_id_seq', 'USAGE')"),
+        format!("has_sequence_privilege('{r}', 'public.seq_after_id_seq', 'USAGE')"),
     ];
     let withheld = [
         format!("has_database_privilege('{r}', '{DB_B}', 'CONNECT')"),
+        format!("has_database_privilege('{ROLE_B}', '{DB_A}', 'CONNECT')"),
         format!("has_database_privilege('{r}', '{DB_A}', 'CREATE')"),
         format!("has_database_privilege('{r}', '{DB_A}', 'TEMPORARY')"),
         format!("has_schema_privilege('{r}', 'public', 'CREATE')"),
@@ -119,6 +155,7 @@ async fn catalog() -> Result<(), String> {
         format!("has_table_privilege('{r}', 'public.canary', 'REFERENCES')"),
         format!("has_table_privilege('{r}', 'public.canary', 'TRIGGER')"),
         format!("has_table_privilege('{r}', 'public.canary', 'SELECT WITH GRANT OPTION')"),
+        format!("has_sequence_privilege('{r}', 'public.seq_after_id_seq', 'UPDATE')"),
     ];
     for expression in &granted {
         check(
@@ -148,13 +185,25 @@ pub async fn canary(
         pw_a.chars().count() >= 20 && pw_b.chars().count() >= 20,
         "password length",
     )?;
-    check(!format!("{a:?}{b:?}").contains(pw_a), "a password in Debug")?;
+    let debug = format!("{a:?}{b:?}");
+    check(
+        !debug.contains(pw_a) && !debug.contains(pw_b),
+        "a password in Debug",
+    )?;
     let secrets = [pw_a, pw_b, server.password.as_str()];
 
     let conn_a = tenant_connection(server, a, DB_A, "tp_pg_conn_a")?;
     let conn_b = tenant_connection(server, b, DB_B, "tp_pg_conn_b")?;
     own_data(&conn_a, &conn_b).await?;
+    sequences(&conn_a, &secrets).await?;
     refusals(server, a, b, &conn_a, &secrets).await?;
+    // As the owner, B's table holds only B's own row: A's refused 'from-a' insert left no trace.
+    let admin_b = connection(&admin_on(DB_B))?;
+    let rows_b = "SELECT COUNT(*) FROM canary";
+    check(
+        number(&admin_b, rows_b).await? == 1,
+        "B's canary table does not hold exactly one row",
+    )?;
     close(conn_a, "tp_pg_conn_a").await;
     close(conn_b, "tp_pg_conn_b").await;
     catalog().await

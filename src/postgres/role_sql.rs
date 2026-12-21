@@ -49,8 +49,72 @@ pub(super) fn create_role(
     ))
 }
 
-/// `GRANT CONNECT ON DATABASE "db" TO "role"`. `PUBLIC`'s `CONNECT` and `TEMPORARY` were revoked
-/// when the database was made, so this is the role's only way in.
+/// Whether role `$1` may create objects in the schema named `$2`; false when no such schema exists
+/// (a dropped `public`). Bound, never spliced. One privilege per call: given a list, PostgreSQL
+/// answers true when any one of them is held.
+pub(super) const SCHEMA_CREATE_HELD: &str = "SELECT COALESCE((SELECT \
+     has_schema_privilege($1::text::name, n.oid, 'CREATE') FROM pg_namespace n \
+     WHERE n.nspname = $2::text), false)::int::bigint";
+
+/// Whether role `$1` may create temporary tables in database `$2` (an error if it is missing).
+pub(super) const DATABASE_TEMPORARY_HELD: &str =
+    "SELECT has_database_privilege($1::text::name, $2::text, 'TEMPORARY')::int::bigint";
+
+/// Whether role `$1` may create schemas in database `$2` (an error if it is missing).
+pub(super) const DATABASE_CREATE_HELD: &str =
+    "SELECT has_database_privilege($1::text::name, $2::text, 'CREATE')::int::bigint";
+
+/// A privilege the new role must not hold once the grants ran: the lookup, the object it is bound
+/// to (`$2`) and a fixed description for the error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Forbidden {
+    pub(super) sql: &'static str,
+    pub(super) object: String,
+    pub(super) what: &'static str,
+}
+
+/// The privileges checked after the grants (`role_provision`). A `REVOKE` the admin may not make
+/// (PostgreSQL 14 and older, where `public` belongs to the bootstrap superuser, and the admin is
+/// not a superuser) only warns (`01006`) and revokes nothing, so the outcome is read back from the
+/// catalog. `public` is checked whatever the schema: a role that can create there can plant
+/// objects the admin's migrations then resolve through the search path.
+pub(super) fn forbidden(database: &str, schema: &str) -> Vec<Forbidden> {
+    let mut checks = vec![Forbidden {
+        sql: SCHEMA_CREATE_HELD,
+        object: schema.to_owned(),
+        what: "CREATE on its schema",
+    }];
+    if schema != "public" {
+        checks.push(Forbidden {
+            sql: SCHEMA_CREATE_HELD,
+            object: "public".to_owned(),
+            what: "CREATE on schema public",
+        });
+    }
+    checks.push(Forbidden {
+        sql: DATABASE_TEMPORARY_HELD,
+        object: database.to_owned(),
+        what: "TEMPORARY on its database",
+    });
+    checks.push(Forbidden {
+        sql: DATABASE_CREATE_HELD,
+        object: database.to_owned(),
+        what: "CREATE on its database",
+    });
+    checks
+}
+
+/// Revokes `PUBLIC`'s `CREATE` on schema `public` when that schema exists (an application may have
+/// dropped it). Fixed text: nothing is spliced.
+pub(super) const REVOKE_PUBLIC_SCHEMA_CREATE: &str = "DO $tp_public$ BEGIN IF EXISTS \
+     (SELECT 1 FROM pg_namespace WHERE nspname = 'public') THEN \
+     REVOKE CREATE ON SCHEMA public FROM PUBLIC; END IF; END $tp_public$";
+
+/// `GRANT CONNECT ON DATABASE "db" TO "role"`. `PUBLIC`'s `CONNECT` and `TEMPORARY` on this
+/// database were revoked when it was made, so the grant is the role's way into it. It is not the
+/// role's only way onto the server: `PUBLIC` keeps `CONNECT` and `TEMPORARY` on every database
+/// whose owner did not revoke them (`postgres` and the central database by default), so the role
+/// can log in there unless the operator revokes them or `pg_hba.conf` refuses it (ADR-0010).
 pub(super) fn grant_connect(database: &str, role: &PgRole) -> Result<String, PgIdentifierError> {
     Ok(format!(
         "GRANT CONNECT ON DATABASE {} TO {}",
@@ -69,13 +133,18 @@ pub(super) fn revoke_database(database: &str, role: &PgRole) -> Result<String, P
 }
 
 /// The grants run on the tenant database itself, in order. The first closes `CREATE` on the
-/// schema to `PUBLIC` (PostgreSQL 14 and older grant it by default). The default privileges cover
-/// tables and sequences the admin role creates later (tenant migrations).
+/// schema to `PUBLIC` (PostgreSQL 14 and older grant it by default), and for any schema other than
+/// `public` the second closes it on `public` too. Either may be a silent no-op, so
+/// [`forbidden`] is checked afterwards. The default privileges cover tables and sequences the
+/// admin role creates later (tenant migrations).
 pub(super) fn schema_grants(schema: &str, role: &PgRole) -> Result<Vec<String>, PgIdentifierError> {
     let s = quoted_pg_identifier(schema)?;
     let r = role.quoted();
-    Ok(vec![
-        format!("REVOKE CREATE ON SCHEMA {s} FROM PUBLIC"),
+    let mut grants = vec![format!("REVOKE CREATE ON SCHEMA {s} FROM PUBLIC")];
+    if schema != "public" {
+        grants.push(REVOKE_PUBLIC_SCHEMA_CREATE.to_owned());
+    }
+    grants.extend([
         format!("GRANT USAGE ON SCHEMA {s} TO {r}"),
         format!("GRANT {TABLE_PRIVILEGES} ON ALL TABLES IN SCHEMA {s} TO {r}"),
         format!("GRANT {SEQUENCE_PRIVILEGES} ON ALL SEQUENCES IN SCHEMA {s} TO {r}"),
@@ -83,7 +152,8 @@ pub(super) fn schema_grants(schema: &str, role: &PgRole) -> Result<Vec<String>, 
         format!(
             "ALTER DEFAULT PRIVILEGES IN SCHEMA {s} GRANT {SEQUENCE_PRIVILEGES} ON SEQUENCES TO {r}"
         ),
-    ])
+    ]);
+    Ok(grants)
 }
 
 /// The reverse of [`schema_grants`] (except the `PUBLIC` revoke, which stays), run on the tenant

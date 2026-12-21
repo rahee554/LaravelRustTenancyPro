@@ -54,4 +54,6 @@ mod tests_roles;
 #[cfg(test)]
 mod tests_roles_drop;
 #[cfg(test)]
+mod tests_roles_verify;
+#[cfg(test)]
 mod tests_routing;

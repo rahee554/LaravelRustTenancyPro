@@ -2,12 +2,12 @@
 
 Status: **line-coverage percentages are not measured.** `cargo llvm-cov` instrumented builds fail on the Windows development host (`rustc` exited with code 101 while compiling the `laravel-rust` 0.4.0 dependency). Percentages will be recorded once the run works (on Linux CI, or with a fix for that host). Owner decision for TEST-ALL-001: the coverage gate is per-module tests plus the gap list below. Percentages are not measured and no tool is installed to measure them.
 
-Run the tests in pieces with `scripts/test-pieces.sh` (see [TESTING.md](TESTING.md)). Real results from 2026-12-21: `--features mysql --lib` 558 passed, 0 failed, 2 ignored; the sqlite, postgres and default lib counts and the integration-file pass claim come from earlier runs in this session and are not re-run in this review. Live MySQL tests are still not run.
+Run the tests in pieces with `scripts/test-pieces.sh` (see [TESTING.md](TESTING.md)). Real results from 2026-12-21: `--features mysql --lib` 558 passed, 0 failed, 2 ignored; the sqlite, postgres and default lib counts and the integration-file pass claim come from earlier runs in this session and are not re-run in this review. The live MySQL isolation and backup tests passed once on MySQL 8.4 (separate run).
 
-The counts below are from a search on 2026-12-20 and are out of date: the lib run above (558 tests) is the current figure. They list test attributes found by searching the source (`#[test]`, `#[tokio::test]`, `#[laravel::test]`). It is **not** a pass/fail report: it counts tests that exist, not tests that were run in this review.
+The attribute counts below were re-taken on 2026-12-21 with `grep -rE '#\[(tokio::)?test\]'`: 631 in `src/`, 184 in `tests/` (35 top-level test files), and 13 `#[ignore` lines across both. They list test attributes found by searching the source (`#[test]`, `#[tokio::test]`, `#[laravel::test]`). It is **not** a pass/fail report: it counts tests that exist, not tests that were run in this review.
 
-- Unit tests under `src/`: see the lib run above (the older search count of 335 is stale)
-- Integration tests under `tests/`: older count 96 in 19 files, since grown
+- Unit tests under `src/`: 631 attributes (2026-12-21 search; some are feature-gated, so this is not a pass count)
+- Integration tests under `tests/`: 184 attributes in 35 top-level files (2026-12-21 search)
 - Compile-fail cases (`trybuild`, `tests/ui/`, run by `tests/scope_compile.rs`): 9
 - Property test: `tests/prop_host.rs` (8 tests, with `prop_host.proptest-regressions`); fuzz target `fuzz/fuzz_targets/host.rs`
 - `#[ignore]`d (need a live server): incomplete list (a grep finds more, for example `src/mysql/admin/remove/tests.rs`, `tests/central_migrations_live.rs`, `tests/mysql_integration.rs`, `tests/postgres_canary.rs`, `tests/tenant_user.rs`): `src/commands.rs` (central migrations on MySQL, FEAT-004-F3), `src/cache/tests/redis.rs` (needs `REDIS_URL`), `tests/backup_live.rs`, `tests/concurrency.rs`
@@ -60,11 +60,11 @@ Each row names one test that calls the module's public API (file::test, checked 
 
 ## Gap list
 
-1. No test has run against a live MySQL server. Ignored tests need one: `tests/tenant_user/live.rs`, `tests/concurrency.rs`, `tests/backup_live.rs`, `src/commands.rs` (FEAT-004-F3). Next step: run them once Docker is up.
+1. Live MySQL: the isolation suite and the backup round trip passed once on MySQL 8.4 (2026-12-21, see the roadmap and CHANGELOG). The live PostgreSQL canary passed once on postgres:16; its CI run is pending a pushed branch (PG-LIVE-001-F). Repeated or CI runs are not recorded.
 2. `handoff`, `impersonation` and `signed` have unit tests only. Next step: an integration test through a booted app (needs the framework request path).
 3. `assignments`, `seeding`, `registry`, `tenant_settings`, `database`, `lifecycle` have unit tests only (they need a store or loader double). Next step: integration tests with the `tests/admin_common` builders.
 4. `backend` is a trait with only a test double; no real implementation is tested without a live server.
-5. `postgres` and `sqlite` tests run only with their features and were not run in this pass.
+5. `postgres` and `sqlite` tests run only with their features. Earlier 2026-12-21 runs: `--features postgres --lib` 538 passed, 1 ignored; `--features sqlite` lib 391 passed, `sqlite_isolation` 8 passed. Not re-run for this docs revision.
 6. Line-coverage percentages are not measured (instrumented builds fail on this host; no tool installation allowed).
 
 ## Last run (2026-12-21, per piece, `--features mysql`, one cargo job at a time)

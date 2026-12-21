@@ -18,7 +18,7 @@ laravel-rust-tenancy-pro lets one Laravel Rust application serve many customers 
 | Database servers | `tenancy:server-list`, `tenancy:server-show`, `tenancy:server-status` (read only) | commands ready with unit tests; not run; need a `ServerDirectory` (`MysqlTenantAdmin` implements it) |
 | Schedule a deletion | `tenant:schedule-drop`, `tenant:purge-due` | commands ready with unit tests; not run |
 | PostgreSQL tenant connections | `postgres` feature, TLS required by default | feature builds; not run against a live PostgreSQL |
-| PostgreSQL role per tenant | `PostgresDatabaseManager::create_tenant_role`: a login role that may connect to its own database only (opt in, ADR-0010) | unit tested; not yet run against a live PostgreSQL |
+| PostgreSQL role per tenant | `PostgresDatabaseManager::create_tenant_role`: a login role with data access in its own database, checked after the grants and refused (fail closed) if it can still create objects or temporary tables (opt in, ADR-0010). It keeps `PUBLIC`'s `CONNECT` on the central database unless you revoke it there: `REVOKE CONNECT, TEMPORARY ON DATABASE "<central>" FROM PUBLIC` (then grant `CONNECT` to the app role) or a `pg_hba.conf` reject line. On PostgreSQL 14 and older also run `REVOKE CREATE ON SCHEMA public FROM PUBLIC` in `postgres`, `template1` (reachable too; its objects are copied into later databases) and the central database, or a tenant role can hijack names there (CVE-2018-1058 style). `PUBLIC` also keeps `EXECUTE` on functions in the tenant database; optionally `REVOKE EXECUTE ... FROM PUBLIC` plus default privileges (ADR-0010, Limits) | unit tested; live canary passed on PostgreSQL 16 (13 and 14 not run) |
 | Back up and restore a tenant | `tenant:backup`, `tenant:restore` (`mysqldump` and `mysql`) | commands ready; need `TENANCY_PRO_BACKUP_DIR` and a `TenantConnections` |
 | Look up a tenant by domain | Domain, path, header, query or origin resolver and a cached registry | ready; the loader that reads the central database is yours |
 | Tenant cache, sessions, queues, files, broadcast channels | Kept separate per tenant | ready as code (`TenantCache`, session guard, `TenantJob`, `TenantDisk`, channel names); live Redis and MySQL tests are not run |
@@ -64,6 +64,10 @@ laravel-rust-tenancy-pro lets one Laravel Rust application serve many customers 
        .run()
    ```
    `resolver` is your tenant resolver middleware (`InitializeTenancy`): it puts the request's tenant into the request, or answers 404. `tenancy` is the `TenantConnection`, built from the loaded `TenancyConfig`. `with_http` runs the resolver, then `TenantConnection`, before the other middleware of each group. This snippet is not compiled here; `examples/basic/src/app.rs` is the working version.
+
+   Tenant databases are MySQL unless you choose otherwise. For SQLite files (feature `sqlite`, ADR-0009) build the layer with `TenantConnection::from_config(&config)?.with_sqlite_directory(SqliteDirectory::new(dir)?)`. Every path that opens a tenant database must use the same engine: `with_http` registers `tenancy.engine()` in the container for `tenant:seed`, and the queue worker needs `TenantJobRuntime::new(loader, tenancy.pools().clone(), tenancy.settings()).with_engine(tenancy.engine().clone())`. Without `with_http`, register the engine yourself (`app.instance(TenantEngine::MySql)` or your SQLite engine); `tenant:seed` and the queue worker refuse to run without one. A `TenantJobRuntime` built without `with_engine` takes the engine registered in the container, and fails each job when there is none: it never assumes MySQL. A runtime engine that differs from the container's, and a job or request whose engine (or SQLite directory) differs from the pool already open for its tenant, are refused (`PoolError::EngineMismatch`), never served on the other engine. `tenant:seed` runs on a private `seed:tenant:<id>` connection, so seeders must use `SeedTarget::connection()`.
+
+   **Warning: `MysqlBackend` tenant migrations ignore `TenantEngine`.** `tenant:migrate` and `tenant:migrate-status` through `MysqlBackend` build the tenant's connection from its row as MySQL (`src/mysql/targets.rs:81-84`), even when the HTTP layer serves SQLite files. Do not run them for SQLite tenants; migrate the tenant files with your own code (ADR-0009, "Re-review fixes").
 
 ## First steps
 The shortest path is the example app in `examples/basic`. It needs no external database: it uses SQLite files and `with_http`, creates two tenants, serves one request per tenant domain and one for an unknown domain, then exits. Its `cargo test` passed, and its README records one `cargo run` on Windows (fresh `storage/`, `laravel-rust` 0.4.0).
@@ -151,6 +155,37 @@ tenant:drop acme --confirm=acme
 
 `tenant:suspend acme` stops a tenant from being served. `tenant:activate acme` serves it again. Both take `--connection` for the central database connection. Both refuse an unknown tenant and the central database row. Not run against a live database. `tenant:activate` also refuses a tenant whose `tenant:create` has not finished. Setting the status a tenant already has changes nothing. Running servers see the change when their tenant cache entry expires, or at once when the application calls `registry().invalidate_tenant`.
 
+### Put a tenant, every tenant or the central app in maintenance
+Maintenance answers requests with a 503 and your message, without changing the tenant's status. Pick one scope: a tenant id, `--all` (every tenant) or `--central` (your landlord application).
+
+```
+tenant:maintenance on acme --confirm=acme --message="Back at 14:00" --retry-after=600
+tenant:maintenance on --all --confirm=all
+tenant:maintenance on --central --confirm=central
+tenant:maintenance off acme          # or --all, or --central
+tenant:maintenance status
+```
+
+- `on` needs `--confirm` with the exact tenant id, `all` or `central`; anything else is refused before anything is read or written. A tenant must exist. Running `on` again with a new `--message` or `--retry-after` updates the entry and keeps its start time; the same values change nothing.
+- `off` needs no confirmation. `status` lists every entry. All three take `--connection` for the central database connection, and need a `TenantAdmin` registered, like `tenant:drop`.
+- The message is at most 500 characters, not blank, with no control characters. Without one, the 503 says `Service Unavailable: down for maintenance`. `--retry-after` is 1 to 604800 seconds (default 60).
+- A tenant entry sends `TenantMaintenanceStarted` when it starts or its message changes, and `TenantMaintenanceEnded` when it ends. `--all` and `--central` send no event.
+
+Entries live in the central `tenancy_maintenance` table, which the central `create_tenants_table` migration creates. To enforce them, build one cache and give it to the tenant middleware and, if you want, to your central routes:
+
+```rust
+let maintenance = MaintenanceCache::with_default_ttl(Arc::new(SqlMaintenanceStore::new("mysql")));
+let resolution = InitializeTenancy::from_config(resolver, backend, loader, "X-Tenant", &config)
+    .with_maintenance(maintenance.clone());
+// Central routes you want closed during central maintenance:
+route.get("/dashboard", dashboard).middleware(CentralMaintenance::new(maintenance.clone()));
+// Or ask directly: maintenance.is_central_in_maintenance().await
+```
+
+A tenant in maintenance gets the 503 (`Cache-Control: no-store`, `Retry-After`, your message) before its database pool is touched. An unknown or suspended tenant still gets the normal 404. A tenant's own entry wins over the `--all` one. If the table cannot be read, tenant requests get the usual "Service Unavailable" 503 and `is_central_in_maintenance` returns `true`: it fails closed.
+
+Each process caches the table for 30 seconds (`DEFAULT_MAINTENANCE_TTL`; pick another with `MaintenanceCache::new`). The command runs in its own process, so servers start and stop maintenance up to 30 seconds late, unless your application calls `maintenance.invalidate()`. Tested in-process and on a SQLite central table; not run against a live MySQL database.
+
 ### See the database servers
 ```
 tenancy:server-list
@@ -164,9 +199,43 @@ Set `TENANCY_PRO_BACKUP_DIR` (required). `TENANCY_PRO_MYSQLDUMP` and `TENANCY_PR
 
 ```
 tenant:backup acme
-tenant:restore acme <dump file name>
+tenant:suspend acme
+# wait for TENANCY_PRO_CACHE_TTL (default 300 seconds)
+tenant:restore acme <dump file name> --confirm=acme
+tenant:activate acme
 ```
 `tenant:restore` refuses a dump that names another database, or that it cannot fully read. `--force` skips only the database-name check. The live MySQL tests for these commands are `#[ignore]`d; not run.
+
+`tenant:restore` also needs a registered `TenantAdmin` (it reads the tenant record and its status; without one the command fails and touches nothing) and guards the tenant it overwrites:
+- `--confirm=<id>` must repeat the tenant id exactly. It is checked before any file or database access.
+- The tenant record must exist, must not name the central database, and must name the same database as the tenant's connection. A failed lookup refuses the restore.
+- An active tenant is refused unless you pass `--live`. Suspend it first and wait for `TENANCY_PRO_CACHE_TTL`: running servers keep serving a tenant from their cache until the entry expires (or the application calls `registry().invalidate_tenant`), so without the wait requests can still reach the database while it is replaced.
+- Before the dump is loaded, the command writes a backup of the current data, `<id>-<time>.sql`, in the backup directory (routines as `TENANCY_PRO_BACKUP_ROUTINES` says, not `--allow-routines`). It runs only after the dump was checked and accepted, and never overwrites a file. If the backup fails, nothing is restored. `--no-backup` skips it and is refused together with `--live`.
+- The status is read again after the backup; a tenant that became active meanwhile is refused unless `--live` was given.
+
+Stored routines, triggers and events are off by default. `tenant:backup` writes them only when `TENANCY_PRO_BACKUP_ROUTINES=true` (otherwise it passes `--skip-routines --skip-triggers --skip-events`), and `tenant:restore` accepts a dump that has them only with `--allow-routines`. `--force` does not turn this on. Their bodies run later with the tenant's rights and the restore check reads them against a deny list only, so opt in only for dumps you trust. A `$` outside a string, comment or backtick name is refused, because newer `mysql` clients read it as the start of a dollar-quoted string.
+
+### Run tenant jobs on a queue worker
+Give each tenant job the `TenantJob` middleware and more than one try:
+
+```rust
+#[job(tries = 5)]
+impl SendInvoice {
+    fn middleware(&self) -> impl IntoMiddleware { TenantJob }
+    async fn handle(self) -> laravel::Result<()> { /* runs on the tenant's connection */ Ok(()) }
+}
+```
+
+`TenantJob` refuses a job with a missing, invalid or mismatched tenant, and an unknown or inactive tenant, as `JobPolicy` says; those never run and are not retried. Two failures are temporary and are retried:
+
+- **All tenant connection slots are in use.** The worker first waits in place for up to 2 seconds, polling with growing, random pauses, so a short burst costs no try. If the slots are still full, the job is released.
+- **The tenant lookup failed** (`JobRefusal::LookupFailed`, for example the central database is down for a moment). The job is released. It never runs without its tenant.
+
+A release waits 2.5 to 5 seconds after the first attempt, then doubles each attempt, up to 30 to 60 seconds. The wait is random within each range, so released jobs do not all come back at once. Each release is logged at warn (`tenancy_pro::queue`).
+
+The framework counts every release as an attempt, and its default is **one try**. With one try, a released job fails as soon as it comes back ("attempted more than its 1 `tries` allow"). Give tenant jobs `tries = 5` or more, or a `retry_for` window. The middleware cannot read a job's `tries`, so it cannot check this for you. On the `sync` connection, which drops released jobs, both failures fail the job at once.
+
+Tested with the framework's real `queue:work` on an in-memory queue driver (`src/queue/worker/retry_tests.rs`); not run against a live database or Redis queue.
 
 ## Configuration
 All settings are environment variables. Each one has a default, so you only set what you need.
@@ -188,7 +257,7 @@ All settings are environment variables. Each one has a default, so you only set 
 
 Notes:
 - `TENANCY_PRO_RESOLVER` (domain, path, header, query or origin) is parsed by `ResolverKind` (`src/resolver.rs`) but is not a field of `TenancyConfig`; your application reads it and calls `resolver::build`.
-- `TENANCY_PRO_BACKUP_DIR`, `TENANCY_PRO_MYSQLDUMP` and `TENANCY_PRO_MYSQL` are read by the backup commands, not by `TenancyConfig`, so boot does not validate them.
+- `TENANCY_PRO_BACKUP_DIR`, `TENANCY_PRO_MYSQLDUMP`, `TENANCY_PRO_MYSQL` and `TENANCY_PRO_BACKUP_ROUTINES` (`true` or `false`, default `false`) are read by the backup commands, not by `TenancyConfig`, so boot does not validate them.
 - The PHP package uses other names for some of these settings. See [FEATURE_PARITY.md](FEATURE_PARITY.md).
 
 ## Troubleshooting
@@ -200,6 +269,8 @@ Notes:
 | `no tenant owns the domain ...` | No tenant has this domain in the central DB | Check the spelling. Add the domain to the tenant first |
 | `invalid domain: ...` | The host has a port in the wrong place, a path, a wildcard, an IP address or another invalid part | Give only the host name, for example `shop.example.com` |
 | `tenant connections are busy; retry later` (HTTP 503) | All tenant connection slots are in use | Wait and retry. Raise `TENANCY_PRO_MAX_ACTIVE_POOLS` or the connection limits if this is common |
+| A tenant job fails with "attempted more than its 1 `tries` allow" | The job was released (busy connection slots or a failed tenant lookup), and the framework counts the release as a try. The default is one try | Give the job `#[job(tries = 5)]` or more, or a `retry_for` (see "Run tenant jobs on a queue worker") |
+| `Service Unavailable` (HTTP 503, `Retry-After`, `Cache-Control: no-store`) | The central database or tenant loader failed while looking up the tenant. The request is refused, not sent to the central database | Check the central database. Clients and CDNs retry; the response is never cached |
 | `no tenant for this request` or HTTP 404 | The request did not match an active tenant | Check the host name and that the tenant is `Active` |
 | `tenant database settings are invalid` (HTTP 500) | The tenant's database host or port cannot be used | Check the tenant's database host and port settings |
 | The `tenant:migrate` command fails with a container error | No database backend is registered in your application | Register a `TenancyBackend` in your application (see `src/commands.rs`) |

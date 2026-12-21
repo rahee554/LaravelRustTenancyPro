@@ -1,5 +1,6 @@
 //! BACKUP-001 rework: the security review's C1 (`--` then a control byte), C2 (client character
-//! sets) and H1 (`--force` may not move the target database) as regression tests.
+//! sets) and H1 (`--force` may not move the target database), the later hint, `/*M!` and dollar
+//! quote findings, and the routine opt-in (owner decision Q-0008) as regression tests.
 
 use super::*;
 
@@ -174,22 +175,79 @@ fn a_mariadb_executable_comment_is_refused() {
     }
 }
 
-/// A current Oracle `mysql` client opens a dollar-quoted string at a token-leading `$`, inside
-/// which `\c` and `\u other` are commands while the scanner saw a quote and a string. A `$` that
-/// starts a token is refused; a `$` inside a word is still a word.
+const DOLLAR: &str = "a dollar sign outside a string or quoted name ($$ ... $$)";
+
+/// Round 6 review: a current Oracle `mysql` client opens a dollar-quoted string at a `$` that does
+/// not follow an identifier byte of its charset, inside which the quote is text, while the scanner
+/// read `$` as a word byte and opened a string, so `\c\u other` was hidden from it. Every `$`
+/// outside a string, comment or backtick name is refused, inside a word too, since what counts as
+/// an identifier byte depends on the client's charset (`\xC0$$` opens a quote in utf8mb4).
 #[test]
-fn a_token_leading_dollar_is_refused_but_a_word_may_contain_one() {
+fn a_dollar_outside_strings_comments_and_backticks_is_refused() {
     for dump in [
+        // The review's example.
         &b"CREATE TABLE t $$ ' $$ \\c\\u other\n# ' ;\n"[..],
         b"/*!50000 $$ ' $$ */;\n",
         b"SELECT $tag$ x $tag$;\n",
+        b"$$ ' $$;\n",
+        b"INSERT INTO t VALUES (1);\n$x$ ' $x$ \\u other\n",
+        b"CREATE TABLE a$$ ' $$ (x int);\n",
+        b"CREATE TABLE a$b (x int);\n",
+        b"CREATE TABLE t (x int) \xC0$$ ' $$;\n",
+        b"INSERT INTO `t` VALUES (1)$$;\n",
+        b"/*!50003$$ */;\n",
     ] {
-        assert_eq!(
-            reason(dump),
-            "a dollar-quoted string ($$ ... $$)",
-            "{dump:?}"
-        );
+        assert_eq!(reason(dump), DOLLAR, "{dump:?}");
     }
-    let scan = scan_text("CREATE TABLE a$b (x int);\nUSE tenant_a;\n-- Dump completed\n").unwrap();
+    // `$` in a string, a backtick name or a comment is text, as for the client.
+    let text = "-- $$ '\n/* $$ ' */\nCREATE TABLE `a$b` (`c$$` varchar(9) DEFAULT '$$');\n\
+        INSERT INTO `a$b` VALUES ('$tag$ x'),(\"$$\");\nUSE tenant_a;\n-- Dump completed\n";
+    let scan = scan_text(text).unwrap();
     assert_eq!(scan.names, ["tenant_a"]);
+    assert!(scan.complete);
+    // A plain valid dump still passes.
+    let plain = super::mysqldump::plain_dump();
+    let scan = scan_dump(&mut std::io::Cursor::new(plain.into_bytes())).unwrap();
+    assert_eq!(scan.names, ["tenant_a"]);
+    assert!(scan.complete);
+}
+
+/// Owner decision Q-0008 (1A): routine, trigger and event definitions are refused unless the
+/// restore opts in, whatever form they take; `--force` does not change the scan.
+#[test]
+fn routines_triggers_and_events_need_the_explicit_opt_in() {
+    let forms = [
+        "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET NEW.a = 1;",
+        "CREATE DEFINER=`root`@`localhost` PROCEDURE `p`() SELECT 1;",
+        "CREATE FUNCTION f() RETURNS int RETURN 1;",
+        "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO DELETE FROM t;",
+        "/*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `t_bi` BEFORE INSERT ON `t` FOR EACH ROW SET NEW.a = 1 */;",
+        "/*!50003 DROP PROCEDURE IF EXISTS `p` */;",
+        "DROP TRIGGER IF EXISTS `t_bi`;",
+        "DROP FUNCTION f;",
+        "DROP EVENT IF EXISTS `e`;",
+        "DELIMITER ;;\nDELIMITER ;\n",
+        "DELIMITER ;;\nCREATE PROCEDURE p() BEGIN SELECT 1; END ;;\nDELIMITER ;\n",
+    ];
+    for text in forms {
+        assert_eq!(reason(text.as_bytes()), head::ROUTINE, "{text}");
+        assert!(scan_text_with(text, true).is_ok(), "{text}");
+    }
+    // Tables and views are not routines.
+    for text in [
+        "DROP TABLE IF EXISTS `t`;",
+        "DROP VIEW IF EXISTS `v`;",
+        "CREATE TABLE `trigger` (`event` int);",
+        "CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW `v` AS SELECT 1 AS `a`;",
+    ] {
+        assert!(scan_text(text).is_ok(), "{text}");
+    }
+    // The deny list still runs on bodies with the opt-in.
+    assert!(
+        scan_text_with(
+            "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO DROP DATABASE other;",
+            true
+        )
+        .is_err()
+    );
 }

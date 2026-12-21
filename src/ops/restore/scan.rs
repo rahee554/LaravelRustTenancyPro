@@ -7,6 +7,7 @@
 use std::io::Read;
 
 use super::BackupError;
+use super::head::ROUTINE;
 use super::lex::Lexer;
 use super::stmt::{Names, Stmt, add_name};
 use super::tok::{Event, Refuse};
@@ -34,6 +35,8 @@ struct Scanner {
     lexer: Lexer,
     stmt: Stmt,
     in_block: bool,
+    /// The restore's `--allow-routines`: accept routine, trigger and event definitions.
+    routines: bool,
     /// Names from SQL statements only (qualified names, `USE`, `CREATE DATABASE`).
     names: Names,
     /// Every name, header comments included, in order of first appearance.
@@ -58,11 +61,12 @@ fn header_name(comment: &str) -> Option<String> {
 }
 
 impl Scanner {
-    fn new() -> Self {
+    fn new(routines: bool) -> Self {
         Self {
             lexer: Lexer::new(),
             stmt: Stmt::new(),
             in_block: false,
+            routines,
             names: Names::default(),
             all: Vec::new(),
             merged: 0,
@@ -97,9 +101,11 @@ impl Scanner {
                 Event::End => {
                     self.trailer = false;
                     let stmt = std::mem::replace(&mut self.stmt, Stmt::new());
-                    stmt.finish(self.in_block, &mut self.names)?;
+                    stmt.finish(self.in_block, self.routines, &mut self.names)?;
                     self.merge();
                 }
+                // `DELIMITER ;;` only ever wraps a routine, trigger or event.
+                Event::Block(true) if !self.routines => return Err(ROUTINE),
                 Event::Block(enter) => {
                     self.trailer = false;
                     self.in_block = enter;
@@ -135,19 +141,34 @@ impl Scanner {
     }
 }
 
-/// Scans SQL text.
+/// Scans SQL text; routines, triggers and events are refused.
 pub fn scan_text(text: &str) -> Result<DumpScan, BackupError> {
-    let mut scanner = Scanner::new();
+    scan_text_with(text, false)
+}
+
+/// Scans SQL text; `allow_routines` accepts routine, trigger and event definitions.
+pub fn scan_text_with(text: &str, allow_routines: bool) -> Result<DumpScan, BackupError> {
+    let mut scanner = Scanner::new(allow_routines);
     scanner
         .feed(text.as_bytes())
         .map_err(BackupError::UnreadableDump)?;
     scanner.finish().map_err(BackupError::UnreadableDump)
 }
 
+/// [`scan_dump_with`] with routines, triggers and events refused.
+pub fn scan_dump(reader: &mut impl Read) -> Result<DumpScan, BackupError> {
+    scan_dump_with(reader, false)
+}
+
 /// Scans a dump from the reader's current position to its end, in chunks, so line length does not
 /// matter. The caller passes the same open file it later gives to the `mysql` client.
-pub fn scan_dump(reader: &mut impl Read) -> Result<DumpScan, BackupError> {
-    let mut scanner = Scanner::new();
+/// `allow_routines` is the restore's `--allow-routines`: without it a `DELIMITER ;;` block or a
+/// `CREATE`/`DROP` of a trigger, procedure, function or event refuses the dump.
+pub fn scan_dump_with(
+    reader: &mut impl Read,
+    allow_routines: bool,
+) -> Result<DumpScan, BackupError> {
+    let mut scanner = Scanner::new(allow_routines);
     let mut buf = vec![0u8; CHUNK];
     loop {
         let read = reader

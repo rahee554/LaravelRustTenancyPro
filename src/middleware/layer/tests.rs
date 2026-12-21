@@ -284,5 +284,6 @@ async fn request_runs_on_its_tenant_connection_and_missing_context_fails(app: Ap
     assert_eq!(db::manager().default_connection_name(), central);
 }
 
+mod busy;
 mod dispatch;
 mod suspended;

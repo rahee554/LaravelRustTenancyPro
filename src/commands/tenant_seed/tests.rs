@@ -14,7 +14,7 @@ use crate::seeding::SeederFn;
 use crate::tenant::TenantStatus;
 
 #[derive(Default)]
-struct Ledger(Mutex<BTreeSet<String>>);
+pub(super) struct Ledger(pub(super) Mutex<BTreeSet<String>>);
 
 impl SeedLedger for Ledger {
     fn seeded<'a>(&'a self, _tenant: &'a str) -> BoxFuture<'a, BackendResult<BTreeSet<String>>> {
@@ -32,7 +32,7 @@ impl SeedLedger for Ledger {
 /// Tenants by the id they are looked up with. The value may carry another id, to model a lying
 /// loader.
 #[derive(Default)]
-struct Loader(Mutex<BTreeMap<String, Tenant>>);
+pub(super) struct Loader(pub(super) Mutex<BTreeMap<String, Tenant>>);
 
 impl TenantLoader for Loader {
     fn load<'a>(&'a self, id: &'a TenantId) -> BoxFuture<'a, Result<Option<Tenant>, BackendError>> {
@@ -88,6 +88,7 @@ fn fixture(id: &str, pending: &[&str]) -> Fixture {
             app.instance_as::<dyn TenantLoader>(l.clone());
             app.instance_as::<dyn SeedLedger>(s.clone());
             app.instance(seeders.clone());
+            app.instance(TenantEngine::MySql);
         })
         .create();
     Fixture {
@@ -98,7 +99,7 @@ fn fixture(id: &str, pending: &[&str]) -> Fixture {
     }
 }
 
-fn line(id: &str, module: &str) -> String {
+pub(super) fn line(id: &str, module: &str) -> String {
     format!("tenant:seed --domain={id}.example.com --module={module}")
 }
 
@@ -126,11 +127,11 @@ async fn seeders_run_on_the_tenant_connection_once() {
     assert_eq!(
         *f.seen.lock().unwrap(),
         [(
-            "tenant:seed-ok".to_owned(),
-            "tenant:seed-ok".to_owned(),
+            "seed:tenant:seed-ok".to_owned(),
+            "seed:tenant:seed-ok".to_owned(),
             true
         )],
-        "the seeder ran with the tenant connection registered and as its default"
+        "the seeder ran with the command's private tenant connection registered and as its default"
     );
     let (default, names) = f
         .app
@@ -144,8 +145,12 @@ async fn seeders_run_on_the_tenant_connection_once() {
         .await;
     assert!(!default.starts_with("tenant:"), "outside it: {default}");
     assert!(
-        !names.contains(&"tenant:seed-ok".to_owned()),
+        !names.contains(&"seed:tenant:seed-ok".to_owned()),
         "the command removed the connection it registered"
+    );
+    assert!(
+        !names.contains(&"tenant:seed-ok".to_owned()),
+        "the pool budget's name was never registered"
     );
 
     f.app

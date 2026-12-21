@@ -3,8 +3,10 @@
 
 use super::*;
 
+/// Scans with `--allow-routines`, the more permissive mode: what it refuses, the default refuses
+/// too, and the routine-block checks below are reached instead of the blanket routine refusal.
 fn refused(text: &str) -> &'static str {
-    match scan_text(text) {
+    match scan_text_with(text, true) {
         Err(BackupError::UnreadableDump(why)) => why,
         other => panic!("{text:?} must be refused as unreadable, got {other:?}"),
     }
@@ -245,5 +247,11 @@ fn ordinary_inserts_and_definers_still_pass() {
         DELIMITER ;;\n\
         /*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `t_bi` BEFORE INSERT ON `t` FOR EACH ROW SET NEW.e = 'x@y' */;;\n\
         DELIMITER ;\n";
-    assert!(scan_text(text).is_ok(), "{:?}", scan_text(text));
+    let allowed = scan_text_with(text, true);
+    assert!(allowed.is_ok(), "{allowed:?}");
+    // The trigger needs the opt-in.
+    assert!(matches!(
+        scan_text(text),
+        Err(BackupError::UnreadableDump(head::ROUTINE))
+    ));
 }

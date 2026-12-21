@@ -1,23 +1,46 @@
 use laravel::db::Transaction;
+use laravel::db::schema::Blueprint;
 
 /// Central `domains` table. `domain` is unique; deleting a tenant deletes its domains.
+///
+/// Built with the framework's schema builder, so it runs on MySQL, MariaDB, PostgreSQL and SQLite.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        "CREATE TABLE domains (\
-            id INT UNSIGNED NOT NULL AUTO_INCREMENT, \
-            domain VARCHAR(255) NOT NULL, \
-            tenant_id VARCHAR(255) NOT NULL, \
-            created_at TIMESTAMP NULL, \
-            updated_at TIMESTAMP NULL, \
-            PRIMARY KEY (id), \
-            UNIQUE KEY domains_domain_unique (domain), \
-            KEY domains_tenant_id_index (tenant_id), \
-            CONSTRAINT domains_tenant_id_foreign FOREIGN KEY (tenant_id) \
-                REFERENCES tenants (id) ON UPDATE CASCADE ON DELETE CASCADE\
-        ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
-    )
-    .statement()
-    .await?;
+    tx.schema().create("domains", define).await
+}
 
-    Ok(())
+/// The blueprint, kept apart from `migrate` so the tests can render it for each dialect.
+fn define(table: &mut Blueprint) {
+    table.charset("utf8mb4");
+    table.collation("utf8mb4_unicode_ci");
+
+    table.increments("id");
+    table.string("domain");
+    table.string("tenant_id");
+    table.timestamp("created_at").nullable().precision(0);
+    table.timestamp("updated_at").nullable().precision(0);
+
+    table.unique("domain").name("domains_domain_unique");
+    table.index("tenant_id").name("domains_tenant_id_index");
+    table
+        .foreign("tenant_id")
+        .references("tenants", "id")
+        .name("domains_tenant_id_foreign")
+        .cascade_on_update()
+        .cascade_on_delete();
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+mod tests {
+    use super::define;
+    use crate::migrations::render;
+
+    #[test]
+    fn renders_for_mysql_and_sqlite() {
+        let sqlite = render::sqlite("domains", define);
+        assert!(!sqlite.contains("utf8mb4"), "{sqlite}");
+        assert!(sqlite.contains("domains_tenant_id_foreign"), "{sqlite}");
+        let mysql = render::mysql("domains", define);
+        assert!(mysql.contains("utf8mb4_unicode_ci"), "{mysql}");
+        assert!(mysql.contains("on delete cascade"), "{mysql}");
+    }
 }

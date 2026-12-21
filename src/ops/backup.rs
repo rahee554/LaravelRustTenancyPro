@@ -42,16 +42,31 @@ pub struct BackupSettings {
     pub dump_program: String,
     /// The client program used by restore.
     pub client_program: String,
+    /// Stored routines, triggers and events: backup dumps them and restore accepts them only
+    /// when this is set. Off by default (owner decision Q-0008, 1A): their bodies run later with
+    /// the tenant's rights and the restore scan checks them against a deny list only.
+    pub routines: bool,
 }
 
 impl BackupSettings {
-    /// Settings with the default tool names.
+    /// Settings with the default tool names; routines, triggers and events off.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {
             dir: dir.into(),
             dump_program: "mysqldump".to_owned(),
             client_program: "mysql".to_owned(),
+            routines: false,
         }
+    }
+}
+
+/// `--routines --triggers --events` with the opt-in, else all three skipped (`--triggers` is on
+/// by default in `mysqldump`, so it is turned off explicitly).
+fn routine_args(routines: bool) -> [&'static str; 3] {
+    if routines {
+        ["--routines", "--triggers", "--events"]
+    } else {
+        ["--skip-routines", "--skip-triggers", "--skip-events"]
     }
 }
 
@@ -104,24 +119,16 @@ pub(crate) fn connection_args(db: &TenantDatabase) -> Result<Vec<String>, Backup
 ///
 /// `--set-gtid-purged=OFF` keeps `SET @@GLOBAL.GTID_PURGED` out of the dump: a restore must not
 /// change server-wide replication state, and on a GTID server that statement fails or rewrites the
-/// target's GTID history.
+/// target's GTID history. Routines, triggers and events are dumped only when
+/// [`BackupSettings::routines`] is set, so a default backup is one a default restore accepts.
 pub fn dump_command(
     settings: &BackupSettings,
     db: &TenantDatabase,
 ) -> Result<ToolCommand, BackupError> {
     let mut args = connection_args(db)?;
-    args.extend(
-        [
-            "--set-gtid-purged=OFF",
-            "--single-transaction",
-            "--routines",
-            "--triggers",
-            "--events",
-            "--no-tablespaces",
-            "--databases",
-        ]
-        .map(str::to_owned),
-    );
+    args.extend(["--set-gtid-purged=OFF", "--single-transaction"].map(str::to_owned));
+    args.extend(routine_args(settings.routines).map(str::to_owned));
+    args.extend(["--no-tablespaces", "--databases"].map(str::to_owned));
     args.push(db.name.as_str().to_owned());
     Ok(ToolCommand {
         program: settings.dump_program.clone(),

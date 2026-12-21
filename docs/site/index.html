@@ -197,7 +197,7 @@ cargo test</code></pre></li>
       <p class="lede">Settings come from <code>TENANCY_PRO_*</code> variables. The framework reads <code>.env</code> in the working directory; real environment variables take precedence.</p>
       <table>
         <tr><th>Variable</th><th>Default</th><th>Meaning</th></tr>
-        <tr><td><code>TENANCY_PRO_ENABLED</code></td><td><code>true</code></td><td>defined, but not read by code in this version</td></tr>
+        <tr><td><code>TENANCY_PRO_ENABLED</code></td><td><code>true</code></td><td><code>false</code> makes the tenancy middleware answer every request with a 404</td></tr>
         <tr><td><code>TENANCY_PRO_STRICT_MODE</code></td><td><code>true</code></td><td>a request with no tenant fails closed</td></tr>
         <tr><td><code>TENANCY_PRO_ALLOW_CENTRAL_FALLBACK</code></td><td><code>false</code></td><td>refused while strict mode is on</td></tr>
         <tr><td><code>TENANCY_PRO_RESOLVER</code></td><td><code>domain</code></td><td>not read at runtime in this version. The resolver is chosen in code with <code>resolver::build</code> (<code>domain</code>, <code>path</code> or <code>header</code>)</td></tr>

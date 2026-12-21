@@ -17,6 +17,7 @@ mod backup;
 mod server_admin;
 mod tenant_admin;
 mod tenant_delete;
+mod tenant_maintenance;
 mod tenant_seed;
 mod tenant_status;
 
@@ -92,6 +93,7 @@ pub fn register(app: &mut Registrar) {
     tenant_admin::register(app);
     tenant_delete::register(app);
     tenant_status::register(app);
+    tenant_maintenance::register(app);
     server_admin::register(app);
 }
 

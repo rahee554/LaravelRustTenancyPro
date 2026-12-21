@@ -26,6 +26,9 @@ pub(super) trait RoleAdmin {
     async fn create_role(&self, statement: Secret) -> BackendResult<()>;
     /// Runs one statement that holds no secret (`GRANT`, `REVOKE`, `DROP ROLE`).
     async fn execute(&self, sql: String) -> BackendResult<()>;
+    /// Whether `role` holds the privilege `sql` (one of the `*_HELD` lookups in `role_sql`) reads
+    /// on `object`. Both values are bound, never spliced.
+    async fn holds(&self, sql: &'static str, role: &PgRole, object: &str) -> BackendResult<bool>;
 }
 
 impl RoleAdmin for Connection {
@@ -67,6 +70,17 @@ impl RoleAdmin for Connection {
             .await
             .map(|_| ())
             .map_err(|e| fail("a tenant role statement failed", e))
+    }
+
+    async fn holds(&self, sql: &'static str, role: &PgRole, object: &str) -> BackendResult<bool> {
+        self.query(sql)
+            .bind(role.as_str())
+            .bind(object)
+            .use_write_connection()
+            .scalar::<i64>()
+            .await
+            .map(|held| held != Some(0))
+            .map_err(|e| fail("reading the tenant role's privileges failed", e))
     }
 }
 

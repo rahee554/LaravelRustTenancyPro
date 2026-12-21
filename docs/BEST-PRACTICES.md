@@ -34,9 +34,9 @@ References are `file:line` and were read for this document. Framework paths are 
 - `TENANCY_PRO_STRICT_MODE` defaults to true. `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` defaults to false, and
   boot validation refuses `ALLOW_CENTRAL_FALLBACK=true` while strict mode is on. `src/config.rs:17-22`,
   `:65-69`. Leave both at their defaults in production.
-- Finding: in the source read for this document, `allow_central_fallback` is read only in `src/config.rs`
-  (the boot check). No fallback code path consumes it yet. Treat the setting as reserved, not as a working
-  feature, until a path exists and is tested.
+- `allow_central_fallback` is read by the boot check (`src/config.rs:89`) and by `fails_closed`
+  (`src/database/fail_closed.rs:35-37`): outside a tenant scope the default connection is refused unless it
+  is true. Keep it false.
 - Tenant resolution is a runtime strategy chosen at startup (D-011 in `plan/DECISIONS.md`; `ResolverKind`
   in `src/resolver.rs`). Use the header strategy only behind a proxy that strips the header from client
   requests.
@@ -77,6 +77,26 @@ References are `file:line` and were read for this document. Framework paths are 
   `cargo test` and `cargo test --features mysql`.
 - `PoolLimits::from_config` shows the pattern: the core type stays free of the framework and a gated
   constructor reads the config. `src/pool/limits.rs:66-69`.
+
+## 6. Ship package routes and pages safely (planned console, ADR-0011)
+
+Applies to laravel-rust 0.4.0 and Cargo (stable). Sources: framework package guide
+https://github.com/laravel/rust-framework/blob/0.x/docs/packages.md (0.x, read 2026-12-21); Cargo features
+https://doc.rust-lang.org/cargo/reference/features.html (read 2026-12-21); Laravel Telescope authorization
+https://laravel.com/docs/12.x/telescope (12.x, read 2026-12-21).
+
+- **Must:** register package routes from the provider's `register` with `Registrar::routing()`
+  (`laravel-rust-0.4.0/src/container/registrar.rs:386-390`). The config is final there, so a route can be
+  conditional (`src/foundation/provider.rs:52-62,114-121`).
+- **Must:** treat a cargo feature as a build switch, not a security boundary. Features are unified across the
+  graph, so a debug or test surface also needs a runtime gate (an explicit env flag plus an `APP_ENV` allowlist).
+- **Must:** allowlist environments (`local`, `testing`). `APP_ENV` defaults to `production` and is
+  case-sensitive (`laravel-rust-core-0.4.0/src/config/app.rs:21-23,139-150`).
+- **Avoid:** `Routing::assets` for anything that must be guarded. The asset service answers before the route
+  table on every host (`laravel-rust-http-0.4.0/src/routing/assets.rs:153-157`). Serve such files from
+  handlers inside the guarded route group.
+- **Avoid:** namespaced `.html` views in this crate. They need the `minijinja` feature, which the crate leaves
+  off (`Cargo.toml:26`), and enabling it would force MiniJinja on every app.
 
 ## Framework APIs this crate uses (verified in 0.3.0)
 

@@ -64,7 +64,7 @@ For an app, `cargo run -- tenancy:check` exits 0 when the wiring is complete (AG
 | `resolver::build(ResolverKind, header)`, `ResolverKind` | `resolver` (`build` also at root) | choose the tenant resolver in code |
 | `TenantId`, `TenantStatus`, `Tenant` | root | tenant identity and state (`Active` is the only servable status) |
 | `Domain`, `CentralDomains` | root | normalized hosts and the central host set |
-| `TenantRegistry` | `registry` | bounded, cached tenant lookup. Not on the request path in this version |
+| `TenantRegistry` | `registry` | bounded, cached tenant lookup. Used by the request-path middleware (`src/middleware/resolution.rs`) |
 | `PoolBudget`, `PoolLease`, `PoolLimits` | `pool` | connection budget and leases |
 | `Secret` | root | a credential that is never printed |
 | `ModuleCatalog`, `ModuleSpec`, `TenantModules`, `CORE` | root | the module set each tenant may use |
@@ -94,18 +94,15 @@ Confirm any name in `src/lib.rs` before you use it. If a name is not there, it d
 - **Check a tenant:** `tenancy:check [--domain=<host>]`. Read only.
 - **List, show, drop:** `tenant:list`, `tenant:show <id>`, `tenant:drop <id> --confirm=<id>` (the tenant must not be active).
 - **Schedule a drop:** `tenant:schedule-drop <id> [--confirm=<id>] [--days=N] [--cancel]`, then `tenant:purge-due [--execute] [--no-backup]`.
-- **Back up and restore:** `tenant:backup <id>` and `tenant:restore <id> <file> [--force]`. Needs `TENANCY_PRO_BACKUP_DIR`.
+- **Back up and restore:** `tenant:backup <id>` and `tenant:restore <id> <file> --confirm=<id> [--force] [--allow-routines] [--live] [--no-backup]`. Needs `TENANCY_PRO_BACKUP_DIR`; restore also needs a registered `TenantAdmin`, refuses an active tenant without `--live` (suspend, wait for `TENANCY_PRO_CACHE_TTL`, then restore) and writes a pre-restore backup first (`--no-backup` is refused with `--live`). Routines, triggers and events are off by default: backup dumps them only with `TENANCY_PRO_BACKUP_ROUTINES=true`, restore accepts them only with `--allow-routines`.
 - **Convert an existing app:** [MIGRATE-EXISTING-APP.md](MIGRATE-EXISTING-APP.md). Dedicated copy is the only supported path.
 
 ## Not read by code (do not rely on these)
 
 - `TENANCY_PRO_RESOLVER`: parsed by `ResolverKind::from_str` only. No runtime reader.
-- `TENANCY_PRO_ENABLED`: defined in `TenancyConfig`, not read.
-- `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK`: validated (refused in strict mode), never consumed. Fallback is not implemented.
-- `TENANCY_PRO_DB_PREFIX`: validated, never applied to a name.
-- `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL`, `TENANCY_PRO_CACHE_MAX_ENTRIES`: not read by any request path.
+- `TENANCY_PRO_DB_PREFIX`: validated, never applied to a name (no other use in `src/`; `src/config.rs:117-119`).
 
-Read by code: `TENANCY_PRO_STRICT_MODE`, `TENANCY_PRO_POOL_*`, `TENANCY_PRO_MAX_ACTIVE_POOLS`, `TENANCY_PRO_BACKUP_DIR`, `TENANCY_PRO_MYSQLDUMP`, `TENANCY_PRO_MYSQL`.
+Read by code: `TENANCY_PRO_ENABLED` (false makes the tenancy middleware answer 404, `src/middleware/resolution.rs:200,237`), `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` (refused in strict mode, `src/config.rs:89`; when true, `fails_closed` is false and the fail-closed default connection is not installed, `src/database/fail_closed.rs:35-37`), `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL`, `TENANCY_PRO_CACHE_MAX_ENTRIES` (the request-path registry cache, `src/config.rs:75-82`, `src/middleware/resolution.rs:186`), `TENANCY_PRO_STRICT_MODE`, `TENANCY_PRO_POOL_*`, `TENANCY_PRO_MAX_ACTIVE_POOLS`, `TENANCY_PRO_BACKUP_DIR`, `TENANCY_PRO_MYSQLDUMP`, `TENANCY_PRO_MYSQL`, `TENANCY_PRO_BACKUP_ROUTINES`.
 
 ## What is not built yet
 
@@ -116,7 +113,6 @@ Read [ROADMAP.md](ROADMAP.md) before you promise a feature. In particular:
 - **Logs** are tagged with the tenant id and secrets are redacted, but they are not split per tenant. Do not describe logs as isolated.
 - **Tenant mail:** helpers and settings exist. The provider does not wire them, and the framework has no per-tenant mailer (ISO-MAIL-001 is blocked, ADR-0007).
 - **Queue worker wiring** of `TenantJobRuntime` into the framework worker is app work and was not verified.
-- **Cache and registry:** `TenantRegistry` is not constructed outside tests, and the cache settings are not read.
 - **Not present:** `within_tenant`, `tenancy:cache-prune`, a `tenant` cache store.
 - **No live MySQL run** has been recorded for the current source. The integration tests are `#[ignore]`d and need a server (and Docker Desktop on the owner's machine).
 

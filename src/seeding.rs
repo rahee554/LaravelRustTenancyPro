@@ -6,8 +6,9 @@
 //! [`modules_to_seed`] keeps a second enable from seeding again.
 //!
 //! A seeder runs for one resolved, active tenant, named by a [`SeedTarget`]: the tenant's
-//! [`TenantScope`] and its connection `tenant:<id>`. With the `laravel` feature every seeder runs
-//! inside `laravel::db::using_connection("tenant:<id>", ..)`
+//! [`TenantScope`] and its connection (`tenant:<id>`, or `seed:tenant:<id>` under `tenant:seed`).
+//! With the `laravel` feature every seeder runs inside
+//! `laravel::db::using_connection(target.connection(), ..)`
 //! (`laravel-rust-database-0.4.0/src/db.rs:630`), so the default connection a seeder sees is the
 //! tenant's, never the central one. The ledger is read and written outside that scope, on the
 //! ledger's own connection. A seeder should still query `db::connection(target.connection())`
@@ -69,10 +70,13 @@ const ENTER: Enter = as_is;
 /// Where a module's seeders run: one resolved, active tenant and the name of its connection.
 ///
 /// Made only from a [`TenantScope`], so a seeder cannot be pointed at the central database or at
-/// a tenant nobody resolved. The connection is always `tenant:<id>`
-/// ([`tenant_connection_name`]); it must be registered with the database manager while the
-/// seeders run. Inside a tenant request or job it is; `tenant:seed` registers it itself. An
-/// unregistered name makes the seeder's queries fail; they never fall back to another connection.
+/// a tenant nobody resolved. The connection is `tenant:<id>` ([`tenant_connection_name`]) for a
+/// target made with [`new`](Self::new); it must be registered with the database manager while the
+/// seeders run, which inside a tenant request or job it is. `tenant:seed` instead registers a
+/// private `seed:tenant:<id>` of its own, outside the pool budget, so it never touches the
+/// budget's `tenant:<id>`. A seeder must therefore use [`connection`](Self::connection), never a
+/// name it builds. An unregistered name makes the seeder's queries fail; they never fall back to
+/// another connection.
 #[derive(Clone)]
 pub struct SeedTarget {
     scope: Arc<TenantScope>,
@@ -91,6 +95,17 @@ impl SeedTarget {
     #[cfg(test)]
     pub(crate) fn for_tests(scope: TenantScope) -> Self {
         Self::with_enter(scope, as_is)
+    }
+
+    /// The target for the tenant of `scope` on `connection`, a name the caller registers for these
+    /// seeders alone (`tenant:seed`'s `seed:tenant:<id>`).
+    #[cfg(feature = "laravel")]
+    pub(crate) fn on_private_connection(scope: TenantScope, connection: String) -> Self {
+        Self {
+            scope: Arc::new(scope),
+            connection: connection.into(),
+            enter: ENTER,
+        }
     }
 
     fn with_enter(scope: TenantScope, enter: Enter) -> Self {
@@ -112,7 +127,8 @@ impl SeedTarget {
         self.scope.tenant_id()
     }
 
-    /// The tenant's connection name, `tenant:<id>`.
+    /// The connection the seeders run on: `tenant:<id>`, or `tenant:seed`'s private
+    /// `seed:tenant:<id>`.
     pub fn connection(&self) -> &str {
         &self.connection
     }

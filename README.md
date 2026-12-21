@@ -12,6 +12,10 @@
 </p>
 
 <p align="center">
+  <strong>Early access.</strong> MySQL is the supported engine. SQLite and PostgreSQL are behind features and documented as early. No production guarantee yet.
+</p>
+
+<p align="center">
   <a href="docs/AGENT-SETUP.md">AI agent runbook</a> ·
   <a href="docs/MIGRATE-EXISTING-APP.md">Existing apps</a> ·
   <a href="docs/INSTALLATION.md">Install</a> ·
@@ -126,7 +130,7 @@ Registered by `TenancyServiceProvider` (`src/commands.rs`, `src/commands/`). Run
 | `tenant:schedule-drop` | `<id> [--confirm=<id>] [--days=N] [--cancel]` | schedule a deletion after a grace period |
 | `tenant:purge-due` | `[--execute] [--no-backup]` | drop tenants whose grace period ended |
 | `tenant:backup` | `<id>` | dump a tenant database to `TENANCY_PRO_BACKUP_DIR` |
-| `tenant:restore` | `<id> <file> [--force]` | restore a tenant database from a dump |
+| `tenant:restore` | `<id> <file> [--force] [--allow-routines]` | restore a tenant database from a dump |
 
 The commands need the ports registered by the application. Without them they fail and write nothing. `tenant:activate`, `tenant:suspend`, `tenant:schedule-drop` and `tenant:purge-due` are partial: written with tests, no recorded run. Enabling a module has no command in this version (see [AGENT-SETUP](docs/AGENT-SETUP.md) step 8 and 9). Each command's test is named in [COMMANDS_PARITY](docs/COMMANDS_PARITY.md).
 
@@ -218,6 +222,7 @@ Recorded run: `cargo test` in `examples/basic` passed, one test (`tests/run.rs`)
 | [Contributing](CONTRIBUTING.md) | how to build, test and send a change |
 | [Security](SECURITY.md) | how to report a vulnerability |
 | [Changelog](CHANGELOG.md) | what changed in each version |
+| [Releasing](docs/RELEASING.md) | release, Pages and CI workflows for the maintainer |
 | [Architecture](docs/ARCHITECTURE.md) · [Logic](docs/LOGIC.md) · [Structure](docs/STRUCTURE.md) | how it is built |
 | [Tenant isolation](docs/ISOLATION.md) | what is isolated per tenant, and the rules for tenant code |
 | [Decisions](docs/DECISIONS/README.md) | architecture decision records |

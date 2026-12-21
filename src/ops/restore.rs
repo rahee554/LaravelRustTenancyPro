@@ -13,9 +13,21 @@
 //! refused even with `--force`: the connection is opened on the tenant's database, and such a
 //! statement would act outside it.
 //!
+//! Stored routines, triggers and events are refused unless [`BackupSettings::routines`] is set
+//! (`tenant:restore --allow-routines`; `--force` does not imply it). Their bodies run later with
+//! the tenant's rights and are checked against a deny list only, so they are an explicit opt-in,
+//! the same one `tenant:backup` needs to write them.
+//!
 //! Sequencing: nothing reaches the client until the whole file has been scanned and accepted, so
 //! the `DROP TABLE` statements in a dump run only for a dump that is complete and named for this
 //! tenant. A refused dump never starts a client, so it cannot drop one table and stop.
+//!
+//! The live-tenant guard ([`guard`]) runs around the scan: `--confirm=<id>` first, before any file
+//! or database access; then the tenant record (unknown, central database, a record that names
+//! another database, active without `--live`); then the scan; then the pre-restore backup; then
+//! the record again, so a tenant that became active meanwhile is refused. Order in
+//! [`restore_tenant`]: confirm, directory and connection, target, path and scan, backup, target
+//! again, file unchanged, client.
 //!
 //! The scan and the `mysql` client use the same open file handle: the file is opened once,
 //! scanned, rewound and handed to the client. What stays open is a write to the file by another
@@ -35,19 +47,22 @@ use std::path::{Path, PathBuf};
 
 use crate::backend::TenancyBackend;
 
+use super::admin::TenantAdmin;
 use super::backup::{
     BackupError, BackupSettings, ProcessRunner, TenantConnections, ToolCommand, ToolIo, check_dir,
     connection_args, path_in_dir, tenant_database,
 };
 use crate::tenant::TenantDatabase;
 
+mod guard;
 mod head;
 mod lex;
 mod scan;
 mod set_stmt;
 mod stmt;
 mod tok;
-pub use scan::{DumpScan, scan_dump, scan_text};
+pub use guard::{PreRestoreBackup, RestoreRequest};
+pub use scan::{DumpScan, scan_dump, scan_dump_with, scan_text, scan_text_with};
 
 /// What `tenant:restore` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +75,12 @@ pub struct RestoreReport {
     pub file: PathBuf,
     /// Whether the name check was overridden.
     pub forced: bool,
+    /// Whether routines, triggers and events were accepted (`--allow-routines`).
+    pub routines: bool,
+    /// The backup written before the dump was loaded; `None` with `--no-backup`.
+    pub pre_restore_backup: Option<PathBuf>,
+    /// Whether an active tenant was restored (`--live`).
+    pub live: bool,
 }
 
 impl RestoreReport {
@@ -71,10 +92,28 @@ impl RestoreReport {
             self.database,
             self.file.display()
         )];
+        match &self.pre_restore_backup {
+            Some(path) => out.push(format!("Pre-restore backup: {}", path.display())),
+            None => out.push("Warning: --no-backup: no pre-restore backup was taken.".to_owned()),
+        }
+        if self.live {
+            out.push(
+                "Warning: --live restored a tenant that may have been serving requests; running \
+                 servers may hold cached data until TENANCY_PRO_CACHE_TTL passes."
+                    .to_owned(),
+            );
+        }
         if self.forced {
             out.push(
                 "Warning: --force skipped the `-- Database:` header check; qualified names, USE \
                  and CREATE DATABASE were still checked."
+                    .to_owned(),
+            );
+        }
+        if self.routines {
+            out.push(
+                "Warning: --allow-routines accepted stored routines, triggers and events; their \
+                 bodies are checked against a deny list only."
                     .to_owned(),
             );
         }
@@ -168,19 +207,23 @@ fn io_error(e: std::io::Error) -> BackupError {
     BackupError::Io(e.kind().to_string())
 }
 
-/// `tenant:restore <id> <file> [--force]`: loads the dump into that tenant's database only.
+/// `tenant:restore <id> <file> --confirm=<id> [--force] [--live] [--no-backup]`: loads the dump
+/// into that tenant's database only, after the live-tenant guard (see the module docs).
 pub async fn restore_tenant(
     backend: &dyn TenancyBackend,
     connections: &dyn TenantConnections,
+    admin: &dyn TenantAdmin,
     runner: &dyn ProcessRunner,
     settings: &BackupSettings,
-    id: &str,
-    file_name: &str,
-    force: bool,
+    request: &RestoreRequest<'_>,
 ) -> Result<RestoreReport, BackupError> {
+    // Confirmation and flags before any file or database access.
+    guard::check_request(request)?;
     check_dir(&settings.dir)?;
-    let (tenant, db) = tenant_database(backend, connections, id).await?;
-    let file = path_in_dir(&settings.dir, file_name)?;
+    let (tenant, db) = tenant_database(backend, connections, request.id).await?;
+    guard::check_target(admin, &tenant, &db, request.live).await?;
+    let force = request.force;
+    let file = path_in_dir(&settings.dir, request.file)?;
     let real = resolve_inside(&file, &settings.dir)?;
     // One handle: scan it, rewind it, give the same handle to the client.
     let mut dump = File::open(&real).map_err(io_error)?;
@@ -188,7 +231,8 @@ pub async fn restore_tenant(
     if !before.is_file() {
         return Err(BackupError::UnsafePath("not a regular file"));
     }
-    let scan = scan_dump(&mut dump)?;
+    // Routines only with the explicit opt-in; `--force` never implies it.
+    let scan = scan_dump_with(&mut dump, settings.routines)?;
     if !scan.complete {
         return Err(BackupError::Incomplete);
     }
@@ -196,6 +240,15 @@ pub async fn restore_tenant(
     check_dump_names(db.name.as_str(), &scan.names, force)?;
     check_switches(db.name.as_str(), &scan.switches)?;
     check_references(db.name.as_str(), &scan.references)?;
+    // The dump is accepted; only now is the safety copy worth taking.
+    let pre_restore_backup = match request.backup {
+        Some(backup) => {
+            Some(guard::take_backup(backend, connections, runner, settings, &tenant, backup).await?)
+        }
+        None => None,
+    };
+    // The status may have changed while the backup ran.
+    guard::check_target(admin, &tenant, &db, request.live).await?;
     let after = dump.metadata().map_err(io_error)?;
     if after.len() != before.len() || after.modified().ok() != before.modified().ok() {
         return Err(BackupError::UnsafePath(
@@ -221,6 +274,9 @@ pub async fn restore_tenant(
         database: db.name.as_str().to_owned(),
         file: real,
         forced: force,
+        routines: settings.routines,
+        pre_restore_backup,
+        live: request.live,
     })
 }
 

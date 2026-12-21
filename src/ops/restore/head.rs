@@ -1,8 +1,10 @@
 //! Deny by default: a statement is accepted only if it has a shape `mysqldump` writes.
 //!
 //! Accepted: `SET` (see [`super::set_stmt`]), `USE`, `CREATE DATABASE`, `DROP` and `CREATE` of
-//! tables, views and routines, `INSERT`/`REPLACE ... VALUES`, `LOCK`/`UNLOCK TABLES` and
-//! `ALTER TABLE ... DISABLE|ENABLE KEYS`. Everything else (`GRANT`, `CALL`, `SELECT`, `DROP
+//! tables and views, `INSERT`/`REPLACE ... VALUES`, `LOCK`/`UNLOCK TABLES` and
+//! `ALTER TABLE ... DISABLE|ENABLE KEYS`. `DROP` and `CREATE` of triggers, procedures, functions
+//! and events only with the restore's `--allow-routines` opt-in (owner decision Q-0008, 1A):
+//! `tenant:backup` does not write them unless the same opt-in is configured. Everything else (`GRANT`, `CALL`, `SELECT`, `DROP
 //! DATABASE`, `RENAME`, `LOAD DATA`, `CONNECT`, `SOURCE`, ...) is refused. Names in qualified
 //! references are recorded by [`super::stmt`]; this module records the database in `USE` and
 //! `CREATE DATABASE`.
@@ -120,7 +122,16 @@ impl<'a> Cur<'a> {
 
 const ROUTINES: [&str; 4] = ["trigger", "procedure", "function", "event"];
 
-fn create(c: &mut Cur, names: &mut Names) -> Result<(), Refuse> {
+/// Why a routine, trigger or event is refused when the restore did not opt in.
+pub(super) const ROUTINE: Refuse =
+    "a stored routine, trigger or event (refused unless restore runs with --allow-routines)";
+
+/// `Ok` when routines are allowed, else [`ROUTINE`].
+fn routine_allowed(routines: bool) -> Result<(), Refuse> {
+    routines.then_some(()).ok_or(ROUTINE)
+}
+
+fn create(c: &mut Cur, routines: bool, names: &mut Names) -> Result<(), Refuse> {
     if c.kw("database") || c.kw("schema") {
         c.if_not_exists();
         let name = c.name().ok_or("a database name that cannot be read")?;
@@ -134,23 +145,30 @@ fn create(c: &mut Cur, names: &mut Names) -> Result<(), Refuse> {
         c.if_not_exists();
         return c.table_ref().then_some(()).ok_or(UNREADABLE);
     }
-    let kinds_ok = c.kw("view") || ROUTINES.iter().any(|k| c.kw(k));
-    kinds_ok.then_some(()).ok_or(UNREADABLE)
+    if c.kw("view") {
+        return Ok(());
+    }
+    if ROUTINES.iter().any(|k| c.kw(k)) {
+        return routine_allowed(routines);
+    }
+    Err(UNREADABLE)
 }
 
-fn routine_only(c: &mut Cur) -> Result<(), Refuse> {
+fn routine_only(c: &mut Cur, routines: bool) -> Result<(), Refuse> {
+    routine_allowed(routines)?;
     let ok = c.kw("create") && c.modifiers() && ROUTINES.iter().any(|k| c.kw(k));
     ok.then_some(())
         .ok_or("a statement in a routine block that is not CREATE of a routine")
 }
 
-fn drop_stmt(c: &mut Cur) -> Result<(), Refuse> {
-    let kind = ["table", "view", "procedure", "function", "trigger", "event"];
-    let ok = kind.iter().any(|k| c.kw(k)) && {
-        c.if_exists();
-        c.table_ref() && c.done()
-    };
-    ok.then_some(()).ok_or(UNREADABLE)
+fn drop_stmt(c: &mut Cur, routines: bool) -> Result<(), Refuse> {
+    if ROUTINES.iter().any(|k| c.kw(k)) {
+        routine_allowed(routines)?;
+    } else if !(c.kw("table") || c.kw("view")) {
+        return Err(UNREADABLE);
+    }
+    c.if_exists();
+    (c.table_ref() && c.done()).then_some(()).ok_or(UNREADABLE)
 }
 
 fn lock(c: &mut Cur) -> Result<(), Refuse> {
@@ -179,11 +197,13 @@ fn insert(c: &mut Cur) -> Result<(), Refuse> {
     (ok && c.kw("values")).then_some(()).ok_or(UNREADABLE)
 }
 
-/// Accepts or refuses one finished statement.
+/// Accepts or refuses one finished statement. `routines` is the restore's `--allow-routines`:
+/// without it `CREATE` and `DROP` of a trigger, procedure, function or event are refused.
 pub(super) fn check(
     head: &[Tok],
     overflow: bool,
     in_block: bool,
+    routines: bool,
     names: &mut Names,
 ) -> Result<(), Refuse> {
     let Some(Tok::Word(first)) = head.first() else {
@@ -197,7 +217,7 @@ pub(super) fn check(
     c.i = 1;
     if in_block {
         c.i = 0;
-        return routine_only(&mut c);
+        return routine_only(&mut c, routines);
     }
     let first = first.to_ascii_lowercase();
     let long_ok = matches!(first.as_str(), "create" | "insert" | "replace");
@@ -210,8 +230,8 @@ pub(super) fn check(
             let name = c.name().filter(|_| c.done());
             name.map(|n| names.switch(n)).ok_or(UNREADABLE)
         }
-        "create" => create(&mut c, names),
-        "drop" => drop_stmt(&mut c),
+        "create" => create(&mut c, routines, names),
+        "drop" => drop_stmt(&mut c, routines),
         "lock" => lock(&mut c),
         "unlock" => (c.kw("tables") && c.done()).then_some(()).ok_or(UNREADABLE),
         "insert" | "replace" => insert(&mut c),

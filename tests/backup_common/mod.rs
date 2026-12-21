@@ -13,6 +13,10 @@ use laravel_rust_tenancy_pro::ops::backup::{
 use laravel_rust_tenancy_pro::plan::Target;
 use laravel_rust_tenancy_pro::{DatabaseName, Domain, Secret, TenancyBackend, TenantDatabase};
 
+mod guard;
+#[allow(unused_imports)] // not every test file uses the guard fakes
+pub use guard::*;
+
 pub const PASSWORD_A: &str = "pw-for-a-9f3k";
 
 pub struct Backend(pub Vec<&'static str>);
@@ -89,6 +93,8 @@ pub struct FakeRunner {
     /// The file names in this directory while the tool ran, per call.
     pub watch: Option<PathBuf>,
     pub listings: Mutex<Vec<Vec<String>>>,
+    /// This program alone fails (exit 2, writes nothing); the others behave as above.
+    pub fail_program: Option<String>,
 }
 
 pub fn listing(dir: &std::path::Path) -> Vec<String> {
@@ -109,11 +115,20 @@ impl FakeRunner {
             stdin_seen: Mutex::new(vec![]),
             watch: None,
             listings: Mutex::new(vec![]),
+            fail_program: None,
         }
     }
     pub fn watching(mut self, dir: &std::path::Path) -> Self {
         self.watch = Some(dir.to_path_buf());
         self
+    }
+    pub fn failing(mut self, program: &str) -> Self {
+        self.fail_program = Some(program.to_owned());
+        self
+    }
+    /// The program of each call, in order.
+    pub fn programs(&self) -> Vec<String> {
+        self.calls().into_iter().map(|c| c.program).collect()
     }
     pub fn calls(&self) -> Vec<ToolCommand> {
         self.calls.lock().unwrap().clone()
@@ -130,6 +145,13 @@ impl ProcessRunner for FakeRunner {
             self.calls.lock().unwrap().push(command.clone());
             if self.result.is_err() {
                 return Err(BackupError::ToolMissing(command.program.clone()));
+            }
+            if self.fail_program.as_deref() == Some(command.program.as_str()) {
+                return Ok(ToolOutput {
+                    success: false,
+                    status: "exit 2".into(),
+                    stderr: "simulated failure".into(),
+                });
             }
             if let Some(dir) = &self.watch {
                 self.listings.lock().unwrap().push(listing(dir));

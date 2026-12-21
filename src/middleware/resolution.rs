@@ -1,14 +1,15 @@
 //! The tenant resolution step. It turns a request into a [`TenantContext`](super::TenantContext)
 //! for the connection middleware to use.
 //!
-//! Fails closed: a request that names no tenant, an unknown tenant, or a failed lookup is refused
-//! with the canonical [`not_found`] response. It never falls through to the central database.
+//! Fails closed: a request that names no tenant or an unknown tenant is refused with the canonical
+//! [`not_found`] response; a failed lookup is refused with a 503 (see `super::unavailable`). Neither
+//! falls through to the central database.
 //!
 //! The peer address is the direct TCP peer the server saw (`ConnectInfo<SocketAddr>`, read from
 //! the request extensions), not `Request::ip()`, which reports the forwarded client behind a
-//! trusted proxy. The header strategy trusts a tenant header only when that peer is a configured
-//! trusted proxy. A request with no peer information (built by hand) has `peer: None`, so a tenant
-//! header is refused.
+//! trusted proxy. The header, query and origin strategies honour their value only when that peer is
+//! a configured trusted proxy; from any other peer they refuse the request. A request with no peer
+//! information (built by hand) has `peer: None`, which is never trusted, so those values are refused.
 //!
 //! Every response this middleware returns gets the tenant `Vary` and `Cache-Control` headers (see
 //! `tenant_response_headers`): a resolved tenant's response and this middleware's own refusal
@@ -30,6 +31,11 @@
 //! registry from [`InitializeTenancy::registry`] (or the one passed to
 //! [`InitializeTenancy::with_registry`]). Other processes keep their entries until
 //! `TENANCY_PRO_CACHE_TTL` ends, which bounds how long a suspended tenant can still be served.
+//!
+//! **Maintenance.** With [`InitializeTenancy::with_maintenance`], a resolved tenant that is in
+//! maintenance (its own entry or the all-tenants one, see [`crate::maintenance`]) gets the
+//! maintenance 503 here, before the next middleware leases its pool. Resolution runs first, so an
+//! unknown or suspended tenant keeps its 404.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -38,14 +44,18 @@ use laravel::axum::extract::ConnectInfo;
 
 use laravel::http::{Middleware, Next, Request, Response};
 
+use super::maintenance::tenant_refusal;
 use super::not_found::not_found;
+use super::unavailable::refusal;
 use crate::backend::TenancyBackend;
 use crate::config::TenancyConfig;
+use crate::maintenance::MaintenanceCache;
 use crate::queue::TenantLoader;
 use crate::registry::TenantRegistry;
 use crate::resolver::{RequestParts, TenantResolver, tenant_response_headers};
 
-/// Why a request did not resolve to a tenant. Internal: the client only ever sees a 404.
+/// Why a request did not resolve to a tenant. Internal: the client sees a 404, or a 503 for
+/// [`Lookup`](Self::Lookup).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolveRequestError {
     /// The resolver refused the request (bad host, invalid path segment, untrusted header).
@@ -55,7 +65,8 @@ pub enum ResolveRequestError {
     /// The tenant exists but its status does not allow serving requests (suspended, inactive,
     /// blocked). Answered with the same 404 as [`Unknown`](Self::Unknown).
     NotServable,
-    /// The backend or loader failed. Not cached, and never treated as the central database.
+    /// The backend or loader failed. Not cached, never treated as the central database. Answered
+    /// with a 503 (`no-store`, `Retry-After`), not a 404, so an outage is visible and not cached.
     Lookup,
 }
 
@@ -144,6 +155,8 @@ pub struct InitializeTenancy {
     registry: TenantRegistry,
     /// `TENANCY_PRO_ENABLED`. When off, every request is refused before any lookup.
     enabled: bool,
+    /// Maintenance entries to check after resolution; `None` checks none.
+    maintenance: Option<MaintenanceCache>,
 }
 
 impl InitializeTenancy {
@@ -185,7 +198,23 @@ impl InitializeTenancy {
             tenant_header: tenant_header.into(),
             registry: TenantRegistry::new(config.registry_config()),
             enabled: config.enabled,
+            maintenance: None,
         }
+    }
+
+    /// Answers the maintenance 503 for a resolved tenant that `cache` says is in maintenance (its
+    /// own entry or the all-tenants one), before the pool is touched. A failed read of the table
+    /// is the lookup-failure 503. Keep a clone of `cache` to call
+    /// [`MaintenanceCache::invalidate`] after a change in this process.
+    #[must_use]
+    pub fn with_maintenance(mut self, cache: MaintenanceCache) -> Self {
+        self.maintenance = Some(cache);
+        self
+    }
+
+    /// The maintenance cache, when [`with_maintenance`](Self::with_maintenance) set one.
+    pub fn maintenance(&self) -> Option<&MaintenanceCache> {
+        self.maintenance.as_ref()
     }
 
     /// Uses `registry` (shared: it is cheap to clone) instead of the middleware's own, so the
@@ -219,10 +248,19 @@ impl Middleware for InitializeTenancy {
         .await
         {
             Ok(context) => {
-                request.extensions_mut().insert(context);
-                next.run(request).await
+                let refused = match &self.maintenance {
+                    Some(cache) => tenant_refusal(cache, &context.tenant().id).await,
+                    None => None,
+                };
+                match refused {
+                    Some(response) => response,
+                    None => {
+                        request.extensions_mut().insert(context);
+                        next.run(request).await
+                    }
+                }
             }
-            Err(_) => not_found(),
+            Err(err) => refusal(err),
         };
         Ok(apply_tenant_headers(response, &self.tenant_header))
     }
@@ -232,5 +270,9 @@ impl Middleware for InitializeTenancy {
 mod bypass_tests;
 #[cfg(test)]
 mod cache_tests;
+#[cfg(test)]
+mod maintenance_tests;
+#[cfg(test)]
+mod refusal_tests;
 #[cfg(test)]
 mod tests;

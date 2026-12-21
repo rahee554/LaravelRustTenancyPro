@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use super::role::{PgRoleSettings, ProvisionedRole};
 use super::role_admin::RoleAdmin;
 use super::role_provision::create_tenant_role;
+use super::role_sql;
 use super::*;
 use crate::backend::{BackendError, BackendResult};
 use crate::secret::Secret;
@@ -25,6 +26,8 @@ pub(super) struct Recorder<'a> {
     create_fails: bool,
     /// A statement starting with this fails.
     pub(super) fail_on: Option<&'static str>,
+    /// The privilege lookup (`<KIND> <object>`, as logged) that answers "held".
+    pub(super) held: Option<&'static str>,
 }
 
 impl<'a> Recorder<'a> {
@@ -36,6 +39,7 @@ impl<'a> Recorder<'a> {
             exists: false,
             create_fails: false,
             fail_on: None,
+            held: None,
         }
     }
 
@@ -72,6 +76,24 @@ impl RoleAdmin for Recorder<'_> {
         }
         Ok(())
     }
+
+    async fn holds(&self, sql: &'static str, role: &PgRole, object: &str) -> BackendResult<bool> {
+        let kind = match sql {
+            role_sql::SCHEMA_CREATE_HELD => "SCHEMA_CREATE",
+            role_sql::DATABASE_TEMPORARY_HELD => "DATABASE_TEMPORARY",
+            role_sql::DATABASE_CREATE_HELD => "DATABASE_CREATE",
+            _ => "UNKNOWN",
+        };
+        let lookup = format!("{kind} {object}");
+        let entry = format!("HOLDS {} {lookup}", role.as_str());
+        self.push(&entry);
+        if self.fail_on.is_some_and(|start| entry.starts_with(start)) {
+            return Err(BackendError::new(
+                "reading the tenant role's privileges failed",
+            ));
+        }
+        Ok(self.held.is_some_and(|held| held == lookup))
+    }
 }
 
 pub(super) fn block_on<F: std::future::Future>(f: F) -> F::Output {
@@ -86,7 +108,7 @@ pub(super) fn block_on<F: std::future::Future>(f: F) -> F::Output {
     }
 }
 
-fn create(server: &Recorder, tenant: &Recorder) -> BackendResult<ProvisionedRole> {
+pub(super) fn create(server: &Recorder, tenant: &Recorder) -> BackendResult<ProvisionedRole> {
     block_on(create_tenant_role(
         server,
         tenant,
@@ -95,13 +117,20 @@ fn create(server: &Recorder, tenant: &Recorder) -> BackendResult<ProvisionedRole
     ))
 }
 
-const GRANTS: [&str; 6] = [
+pub(super) const GRANTS: [&str; 6] = [
     "tenant: REVOKE CREATE ON SCHEMA \"public\" FROM PUBLIC",
     "tenant: GRANT USAGE ON SCHEMA \"public\" TO \"tr_tenant_a\"",
     "tenant: GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA \"public\" TO \"tr_tenant_a\"",
     "tenant: GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA \"public\" TO \"tr_tenant_a\"",
     "tenant: ALTER DEFAULT PRIVILEGES IN SCHEMA \"public\" GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO \"tr_tenant_a\"",
     "tenant: ALTER DEFAULT PRIVILEGES IN SCHEMA \"public\" GRANT USAGE, SELECT ON SEQUENCES TO \"tr_tenant_a\"",
+];
+
+/// The read-back after the grants, on the tenant connection, one privilege per lookup.
+pub(super) const VERIFY: [&str; 3] = [
+    "tenant: HOLDS tr_tenant_a SCHEMA_CREATE public",
+    "tenant: HOLDS tr_tenant_a DATABASE_TEMPORARY tenant_a",
+    "tenant: HOLDS tr_tenant_a DATABASE_CREATE tenant_a",
 ];
 
 pub(super) const UNDO: [&str; 7] = [
@@ -143,8 +172,8 @@ fn create_checks_creates_and_grants_in_order_without_the_password() {
         log[3],
         "server: GRANT CONNECT ON DATABASE \"tenant_a\" TO \"tr_tenant_a\""
     );
-    assert_eq!(log[4..], GRANTS);
-    assert_eq!(log.len(), 10);
+    assert_eq!(log[4..10], GRANTS);
+    assert_eq!(log[10..], VERIFY);
     assert_no_secret(&log, &format!("{made:?}"), made.password.expose());
     assert!(!log.iter().any(|s| s.contains("DROP")), "nothing undone");
 }

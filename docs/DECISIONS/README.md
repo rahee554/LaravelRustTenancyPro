@@ -18,3 +18,4 @@ The decision log is `plan/DECISIONS.md` (D-001 to D-013, F-001, and the ARCH-002
 - ADR-0008: tenant create order, rollback and scheduled deletion (docs/DECISIONS/ADR-0008-tenant-create-order.md).
 - ADR-0009: SQLite tenant connections, `TenantConnection::with_sqlite_directory` (docs/DECISIONS/ADR-0009-sqlite-tenant-connection.md).
 - ADR-0010: per-tenant PostgreSQL role (PG-ROLE-001), opt in, `CONNECT` on its own database plus data access in one schema, password sent only as a SCRAM-SHA-256 verifier; live canary not run (docs/DECISIONS/ADR-0010-postgres-tenant-role.md).
+- ADR-0011: package-owned central test console, proposed; opt-in feature `central-console`, one explicit provider, mounted only with `TENANCY_PRO_CONSOLE=true` in `APP_ENV` local or testing, loopback and host guarded; owner questions open (docs/DECISIONS/ADR-0011-package-owned-console.md).

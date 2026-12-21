@@ -2,9 +2,11 @@
 //! `TENANCY_PG_URL` (never printed), the app, scratch cleanup and refusal checks that read the
 //! server's SQLSTATE.
 //!
-//! Scratch objects: databases `tp_pg_a`, `tp_pg_b`, `tp_pg_c`, `tp_pg_intruder` and the roles
-//! `tr_tp_pg_a`, `tr_tp_pg_b`, `tr_tp_pg_c` (the names `tenant_role_name` generates for those
-//! databases) and `tp_pg_intruder`. Each is dropped by its exact name, before and after the run.
+//! Scratch objects: databases `tp_pg_a`, `tp_pg_b`, `tp_pg_c`, `tp_pg_intruder`, `tp_pg_central`,
+//! `tp_pg_ns_a`, `tp_pg_ns_b` and the roles `tr_tp_pg_a`, `tr_tp_pg_b`, `tr_tp_pg_c`,
+//! `tr_tp_pg_ns_a`, `tr_tp_pg_ns_b` (the names `tenant_role_name` generates for those databases),
+//! `tp_pg_intruder` and the non-superuser admin `tp_pg_admin_ns`. Each is dropped by its exact
+//! name, before and after the run.
 
 use std::io::Write as _;
 use std::time::Duration;
@@ -28,8 +30,20 @@ pub const ROLE_B: &str = "tr_tp_pg_b";
 pub const ROLE_C: &str = "tr_tp_pg_c";
 /// What a refused `CREATE DATABASE` or `CREATE ROLE` would have made; dropped in case it was not.
 pub const INTRUDER: &str = "tp_pg_intruder";
-const DBS: [&str; 4] = [DB_A, DB_B, DB_C, INTRUDER];
-const ROLES: [&str; 4] = [ROLE_A, ROLE_B, ROLE_C, INTRUDER];
+/// A stand-in for the central database, closed to `PUBLIC` as ADR-0010 tells operators to do.
+pub const DB_CENTRAL: &str = "tp_pg_central";
+/// Databases made, and roles provisioned, by the non-superuser admin.
+pub const DB_NS_A: &str = "tp_pg_ns_a";
+pub const DB_NS_B: &str = "tp_pg_ns_b";
+pub const ROLE_NS_A: &str = "tr_tp_pg_ns_a";
+pub const ROLE_NS_B: &str = "tr_tp_pg_ns_b";
+/// The non-superuser admin (`LOGIN CREATEDB CREATEROLE`), made by the canary.
+pub const NS_ADMIN: &str = "tp_pg_admin_ns";
+const DBS: [&str; 7] = [DB_A, DB_B, DB_C, INTRUDER, DB_CENTRAL, DB_NS_A, DB_NS_B];
+/// Tenant roles before the admin that made some of them.
+const ROLES: [&str; 7] = [
+    ROLE_A, ROLE_B, ROLE_C, INTRUDER, ROLE_NS_A, ROLE_NS_B, NS_ADMIN,
+];
 /// Databases that get an admin connection of their own (`tp_pg_admin_<db>`).
 const TENANT_DBS: [&str; 3] = [DB_A, DB_B, DB_C];
 
@@ -37,8 +51,12 @@ const TENANT_DBS: [&str; 3] = [DB_A, DB_B, DB_C];
 /// never `Debug`; no error built here repeats the URL or the password.
 pub struct Server {
     raw: String,
+    /// `postgres://` or `postgresql://`.
+    scheme: String,
     /// `postgres://user:password@host:port`, without the database and the query.
     authority: String,
+    /// The database the URL names (the admin's maintenance or central database).
+    pub database: String,
     /// `?sslmode=...` and the rest of the query, or empty.
     query: String,
     /// `host:port`, as stored in a tenant record.
@@ -80,9 +98,12 @@ impl Server {
             None => SslMode::Prefer,
         };
         let scheme = url.len() - rest.len();
+        let database = path.split_once('/').map(|(_, db)| db).unwrap_or_default();
         Ok(Self {
             raw: url.to_owned(),
+            scheme: url[..scheme].to_owned(),
             authority: url[..scheme + host_part.len()].to_owned(),
+            database: database.to_owned(),
             query,
             endpoint: endpoint.to_owned(),
             ssl_mode,
@@ -94,6 +115,24 @@ impl Server {
     pub fn url_for(&self, database: &str) -> String {
         format!("{}/{database}{}", self.authority, self.query)
     }
+
+    /// The same server, logged in as `user` with `password` (letters and digits only), on
+    /// `database`.
+    pub fn url_as(&self, user: &str, password: &str, database: &str) -> String {
+        let (scheme, endpoint, query) = (&self.scheme, &self.endpoint, &self.query);
+        format!("{scheme}{user}:{password}@{endpoint}/{database}{query}")
+    }
+}
+
+/// Registers the connection `name` to `url` (opened lazily) and returns it.
+pub fn register(name: &str, url: String) -> Result<Connection, String> {
+    laravel::db::manager().add_connection(name, ConnectionConfig::new(url));
+    connection(name)
+}
+
+/// Writes a finding of the run straight to stderr (the harness captures `eprintln!`).
+pub fn report(line: &str) {
+    let _ = writeln!(std::io::stderr(), "postgres_canary: {line}");
 }
 
 /// The URL, when set and not blank.

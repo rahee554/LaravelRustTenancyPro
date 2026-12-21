@@ -17,9 +17,9 @@ fn dump_argv_is_exact_and_has_no_password() {
             "--user=app",
             "--set-gtid-purged=OFF",
             "--single-transaction",
-            "--routines",
-            "--triggers",
-            "--events",
+            "--skip-routines",
+            "--skip-triggers",
+            "--skip-events",
             "--no-tablespaces",
             "--databases",
             "tenant_a"
@@ -35,6 +35,27 @@ fn dump_argv_is_exact_and_has_no_password() {
         !format!("{cmd:?}").contains("s3cret-pw"),
         "Debug must redact"
     );
+}
+
+/// Owner decision Q-0008 (1A): a default backup writes no routines, triggers or events, so a
+/// default restore accepts it; with the opt-in all three are dumped and nothing is skipped.
+#[test]
+fn routines_triggers_and_events_are_dumped_only_with_the_opt_in() {
+    let mut settings = BackupSettings::new("/b");
+    let off = dump_command(&settings, &db("x")).unwrap().args;
+    for skipped in ["--skip-routines", "--skip-triggers", "--skip-events"] {
+        assert!(off.iter().any(|a| a == skipped), "{skipped} in {off:?}");
+    }
+    assert!(
+        !off.iter()
+            .any(|a| ["--routines", "--triggers", "--events"].contains(&a.as_str()))
+    );
+    settings.routines = true;
+    let on = dump_command(&settings, &db("x")).unwrap().args;
+    for kept in ["--routines", "--triggers", "--events"] {
+        assert!(on.iter().any(|a| a == kept), "{kept} in {on:?}");
+    }
+    assert!(!on.iter().any(|a| a.starts_with("--skip-")), "{on:?}");
 }
 
 /// M3: `--host` never carries a port; IPv6 loses its brackets; `localhost` is forced onto TCP.

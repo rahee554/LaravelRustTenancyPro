@@ -66,7 +66,7 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 <section id="status">
 <h2>Status</h2>
 <p>Audit of <code>laravel-rust-tenancy-pro</code> against the reference package in <code>references/laravel-rust-tenancy</code>. Verdicts come from reading source. <b>Real runs on 2026-12-21 are recorded below.</b> The docs.rs index was fetched in the earlier audit (2026-12-20) and was not re-fetched for this revision.</p>
-<p class="note"><b>Live runs 2026-12-21:</b> the MySQL 8.4 isolation suite and backup round trip passed once; the PostgreSQL canary passed once on postgres:16 (CI run pending, PG-LIVE-001). Line-coverage percentages are not measured. <b>Still pending:</b> BACKUP-001 restore hardening (owner question Q-0008), OPS-002, the settings round-trip on a live server, the central-row canary for seeding, and refusing tenant mail found on a central queue. SERVER-CMD-001 has no named test result yet. SEC-M1 is a behaviour change (framework <code>migrate</code> and <code>db:seed</code> need <code>--database=&lt;central&gt;</code>); the lib run passes.</p>
+<p class="note"><b>Live runs 2026-12-21:</b> the MySQL 8.4 isolation suite and backup round trip passed once; the PostgreSQL canary passed once on postgres:16 (CI run pending, PG-LIVE-001). Line-coverage percentages are not measured. <b>Newly delivered since the earlier audit (CHANGELOG Unreleased):</b> a single <code>TenantEngine</code> (<code>src/middleware/engine.rs</code>) selects MySQL or SQLite for the HTTP layer, queue workers and <code>tenant:seed</code>, and fails closed without one; PostgreSQL tenant roles are checked by catalog read-back after the grants and refused if the role can create objects; SQLite tenant routing; central migrations built with the framework schema builder; a crates.io release workflow (committed, never run). Reported from the test app and not re-run here: a central console with a SQLite, MySQL and PostgreSQL concurrent matrix and a 100-tenant scale test. <b>Still pending:</b> BACKUP-001 (blocked after 7 failed reviews, owner question Q-0009), OPS-002 (blocked), PG-LIVE-001-F (needs a pushed CI run), DOC-001-F (needs Z: space freed by the owner), the settings round-trip on a live server, the central-row canary for seeding, and refusing tenant mail found on a central queue. SERVER-CMD-001 has no named test result yet. SEC-M1 is a behaviour change (framework <code>migrate</code> and <code>db:seed</code> need <code>--database=&lt;central&gt;</code>); the lib run passes.</p>
 <p class="note">Partial means the framework-independent code was ported from the MIT-licensed reference and adapted. It is not wired into the tenant flow, has no central table, migrations, middleware or events. It is covered by the 2026-12-21 lib run only. Impersonation and handoff now sit behind an admin authorization witness and write the audit record before sign-in; they are still not wired into a full tenant flow.</p>
 <p class="note"><b>Real runs 2026-12-21.</b> fmt and clippy (<code>mysql</code>, <code>postgres</code>, <code>sqlite</code>) are clean. <code>--features mysql --lib</code>: 558 passed, 0 failed, 2 ignored. All 24 integration files pass under mysql, one at a time. <code>--features sqlite</code> lib: 391 passed. <code>--features postgres --lib</code>: 538 passed, 1 ignored. Default <code>--lib</code>: 387 passed. Covered by these runs: typed settings, lifecycle events on create, drop and purge, PostgreSQL TLS default, mail refusals, and the PostgreSQL driver (PG-DRIVER-001). Still open: <code>tenant:activate</code> and <code>tenant:suspend</code> (rows in the command table, not counted in the totals); SEC-LOW-HOSTS (in review); SIGNED-URL-001 (done, the <code>signed_route</code> wrapper is not ported).</p>
 </section>
@@ -100,8 +100,8 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 <section id="adapt">
 <h2>What we can adapt from the reference</h2>
 <ol>
-  <li><b>PostgreSQL driver and role-per-tenant.</b> Reference: <code>postgres.rs</code>, <code>postgres_roles.rs</code>, <code>tenant_users/definers.rs</code>. We are MySQL-only (ADR-0005 covers MySQL).</li>
-  <li><b>SQLite driver.</b> Reference: <code>sqlite.rs</code>. Useful for local development and tests without Docker. Here, SQLite tenant routing exists behind the <code>sqlite</code> feature (ADR-0009); the test app serves 10 sqlite tenants.</li>
+  <li><b>PostgreSQL driver and role-per-tenant.</b> Reference: <code>postgres.rs</code>, <code>postgres_roles.rs</code>, <code>tenant_users/definers.rs</code>. Done here behind the <code>postgres</code> feature (PG-DRIVER-001, ADR-0010) with catalog read-back verification of each role; the live canary passed once and its CI run is pending.</li>
+  <li><b>SQLite driver.</b> Reference: <code>sqlite.rs</code>. Useful for local development and tests without Docker. Here, SQLite tenant routing exists behind the <code>sqlite</code> feature (ADR-0009) and is chosen per process through <code>TenantEngine</code>; the test app served 10 sqlite tenants.</li>
   <li><b>Impersonation, login handoff and signed URLs.</b> Reference: <code>impersonation.rs</code>, <code>handoff.rs</code>, <code>signed.rs</code>. Ported as partial; see the Partial ports section.</li>
   <li><b>Query and origin resolvers.</b> Reference: <code>resolvers.rs</code>. Adopt them only with our trusted-proxy gate. The reference pattern at <code>resolvers.rs:823, 926</code> is the thing to compare against. Not checked in depth.</li>
   <li><b>Per-tenant settings, lifecycle events and server admin commands.</b> Settings and lifecycle are partial. Server commands are not checked in depth; verify before adapting.</li>
@@ -152,7 +152,7 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 </section>
 
 <section id="functions">
-<h2>Function comparison (public API, 2026-12-20)</h2>
+<h2>Function comparison (public API, 2026-12-20; counts recounted 2026-12-21)</h2>
 <p>Reference items come from the docs.rs index (earlier audit) and <code>references/laravel-rust-tenancy/src</code>. Ours come from <code>src/lib.rs</code> and its public modules. Method-level rows use the source. Counts: 21 match, 11 ahead, 16 behind, 6 partial, 1 n.a. (SQLite row moved to partial 2026-12-21).</p>
 <div class="scroll">
 <table>
@@ -171,7 +171,7 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 <tr><td>cache</td><td>TenantCache, TenantStore, RedisStore, DatabaseStore</td><td>src/cache.rs; src/cache/repository.rs</td><td class="v"><span class="badge match">match</span></td><td>Redis test is ignored, needs REDIS_URL</td></tr>
 <tr><td>database</td><td>MySqlDatabaseManager</td><td>src/mysql</td><td class="v"><span class="badge match">match</span></td><td>live isolation suite and backup round trip passed on MySQL 8.4</td></tr>
 <tr><td>database</td><td>PostgresDatabaseManager, postgres_roles</td><td>src/postgres (<code>postgres</code> feature)</td><td class="v"><span class="badge match">match</span></td><td>PG-DRIVER-001 done; <code>--features postgres --lib</code> passes</td></tr>
-<tr><td>database</td><td>SqliteDatabaseManager</td><td>src/sqlite (ADR-0009)</td><td class="v"><span class="badge partial">partial</span></td><td>tenant routing, file confinement; test app serves 10 sqlite tenants, header and query spoofing ignored</td></tr>
+<tr><td>database</td><td>SqliteDatabaseManager</td><td>src/sqlite (ADR-0009), src/middleware/engine.rs</td><td class="v"><span class="badge partial">partial</span></td><td>tenant routing, file confinement, engine selection across HTTP, worker and seed; test app served 10 sqlite tenants, header and query spoofing ignored; SQLITE-DRIVER-001 in review</td></tr>
 <tr><td>default_tenant</td><td>TenantRecords, TenantDomains, find_domain, domains_of</td><td>src/domain, central tables in src/migrations.rs</td><td class="v"><span class="badge na">n.a.</span></td><td>framework model layer; data access stays in the backend</td></tr>
 <tr><td>deletion</td><td>ScheduleDeletion, DeleteDueTenants</td><td>src/commands/tenant_delete.rs</td><td class="v"><span class="badge match">match</span></td><td>grace period and confirm flag</td></tr>
 <tr><td>deletion</td><td>CancelDeletion, cancel()</td><td>none</td><td class="v"><span class="badge behind">behind</span></td><td>no cancel command; no task yet</td></tr>
@@ -263,16 +263,16 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 <h2>Caveats</h2>
 <ul>
   <li><b>Behaviour change (SEC-M1):</b> framework <code>migrate</code> and <code>db:seed</code> now need <code>--database=&lt;central&gt;</code>. Covered by the lib run.</li>
-  <li>The lib and integration runs cover the code paths. The live MySQL isolation suite and backup round trip passed once on MySQL 8.4; the PostgreSQL canary passed once and its CI run is pending. Restore hardening (BACKUP-001, Q-0008) and OPS-002 remain open.</li>
+  <li>The lib and integration runs cover the code paths. The live MySQL isolation suite and backup round trip passed once on MySQL 8.4; the PostgreSQL canary passed once and its CI run is pending. BACKUP-001 (Q-0009), OPS-002, PG-LIVE-001-F and DOC-001-F are blocked on owner actions. Nothing here claims production readiness.</li>
   <li><b>Default tenant DB user host (SECURITY-REVIEW, Low, owner decision):</b> <code>DbHost::default()</code> is <code>%</code>. The review recommends keeping <code>%</code> for now and having operators set a narrow host (for example <code>10.0.%</code>). Changing the default or making the host required is an owner decision. Not changed in this revision.</li>
   <li>SEC-H1-ADMIN-HOST is <b>partial</b> and unverified by a run. Guards are in <code>src/mysql/admin/</code>. The fuller fix (tenant DDL on the tenant's own host) is deferred.</li>
   <li>The 35-module and 25-gap counts come from <code>docs/REF-AUDIT.md</code>. The verdict tables were not re-checked row by row against it.</li>
   <li><b>Unverified:</b> the reference's PostgreSQL-as-default claim, the exact flags of commands marked match, and whether our <code>tenancy:check</code> covers the same checks as <code>tenants:doctor</code>.</li>
-  <li>Reference version: <code>Cargo.toml</code> pins laravel-rust 0.4.0. <b>Open mismatch:</b> <code>CLAUDE.md</code> still says 0.3.0. Resolve which is correct before any framework-facing work. Re-verify each cited behaviour against the pinned version.</li>
+  <li>Reference version: <code>Cargo.toml</code> pins laravel-rust 0.4.0. <b>Resolved:</b> <code>CLAUDE.md</code> now also names 0.4.0. Re-verify each cited behaviour against the pinned version.</li>
 </ul>
 </section>
 
-<footer>Verdicts are from reading source. Nothing was built or tested. Roadmap: <a href="roadmap.html">roadmap.html</a>.</footer>
+<footer>Verdicts are from reading source; test results are cited only where a run is named above. Roadmap: <a href="roadmap.html">roadmap.html</a>.</footer>
 </main>
 </body>
 </html>

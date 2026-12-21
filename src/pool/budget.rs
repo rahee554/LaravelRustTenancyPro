@@ -2,9 +2,10 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::connection::{ConnectionSink, connection_name_of};
+use super::connection::{ConnectionEngine, ConnectionSink, connection_name_of};
 use super::lease::PoolLease;
 use super::limits::PoolLimits;
 use crate::tenant::{Tenant, TenantDatabase, TenantId};
@@ -20,6 +21,12 @@ pub enum PoolError {
     /// The tenant's database settings changed while its open pool is in use. The old pool stays
     /// until its leases end; retry later.
     SettingsChanged,
+    /// The tenant's open pool was registered for another database engine than the caller's (for
+    /// example a SQLite HTTP layer and a MySQL job runtime sharing one budget), or for another
+    /// SQLite directory ([`ConnectionSink::directory`]). Refused every time,
+    /// idle or not: the two sides are configured differently and neither may use the other's
+    /// connection. Fixed message, no tenant data.
+    EngineMismatch,
 }
 
 impl fmt::Display for PoolError {
@@ -32,6 +39,9 @@ impl fmt::Display for PoolError {
             Self::SettingsChanged => f.write_str(
                 "this tenant's pool is in use and its database settings changed; \
                  retry after the running work finishes",
+            ),
+            Self::EngineMismatch => f.write_str(
+                "this tenant's open connection was registered for another database engine",
             ),
         }
     }
@@ -57,6 +67,11 @@ pub(super) struct Slot {
     /// The database settings the pool was registered with (password in a `Secret`, never
     /// printed). A tenant whose settings differ from these no longer matches this pool.
     pub(super) database: TenantDatabase,
+    /// The engine the pool was registered for. Never reused by a caller of another engine.
+    pub(super) engine: ConnectionEngine,
+    /// The sink's tenant-file directory ([`ConnectionSink::directory`]), `None` for a server
+    /// engine. Never reused by a caller of another directory. Never printed.
+    pub(super) directory: Option<PathBuf>,
     pub(super) leases: u64,
     /// Value of `State::clock` at the last acquire or release; smaller is less recently used.
     pub(super) last_used: u64,
@@ -121,6 +136,10 @@ impl PoolBudget {
     /// registered with. If they changed, an idle pool is unregistered and registered again with
     /// the new settings; a leased one is left alone and `SettingsChanged` is returned, so the caller
     /// retries once the running work has finished.
+    ///
+    /// An open pool registered for another engine than `sink.engine()`, or for another tenant-file
+    /// directory than `sink.directory()`, is never reused or replaced:
+    /// [`PoolError::EngineMismatch`].
     pub fn acquire(
         &self,
         tenant: &Tenant,
@@ -128,7 +147,14 @@ impl PoolBudget {
     ) -> Result<PoolLease, PoolError> {
         let mut state = lock(&self.state);
         let now = state.tick();
+        let engine = sink.engine();
+        let directory = sink.directory();
         match state.pools.get(&tenant.id) {
+            // Fail closed: a pool of another engine or directory is a wiring mismatch, not a
+            // settings change.
+            Some(slot) if slot.engine != engine || slot.directory.as_deref() != directory => {
+                return Err(PoolError::EngineMismatch);
+            }
             Some(slot) if slot.database != tenant.database => {
                 // The tenant's credentials or host changed since the pool was registered.
                 if slot.leases > 0 {
@@ -177,6 +203,8 @@ impl PoolBudget {
             Slot {
                 name: name.clone(),
                 database: tenant.database.clone(),
+                engine,
+                directory: directory.map(Path::to_path_buf),
                 leases: 1,
                 last_used: now,
             },

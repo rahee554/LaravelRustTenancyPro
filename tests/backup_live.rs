@@ -7,10 +7,11 @@
 //! The URL has no port (the tools are called with `--host` only). Never point it at real data:
 //! the test drops and recreates the tables `af_round_trip` and `af_hostile` in that database.
 //!
-//! The login needs, on that database: SELECT, INSERT, CREATE, DROP, ALTER, INDEX, LOCK TABLES,
-//! TRIGGER, EVENT, CREATE ROUTINE, ALTER ROUTINE and SHOW VIEW (what `mysqldump --single-transaction
-//! --routines --triggers --events` reads and what the dump writes back). A server with GTIDs on
-//! makes `mysqldump` write `SET @@GLOBAL.GTID_PURGED`, which the restore scanner refuses on purpose.
+//! The login needs, on that database: SELECT, INSERT, CREATE, DROP, ALTER, INDEX, LOCK TABLES and
+//! SHOW VIEW (what `mysqldump --single-transaction --skip-routines --skip-triggers --skip-events`
+//! reads and what the dump writes back; routines, triggers and events are off by default, owner
+//! decision Q-0008). The backup passes `--set-gtid-purged=OFF`, so a GTID server writes no
+//! `SET @@GLOBAL.GTID_PURGED`, which the restore scanner would refuse.
 
 mod backup_common;
 
@@ -21,8 +22,8 @@ use backup_common::*;
 use laravel_rust_tenancy_pro::ops::backup::{
     BackupSettings, ProcessRunner, SystemRunner, ToolIo, backup_tenant,
 };
-use laravel_rust_tenancy_pro::ops::restore::{restore_command, restore_tenant};
-use laravel_rust_tenancy_pro::{DatabaseName, Secret, TenantDatabase};
+use laravel_rust_tenancy_pro::ops::restore::{PreRestoreBackup, restore_command, restore_tenant};
+use laravel_rust_tenancy_pro::{DatabaseName, Secret, TenantDatabase, TenantStatus};
 
 /// `mysql://user:password@host/database` into a tenant database.
 fn parse(url: &str) -> TenantDatabase {
@@ -74,6 +75,7 @@ fn backup_then_restore_round_trips_a_tenant_database() {
     let settings = BackupSettings::new(&dir);
     let backend = Backend(vec!["live"]);
     let connections = Connections(BTreeMap::from([("live", db.clone())]));
+    let admin = Admin::with(&[("live", &name, TenantStatus::Suspended)]);
 
     // Seed through the real client: a mysqldump-shaped file for this database.
     let seed = format!(
@@ -87,11 +89,10 @@ fn backup_then_restore_round_trips_a_tenant_database() {
     block_on(restore_tenant(
         &backend,
         &connections,
+        &admin,
         &SystemRunner,
         &settings,
-        "live",
-        "seed.sql",
-        false,
+        &request("live", "seed.sql"),
     ))
     .expect("seeding restore");
 
@@ -130,16 +131,21 @@ fn backup_then_restore_round_trips_a_tenant_database() {
         .to_str()
         .unwrap()
         .to_owned();
-    block_on(restore_tenant(
+    // This time with the pre-restore backup, as the console runs it.
+    let with_backup = request("live", &file).backup(Some(PreRestoreBackup {
+        routines: false,
+        unix_secs: 2,
+    }));
+    let restored = block_on(restore_tenant(
         &backend,
         &connections,
+        &admin,
         &SystemRunner,
         &settings,
-        "live",
-        &file,
-        false,
+        &with_backup,
     ))
     .expect("restoring a real mysqldump file must pass the scanner");
+    assert!(restored.pre_restore_backup.is_some_and(|p| p.is_file()));
     let rows = query(
         &db,
         &settings,
@@ -172,6 +178,7 @@ fn a_refused_dump_changes_nothing_in_the_database() {
     let settings = BackupSettings::new(&dir);
     let backend = Backend(vec!["live"]);
     let connections = Connections(BTreeMap::from([("live", db.clone())]));
+    let admin = Admin::with(&[("live", &name, TenantStatus::Suspended)]);
     query(
         &db,
         &settings,
@@ -197,11 +204,10 @@ fn a_refused_dump_changes_nothing_in_the_database() {
             let result = block_on(restore_tenant(
                 &backend,
                 &connections,
+                &admin,
                 &SystemRunner,
                 &settings,
-                "live",
-                file,
-                force,
+                &request("live", file).forced(force),
             ));
             assert!(result.is_err(), "{file} force={force} must be refused");
         }

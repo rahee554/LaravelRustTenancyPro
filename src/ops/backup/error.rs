@@ -71,6 +71,23 @@ pub enum BackupError {
         /// Names found in the dump (escaped).
         found: Vec<String>,
     },
+    /// `tenant:restore` was not given `--confirm=<id>` equal to the tenant id.
+    ConfirmationRequired(String),
+    /// The tenant is active (serves requests) and `--live` was not given.
+    TenantActive(String),
+    /// The restore target is the central database.
+    CentralDatabase(String),
+    /// The tenant record names another database than the connection the restore would open.
+    TargetMismatch {
+        /// The database in the tenant record.
+        record: String,
+        /// The database of the tenant's connection.
+        connection: String,
+    },
+    /// The pre-restore backup failed, so nothing was restored.
+    PreRestoreBackupFailed(String),
+    /// `--live` was given with `--no-backup`.
+    LiveNeedsBackup,
 }
 
 impl fmt::Display for BackupError {
@@ -128,6 +145,31 @@ impl fmt::Display for BackupError {
                 f,
                 "the dump targets {} but the tenant's database is `{expected}`; use --force to override",
                 found.join(", ")
+            ),
+            Self::ConfirmationRequired(id) => write!(
+                f,
+                "restoring replaces the data of tenant `{id}`; pass --confirm={id} to proceed"
+            ),
+            Self::TenantActive(id) => write!(
+                f,
+                "tenant `{id}` is active and may be serving requests; suspend it (tenant:suspend), \
+                 wait for TENANCY_PRO_CACHE_TTL, then restore, or pass --live"
+            ),
+            Self::CentralDatabase(name) => write!(
+                f,
+                "the restore target `{name}` is the central database; restore refused"
+            ),
+            Self::TargetMismatch { record, connection } => write!(
+                f,
+                "the tenant record names database `{record}` but its connection opens \
+                 `{connection}`; restore refused"
+            ),
+            Self::PreRestoreBackupFailed(why) => write!(
+                f,
+                "the pre-restore backup failed, so nothing was restored: {why}"
+            ),
+            Self::LiveNeedsBackup => f.write_str(
+                "--live needs the pre-restore backup; --no-backup is allowed only without --live",
             ),
         }
     }

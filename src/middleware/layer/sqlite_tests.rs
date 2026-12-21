@@ -166,3 +166,41 @@ async fn each_tenant_reads_only_its_own_sqlite_file(app: Application) {
         "no connection registered for a refused tenant"
     );
 }
+
+/// A MySQL pool already open for the tenant in the shared budget (a job runtime wired without the
+/// SQLite engine) is never reused by the SQLite layer: fixed 500, handler not run.
+#[allow(clippy::await_holding_lock)]
+#[laravel::test(app = create)]
+async fn a_pool_of_another_engine_is_refused_over_http(app: Application) {
+    let _serial = crate::middleware::test_support::serial();
+    seed("sqe", "row-of-e").await;
+    let mysql = crate::pool::tests::RecordingSink::default();
+    drop(POOLS.acquire(&tenant("sqe"), &mysql).unwrap());
+    let calls = HANDLER_CALLS.load(Ordering::SeqCst);
+    let response = app
+        .get("/note")
+        .header("x-test-tenant", "sqe")
+        .header("accept", "application/json")
+        .await;
+    response.assert_status(500);
+    let body = response.text();
+    assert!(
+        body.contains("tenant database settings are invalid"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("sqe") && !body.contains("tp_sqlhttp_"),
+        "{body}"
+    );
+    assert_eq!(
+        HANDLER_CALLS.load(Ordering::SeqCst),
+        calls,
+        "handler not run"
+    );
+
+    let sqe = crate::tenant::TenantId::new("sqe").unwrap();
+    assert!(POOLS.evict(&sqe, &mysql));
+    let response = app.get("/note").header("x-test-tenant", "sqe").await;
+    response.assert_status(200);
+    assert_eq!(response.text(), "tenant:sqe row-of-e");
+}

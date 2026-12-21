@@ -78,7 +78,9 @@ impl PostgresDatabaseManager {
     }
 
     /// Grants `CONNECT` and `TEMPORARY` on each new database to `role`, the login tenant
-    /// connections use when they have no role of their own.
+    /// connections use when they have no role of their own. It does not combine with per-tenant
+    /// roles: that shared role could still reach every tenant database, so
+    /// [`create_tenant_role`](Self::create_tenant_role) refuses to run on a manager that has one.
     ///
     /// # Errors
     ///
@@ -98,6 +100,11 @@ impl PostgresDatabaseManager {
     /// The admin connection, outside any transaction (for the per-tenant role functions).
     pub(super) fn admin(&self) -> &Connection {
         &self.admin
+    }
+
+    /// The shared connect role, if one is set (per-tenant roles refuse to combine with it).
+    pub(super) fn connect_role(&self) -> Option<&str> {
+        self.connect_role.as_deref()
     }
 
     /// Creates `database` and closes it to `PUBLIC`. If closing fails the database is dropped

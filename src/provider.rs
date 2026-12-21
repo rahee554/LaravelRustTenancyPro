@@ -16,7 +16,7 @@ use laravel::foundation::ServiceProvider;
 use laravel::http::{IntoMiddleware, Middleware, MiddlewareGroup, Next, Request, Response};
 
 use crate::config::TenancyConfig;
-use crate::middleware::{TenantConnection, not_found};
+use crate::middleware::{TenantConnection, TenantEngine, not_found};
 
 /// Registers tenancy configuration, commands and middleware, and checks the configuration when the
 /// application boots.
@@ -32,6 +32,8 @@ use crate::middleware::{TenantConnection, not_found};
 pub struct TenancyServiceProvider {
     /// The resolver step followed by `TenantConnection`; `None` refuses both groups.
     http: Option<MiddlewareGroup>,
+    /// The HTTP layer's engine, registered in the container so `tenant:seed` opens the same one.
+    engine: Option<TenantEngine>,
 }
 
 impl TenancyServiceProvider {
@@ -46,7 +48,12 @@ impl TenancyServiceProvider {
     /// out when there is no tenant. `tenancy` runs next; build it once
     /// ([`TenantConnection::from_config`]) and pass clones of it to `tenant_only` and
     /// `universal_split`, so all of them share one [`PoolBudget`](crate::PoolBudget).
+    ///
+    /// The provider also registers `tenancy`'s [`TenantEngine`] in the container, so `tenant:seed`
+    /// opens tenant databases on the same engine. Without `with_http`, register a `TenantEngine`
+    /// yourself (`app.instance(..)`) to use `tenant:seed`; it fails closed without one.
     pub fn with_http(mut self, resolver: impl IntoMiddleware, tenancy: TenantConnection) -> Self {
+        self.engine = Some(tenancy.engine().clone());
         self.http = Some(MiddlewareGroup::new().with(resolver).with(tenancy));
         self
     }
@@ -62,6 +69,9 @@ impl ServiceProvider for TenancyServiceProvider {
         // rest are added in later steps (see docs/COMMANDS_PARITY.md).
         crate::migrations::register(app);
         crate::commands::register(app);
+        if let Some(engine) = &self.engine {
+            app.instance(engine.clone());
+        }
         let front = match &self.http {
             Some(group) => group.clone(),
             None => MiddlewareGroup::new().with(NoHttpTenancy),
