@@ -93,6 +93,11 @@ impl<S: ModuleStore> ModuleAssignments<S> {
 
     /// Enables a module and its dependency closure. Returns the keys newly enabled; nothing is
     /// written when there are none.
+    ///
+    /// This does not seed. First-enable seeding needs a seed ledger, the module seeders and the
+    /// tenant's `SeedTarget`, none of which this service holds, so the caller must pass the
+    /// returned keys to `seeding::on_modules_enabled` afterwards. Skipping that leaves the module
+    /// enabled but its seed data absent.
     pub async fn enable(
         &self,
         tenant: &TenantScope,

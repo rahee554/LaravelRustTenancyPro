@@ -38,7 +38,7 @@ pub use connection::{PgConfigError, PostgresConnectionSettings};
 pub use endpoint::{DEFAULT_PORT, split_pg_endpoint};
 pub use identifier::{
     MAX_PG_IDENTIFIER_LEN, PG_RESERVED_DATABASES, PgIdentifierError, quoted_pg_identifier,
-    validate_pg_identifier, validate_pg_role,
+    validate_pg_identifier, validate_pg_role, validate_pg_schema,
 };
 pub use manager::PostgresDatabaseManager;
 pub use middleware::PostgresTenantConnection;

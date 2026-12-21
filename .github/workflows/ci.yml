@@ -70,7 +70,47 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # A skipped live test still counts as passed, so refuse to run without the URL.
+      - name: Assert live URL is set
+        shell: bash
+        run: |
+          test -n "$TENANCY_PG_URL" || { echo "TENANCY_PG_URL is unset: the canary would skip"; exit 1; }
       - run: cargo test --features postgres --test postgres_canary -- --ignored --test-threads=1
+
+  mysql-canary:
+    # LIVE-CANARY-MYSQL-CI-001: the live MySQL suites (tenant isolation, tenant users, central
+    # migrations) against a throw-away service container. The password is a literal for this
+    # ephemeral container only; it guards nothing and is not used anywhere else. Any assertion
+    # that finds a cross-tenant row fails the job.
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: tp_my_ci_throwaway
+          MYSQL_DATABASE: tenancy_central
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ptp_my_ci_throwaway"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TENANCY_PRO_TEST_MYSQL_URL: mysql://root:tp_my_ci_throwaway@127.0.0.1:3306/tenancy_central
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # A skipped live test still counts as passed, so refuse to run without the URL.
+      - name: Assert live URL is set
+        shell: bash
+        run: |
+          test -n "$TENANCY_PRO_TEST_MYSQL_URL" || { echo "TENANCY_PRO_TEST_MYSQL_URL is unset: the suites would skip"; exit 1; }
+      # backup_live needs mysql/mysqldump client binaries and is not part of this job.
+      - run: cargo test --features mysql --test mysql_integration -- --ignored --test-threads=1
+      - run: cargo test --features mysql --test tenant_user -- --ignored --test-threads=1
+      - run: cargo test --features mysql --test central_migrations_live -- --ignored --test-threads=1
+      - run: cargo test --features mysql --test isolation -- --test-threads=1
 
   framework-version:
     # COMPAT-001: warns (does not fail) when a newer laravel-rust release exists than the pin.

@@ -97,6 +97,10 @@ Not run: a real MySQL or PostgreSQL tenant, the `tenant:*` commands, and the cac
 
 ## Everyday tasks
 
+### Seed a module when you enable it
+
+Enabling a module (`ModuleAssignments::enable`) only records it. It does not run the module's seeders. Pass the keys it returns to `seeding::on_modules_enabled` with the seed ledger, the module seeders and the tenant's seed target. A module's seed data is missing until you do.
+
 ### Check your tenancy settings before you deploy
 1. Set the `TENANCY_PRO_*` variables you need (see [Configuration](#configuration)).
 2. Start the application. A bad value stops the start with a message such as `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true is refused while TENANCY_PRO_STRICT_MODE=true`.

@@ -27,6 +27,9 @@ pub enum PgIdentifierError {
     TooLong(usize),
     /// Names one of [`PG_RESERVED_DATABASES`].
     Reserved,
+    /// A schema name that is `information_schema` or starts with `pg_` (PostgreSQL reserves both
+    /// for system schemas such as `pg_catalog`), in any letter case.
+    ReservedSchema,
     /// A role name with a character outside `[A-Za-z0-9_.-]`, empty, or too long.
     InvalidRole,
 }
@@ -40,6 +43,9 @@ impl fmt::Display for PgIdentifierError {
                 "database identifier is {len} bytes; PostgreSQL allows {MAX_PG_IDENTIFIER_LEN}"
             ),
             Self::Reserved => f.write_str("database identifier names a PostgreSQL system database"),
+            Self::ReservedSchema => {
+                f.write_str("schema name is reserved: no pg_ prefix and not information_schema")
+            }
             Self::InvalidRole => f.write_str("role name must be [A-Za-z0-9_.-]{1,63}"),
         }
     }
@@ -63,6 +69,21 @@ pub fn validate_pg_identifier(name: &str) -> Result<&str, PgIdentifierError> {
         .any(|reserved| name.eq_ignore_ascii_case(reserved))
     {
         return Err(PgIdentifierError::Reserved);
+    }
+    Ok(name)
+}
+
+/// Checks a schema name: [`validate_pg_identifier`] plus a refusal of `information_schema` and any
+/// name starting with `pg_` (PostgreSQL reserves that prefix), in any letter case.
+///
+/// # Errors
+///
+/// [`PgIdentifierError::ReservedSchema`], or the errors of [`validate_pg_identifier`].
+pub fn validate_pg_schema(name: &str) -> Result<&str, PgIdentifierError> {
+    validate_pg_identifier(name)?;
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("pg_") || lower == "information_schema" {
+        return Err(PgIdentifierError::ReservedSchema);
     }
     Ok(name)
 }

@@ -66,8 +66,8 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 <section id="status">
 <h2>Status</h2>
 <p>Audit of <code>laravel-rust-tenancy-pro</code> against the reference package in <code>references/laravel-rust-tenancy</code>. Verdicts come from reading source. <b>Real runs on 2026-12-21 are recorded below.</b> The docs.rs index was fetched in the earlier audit (2026-12-20) and was not re-fetched for this revision.</p>
-<p class="note"><b>Still pending:</b> live MySQL tests (TEST-001, Docker), the settings round-trip on a live server, the central-row canary for seeding, and refusing tenant mail found on a central queue. SERVER-CMD-001 has no named test result yet. SEC-M1 is a behaviour change (framework <code>migrate</code> and <code>db:seed</code> need <code>--database=&lt;central&gt;</code>); the lib run passes.</p>
-<p class="note">Partial means the framework-independent code was ported from the MIT-licensed reference and adapted. It is not wired into the tenant flow, has no central table, migrations, middleware or events. It is covered by the 2026-12-21 lib run only; live MySQL is not run.</p>
+<p class="note"><b>Live runs 2026-12-21:</b> the MySQL 8.4 isolation suite and backup round trip passed once; the PostgreSQL canary passed once on postgres:16 (CI run pending, PG-LIVE-001). Line-coverage percentages are not measured. <b>Still pending:</b> BACKUP-001 restore hardening (owner question Q-0008), OPS-002, the settings round-trip on a live server, the central-row canary for seeding, and refusing tenant mail found on a central queue. SERVER-CMD-001 has no named test result yet. SEC-M1 is a behaviour change (framework <code>migrate</code> and <code>db:seed</code> need <code>--database=&lt;central&gt;</code>); the lib run passes.</p>
+<p class="note">Partial means the framework-independent code was ported from the MIT-licensed reference and adapted. It is not wired into the tenant flow, has no central table, migrations, middleware or events. It is covered by the 2026-12-21 lib run only. Impersonation and handoff now sit behind an admin authorization witness and write the audit record before sign-in; they are still not wired into a full tenant flow.</p>
 <p class="note"><b>Real runs 2026-12-21.</b> fmt and clippy (<code>mysql</code>, <code>postgres</code>, <code>sqlite</code>) are clean. <code>--features mysql --lib</code>: 558 passed, 0 failed, 2 ignored. All 24 integration files pass under mysql, one at a time. <code>--features sqlite</code> lib: 391 passed. <code>--features postgres --lib</code>: 538 passed, 1 ignored. Default <code>--lib</code>: 387 passed. Covered by these runs: typed settings, lifecycle events on create, drop and purge, PostgreSQL TLS default, mail refusals, and the PostgreSQL driver (PG-DRIVER-001). Still open: <code>tenant:activate</code> and <code>tenant:suspend</code> (rows in the command table, not counted in the totals); SEC-LOW-HOSTS (in review); SIGNED-URL-001 (done, the <code>signed_route</code> wrapper is not ported).</p>
 </section>
 
@@ -77,8 +77,8 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
   <div class="stat"><b>84</b><span>rows (55 functions + 29 commands)</span></div>
   <div class="stat"><b>16</b><span>ahead</span></div>
   <div class="stat"><b>30</b><span>match</span></div>
-  <div class="stat"><b>29</b><span>behind</span></div>
-  <div class="stat"><b>5</b><span>partial (not wired, not built)</span></div>
+  <div class="stat"><b>28</b><span>behind</span></div>
+  <div class="stat"><b>6</b><span>partial (not wired, not built)</span></div>
   <div class="stat"><b>4</b><span>not applicable</span></div>
 </div>
 <p class="note">Recount, run on 2026-12-20 against this file: <code>sed -n '104,158p' docs/comparison.html | grep -oE 'class="(ahead|match|behind|partial|na)"' | sort | uniq -c</code> gives functions 11 ahead, 21 match, 17 behind, 5 partial, 1 n.a. The same command on the command rows gives commands 5 ahead, 9 match, 12 behind, 3 n.a. Totals: 16, 30, 29, 5, 4 (84 rows). The earlier command total of 27 rows and 3 ahead was a miscount; the table has 29 rows. Recounted 2026-12-21 after PG-DRIVER-001 moved from behind to match.</p>
@@ -92,7 +92,7 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
   <li><b>Secret handling.</b> Credentials are a <code>Secret</code> type that redacts in Debug, Display and logs. <i>Ours:</i> <code>src/secret.rs:5-32</code>, <code>src/logging.rs:16-36</code>.</li>
   <li><b>Restore and charset hardening.</b> The restore lexer refuses control and high bytes after <code>--</code>, and the charset list allows only utf8. <i>Ours:</i> <code>src/ops/restore/lex.rs</code>, <code>src/ops/restore/set_stmt.rs</code>. The byte rules are covered by the 2026-12-21 lib and integration runs.</li>
   <li><b>Per-tenant mail sink.</b> Tenant status and sender checks fail closed; the global mail configuration is never written. <i>Ours:</i> <code>src/mail.rs</code>, <code>src/mail/policy.rs</code>, ADR-0007. ISO-MAIL-001 is done (caller <code>MailSink</code>, supervisor option c); covered by the lib run. Refusing tenant mail on a central queue is pending a live run.</li>
-  <li><b>Database-enforced isolation plan.</b> Per-tenant MySQL users with grants limited to their own schema; the password is server-generated and never in SQL. <i>Ours:</i> <code>src/mysql/sql.rs:6-8, 33-57</code>, ADR-0005. Opt-in. ISO-DBUSER-001 is implemented and covered by the lib run; not tested against a live server.</li>
+  <li><b>Database-enforced isolation plan.</b> Per-tenant MySQL users with grants limited to their own schema; the password is server-generated and never in SQL. <i>Ours:</i> <code>src/mysql/sql.rs:6-8, 33-57</code>, ADR-0005. Opt-in. ISO-DBUSER-001 is implemented; the live MySQL canary passed on 8.4. PostgreSQL roles passed a live canary once on postgres:16 (CI run pending).</li>
   <li><b>Zero default features.</b> <code>Cargo.toml</code> sets <code>default = []</code>, so the core stays framework-independent.</li>
 </ul>
 </section>
@@ -101,7 +101,7 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 <h2>What we can adapt from the reference</h2>
 <ol>
   <li><b>PostgreSQL driver and role-per-tenant.</b> Reference: <code>postgres.rs</code>, <code>postgres_roles.rs</code>, <code>tenant_users/definers.rs</code>. We are MySQL-only (ADR-0005 covers MySQL).</li>
-  <li><b>SQLite driver.</b> Reference: <code>sqlite.rs</code>. Useful for local development and tests without Docker. Only a confinement layer exists here.</li>
+  <li><b>SQLite driver.</b> Reference: <code>sqlite.rs</code>. Useful for local development and tests without Docker. Here, SQLite tenant routing exists behind the <code>sqlite</code> feature (ADR-0009); the test app serves 10 sqlite tenants.</li>
   <li><b>Impersonation, login handoff and signed URLs.</b> Reference: <code>impersonation.rs</code>, <code>handoff.rs</code>, <code>signed.rs</code>. Ported as partial; see the Partial ports section.</li>
   <li><b>Query and origin resolvers.</b> Reference: <code>resolvers.rs</code>. Adopt them only with our trusted-proxy gate. The reference pattern at <code>resolvers.rs:823, 926</code> is the thing to compare against. Not checked in depth.</li>
   <li><b>Per-tenant settings, lifecycle events and server admin commands.</b> Settings and lifecycle are partial. Server commands are not checked in depth; verify before adapting.</li>
@@ -114,8 +114,8 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 <table>
   <thead><tr><th>Area</th><th>Reference</th><th>TenancyPro</th><th class="v">Verdict</th></tr></thead>
   <tbody>
-    <tr><td>Database engines</td><td>PostgreSQL (default), MySQL, SQLite</td><td>MySQL and PostgreSQL (<code>postgres</code> feature); SQLite confinement only</td><td class="v"><span class="badge behind">behind</span></td></tr>
-    <tr><td>Tenant DB isolation</td><td>Per-tenant roles and users (<code>postgres_roles.rs</code>)</td><td>Per-tenant MySQL user, grants limited to one schema (<code>src/mysql/sql.rs:6-8, 33-57</code>). Implemented (ISO-DBUSER-001), covered by the lib run; not tested live</td><td class="v"><span class="badge match">match</span></td></tr>
+    <tr><td>Database engines</td><td>PostgreSQL (default), MySQL, SQLite</td><td>MySQL, PostgreSQL (<code>postgres</code> feature) and SQLite tenant routing (<code>sqlite</code> feature)</td><td class="v"><span class="badge behind">behind</span></td></tr>
+    <tr><td>Tenant DB isolation</td><td>Per-tenant roles and users (<code>postgres_roles.rs</code>)</td><td>Per-tenant MySQL user, grants limited to one schema (<code>src/mysql/sql.rs:6-8, 33-57</code>). Implemented (ISO-DBUSER-001), covered by the lib run; live canary passed on MySQL 8.4</td><td class="v"><span class="badge match">match</span></td></tr>
     <tr><td>Fail-closed resolution</td><td>Resolvers (<code>resolvers.rs</code>)</td><td>No central fallback; strict boot (<code>src/resolver.rs</code>, ADR-0002)</td><td class="v"><span class="badge ahead">ahead</span></td></tr>
     <tr><td>Secrets in Debug and logs</td><td>No dedicated type</td><td><code>Secret</code> type (<code>src/secret.rs:5-32</code>)</td><td class="v"><span class="badge ahead">ahead</span></td></tr>
     <tr><td>Restore hardening</td><td>Not checked</td><td>Comment, charset and name checks (<code>src/ops/restore/</code>). Covered by the lib and integration runs</td><td class="v"><span class="badge ahead">ahead</span></td></tr>
@@ -133,7 +133,7 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 <ul>
   <li><b>Ported files:</b> <code>src/tenant_settings.rs</code> (+ <code>validate.rs</code>), <code>src/lifecycle.rs</code> (per-tenant settings store and lifecycle events, with the stale-identity guard), <code>src/impersonation.rs</code> (+ <code>decide.rs</code>, <code>errors.rs</code>, <code>token.rs</code>), <code>src/handoff.rs</code>, <code>src/signed.rs</code>.</li>
   <li><b>Not ported:</b> central table, migrations, model store, middleware, events, Auth login and session marking, and the <code>signed_route</code> wrapper.</li>
-  <li><b>SQLite:</b> confinement layer only, behind the <code>sqlite</code> feature. The framework driver waits on owner approval for <code>rusqlite</code>.</li>
+  <li><b>SQLite:</b> tenant routing and file confinement behind the <code>sqlite</code> feature; <code>sqlite_isolation</code> passes. The test app serves 10 sqlite tenants and ignores header and query spoofing.</li>
   <li><b>Settings:</b> the store (<code>src/tenant_settings/store.rs</code>) and the typed accessors (<code>get_as</code>, <code>get_as_or</code>, <code>set_as</code>) are covered by the lib run; the live round-trip is pending. There is no <code>Secret</code> for credentials yet.</li>
   <li><b>Lifecycle dispatch:</b> <code>src/lifecycle/dispatch.rs</code> fires on create, drop and purge (covered by the lib run). Activate and suspend events are pending.</li>
 </ul>
@@ -153,7 +153,7 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 
 <section id="functions">
 <h2>Function comparison (public API, 2026-12-20)</h2>
-<p>Reference items come from the docs.rs index (earlier audit) and <code>references/laravel-rust-tenancy/src</code>. Ours come from <code>src/lib.rs</code> and its public modules. Method-level rows use the source. Counts: 21 match, 11 ahead, 17 behind, 5 partial, 1 n.a. (recounted 2026-12-21).</p>
+<p>Reference items come from the docs.rs index (earlier audit) and <code>references/laravel-rust-tenancy/src</code>. Ours come from <code>src/lib.rs</code> and its public modules. Method-level rows use the source. Counts: 21 match, 11 ahead, 16 behind, 6 partial, 1 n.a. (SQLite row moved to partial 2026-12-21).</p>
 <div class="scroll">
 <table>
 <thead><tr><th>Area</th><th>Reference item</th><th>Our equivalent (path)</th><th class="v">Verdict</th><th>Note</th></tr></thead>
@@ -163,20 +163,20 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 <tr><td>root</td><td>TenantKey / Tenant (trait)</td><td>src/tenant.rs TenantId, Tenant</td><td class="v"><span class="badge match">match</span></td><td>validated IDs</td></tr>
 <tr><td>root</td><td>Tenants / TenantResults / TenantWalk</td><td>src/registry.rs TenantRegistry, LoaderError</td><td class="v"><span class="badge match">match</span></td><td>chunked walk not checked</td></tr>
 <tr><td>root</td><td>Mode / HostSource / Unresolved</td><td>src/database_mode.rs, src/resolver.rs ResolveError</td><td class="v"><span class="badge ahead">ahead</span></td><td>fail-closed; no central fallback</td></tr>
-<tr><td>root</td><td>TenantUserPasswords</td><td>src/mysql (server-generated password)</td><td class="v"><span class="badge ahead">ahead</span></td><td>ADR-0005; opt-in, not tested live</td></tr>
+<tr><td>root</td><td>TenantUserPasswords</td><td>src/mysql (server-generated password)</td><td class="v"><span class="badge ahead">ahead</span></td><td>ADR-0005; opt-in; live canary passed on MySQL 8.4</td></tr>
 <tr><td>root</td><td>tenant_model! / belongs_to_tenant! / tenant_finder! macros</td><td>none (scope::require and tenant_id instead)</td><td class="v"><span class="badge behind">behind</span></td><td>no macro layer; unverified whether needed</td></tr>
 <tr><td>auth</td><td>TenantUsers, EnsureUserBelongsToTenant, TenantUser</td><td>none</td><td class="v"><span class="badge behind">behind</span></td><td>tenant user auth not built</td></tr>
 <tr><td>backup</td><td>BackupTenants, BackupTools, RestoreTenant</td><td>src/ops, src/commands/backup.rs</td><td class="v"><span class="badge match">match</span></td><td>restore hardening in src/ops/restore</td></tr>
 <tr><td>broadcast</td><td>authorize_channel, channel_name, pattern, presence, private</td><td>src/broadcasting.rs</td><td class="v"><span class="badge match">match</span></td><td>presence channels not checked</td></tr>
 <tr><td>cache</td><td>TenantCache, TenantStore, RedisStore, DatabaseStore</td><td>src/cache.rs; src/cache/repository.rs</td><td class="v"><span class="badge match">match</span></td><td>Redis test is ignored, needs REDIS_URL</td></tr>
-<tr><td>database</td><td>MySqlDatabaseManager</td><td>src/mysql</td><td class="v"><span class="badge match">match</span></td><td>live MySQL tests blocked (TEST-001)</td></tr>
+<tr><td>database</td><td>MySqlDatabaseManager</td><td>src/mysql</td><td class="v"><span class="badge match">match</span></td><td>live isolation suite and backup round trip passed on MySQL 8.4</td></tr>
 <tr><td>database</td><td>PostgresDatabaseManager, postgres_roles</td><td>src/postgres (<code>postgres</code> feature)</td><td class="v"><span class="badge match">match</span></td><td>PG-DRIVER-001 done; <code>--features postgres --lib</code> passes</td></tr>
-<tr><td>database</td><td>SqliteDatabaseManager</td><td>none (confinement layer only)</td><td class="v"><span class="badge behind">behind</span></td><td>no SQLite driver; owner approval needed</td></tr>
+<tr><td>database</td><td>SqliteDatabaseManager</td><td>src/sqlite (ADR-0009)</td><td class="v"><span class="badge partial">partial</span></td><td>tenant routing, file confinement; test app serves 10 sqlite tenants, header and query spoofing ignored</td></tr>
 <tr><td>default_tenant</td><td>TenantRecords, TenantDomains, find_domain, domains_of</td><td>src/domain, central tables in src/migrations.rs</td><td class="v"><span class="badge na">n.a.</span></td><td>framework model layer; data access stays in the backend</td></tr>
 <tr><td>deletion</td><td>ScheduleDeletion, DeleteDueTenants</td><td>src/commands/tenant_delete.rs</td><td class="v"><span class="badge match">match</span></td><td>grace period and confirm flag</td></tr>
 <tr><td>deletion</td><td>CancelDeletion, cancel()</td><td>none</td><td class="v"><span class="badge behind">behind</span></td><td>no cancel command; no task yet</td></tr>
 <tr><td>handoff</td><td>Handoff, HandoffCompleted, consume</td><td>src/handoff.rs</td><td class="v"><span class="badge partial">partial</span></td><td>not wired, not built. Reference handoff unreviewed. Login and session marking not ported</td></tr>
-<tr><td>impersonation</td><td>Impersonation, ImpersonationToken, current, end</td><td>src/impersonation.rs, decide.rs, errors.rs, token.rs</td><td class="v"><span class="badge partial">partial</span></td><td>not wired, not built. Any central caller can mint tokens. IMPERSONATE-001 planned</td></tr>
+<tr><td>impersonation</td><td>Impersonation, ImpersonationToken, current, end</td><td>src/impersonation.rs, decide.rs, errors.rs, token.rs</td><td class="v"><span class="badge partial">partial</span></td><td>admin authorization witness required; audit written before sign-in (IMPERSONATE-001 done). Not wired into a full flow</td></tr>
 <tr><td>install</td><td>Installer, Install</td><td>none</td><td class="v"><span class="badge behind">behind</span></td><td>tenancy:install equivalent missing</td></tr>
 <tr><td>jobs</td><td>TenantAware, JobTenant</td><td>src/queue.rs</td><td class="v"><span class="badge match">match</span></td><td>queue names are tenant-scoped</td></tr>
 <tr><td>lifecycle</td><td>TenantEvent: provisioned, deprovisioned, maintenance, rotated</td><td>src/lifecycle.rs</td><td class="v"><span class="badge partial">partial</span></td><td>stale-identity guard ported; dispatch (<code>src/lifecycle/dispatch.rs</code>) fires on create, drop and purge (EVENTS-001 done for those); activate and suspend pending</td></tr>
@@ -246,7 +246,7 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 <tr><td>tenants:mark-ready</td><td>upgrade helper for reference beta releases</td><td>none</td><td class="v"><span class="badge na">n.a.</span></td><td>not applicable to a new crate</td></tr>
 <tr><td>tenants:record-identity</td><td>upgrade helper for reference beta releases</td><td>none</td><td class="v"><span class="badge na">n.a.</span></td><td>not applicable to a new crate</td></tr>
 <tr><td>tenants:down / tenants:up</td><td>maintenance mode per tenant, --message, --retry</td><td>none</td><td class="v"><span class="badge behind">behind</span></td><td>no task yet</td></tr>
-<tr><td>tenants:db-users</td><td>create, repair or rotate per-tenant DB accounts</td><td>none as a command (library code in <code>src/mysql</code>, ADR-0005)</td><td class="v"><span class="badge behind">behind</span></td><td>ISO-DBUSER-001 implemented, not live-tested (unverified, no build). No command wraps it yet</td></tr>
+<tr><td>tenants:db-users</td><td>create, repair or rotate per-tenant DB accounts</td><td>none as a command (library code in <code>src/mysql</code>, ADR-0005)</td><td class="v"><span class="badge behind">behind</span></td><td>ISO-DBUSER-001 implemented, live canary passed on MySQL 8.4. No command wraps it yet</td></tr>
 <tr><td>tenants:migrate-fresh</td><td>drop, recreate, migrate; --force, --production, --seed</td><td>none</td><td class="v"><span class="badge behind">behind</span></td><td>destructive; needs a guarded design first</td></tr>
 <tr><td>tenants:pending-create / -clear / -list</td><td>pre-created databases (PostgreSQL, SQLite)</td><td>none</td><td class="v"><span class="badge behind">behind</span></td><td>no task yet</td></tr>
 <tr><td>tenants:server-add / -list / -check / -trust / -remove</td><td>database server registry</td><td>none</td><td class="v"><span class="badge behind">behind</span></td><td>SERVER-CMD-001 written (read-only), unbuilt</td></tr>
@@ -263,7 +263,7 @@ Status: nothing on this page has been built or tested in this revision. Verdicts
 <h2>Caveats</h2>
 <ul>
   <li><b>Behaviour change (SEC-M1):</b> framework <code>migrate</code> and <code>db:seed</code> now need <code>--database=&lt;central&gt;</code>. Covered by the lib run.</li>
-  <li>The 2026-12-21 runs cover the lib tests and the 24 integration files, not the live MySQL tests. Those need Docker, which is not running (TEST-001, blocked).</li>
+  <li>The lib and integration runs cover the code paths. The live MySQL isolation suite and backup round trip passed once on MySQL 8.4; the PostgreSQL canary passed once and its CI run is pending. Restore hardening (BACKUP-001, Q-0008) and OPS-002 remain open.</li>
   <li><b>Default tenant DB user host (SECURITY-REVIEW, Low, owner decision):</b> <code>DbHost::default()</code> is <code>%</code>. The review recommends keeping <code>%</code> for now and having operators set a narrow host (for example <code>10.0.%</code>). Changing the default or making the host required is an owner decision. Not changed in this revision.</li>
   <li>SEC-H1-ADMIN-HOST is <b>partial</b> and unverified by a run. Guards are in <code>src/mysql/admin/</code>. The fuller fix (tenant DDL on the tenant's own host) is deferred.</li>
   <li>The 35-module and 25-gap counts come from <code>docs/REF-AUDIT.md</code>. The verdict tables were not re-checked row by row against it.</li>

@@ -115,7 +115,7 @@ pub fn valid_redirect(path: &str) -> bool {
 /// What the central side asks for: the tenant, the user, the guard and the redirect. Built with
 /// [`IssueRequest::new`] from an [`AdminAuthorization`], then passed to `token::issue` (feature
 /// `laravel`).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 #[must_use = "nothing happens until the token is issued"]
 pub struct IssueRequest {
     tenant: TenantId,
@@ -276,6 +276,14 @@ mod tests {
         assert_eq!(row.user_id, "42");
         assert_eq!(row.tenant_id, "acme");
         assert_eq!(row.purpose, Purpose::Impersonation.as_str());
+    }
+
+    #[test]
+    fn a_requested_hour_is_stored_as_fifteen_minutes() {
+        let request =
+            IssueRequest::new(approved(&tenant(), "42"), "web").lifetime(Duration::from_secs(3600));
+        let row = request.row("a".repeat(24), "hash".to_owned(), 1_000);
+        assert_eq!(row.expires_at, 1_000 + 900);
     }
 
     #[test]

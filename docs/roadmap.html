@@ -51,7 +51,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <body>
 <main>
 <h1>TenancyPro Roadmap</h1>
-<p>laravel-rust-tenancy-pro: what is done, what is in progress or blocked, what is next, and the numbers behind them. Snapshot taken 2026-12-20; the "Fixed, unverified" and "Verified today" items were updated 2026-12-21. <b>Real runs on 2026-12-21 are listed in section 1. Live MySQL tests have not run.</b></p>
+<p>laravel-rust-tenancy-pro: what is done, what is in progress or blocked, what is next, and the numbers behind them. Task counts re-read from the engine on 2026-12-21 (<code>answer standup</code>, <code>answer summary</code>); older sections below carry their own dates. <b>Live MySQL 8.4 isolation and backup round trip passed once; the PostgreSQL canary passed once against postgres:16 but its CI run is pending. Line coverage is not measured.</b></p>
 <nav aria-label="Contents">
   <ul>
     <li><a href="#summary">Summary</a></li>
@@ -68,16 +68,16 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <section id="summary">
 <h2>Summary</h2>
 <div class="stats">
-  <div class="stat"><b>54</b><span>AxonLoop tasks done</span><div class="src">answer summary: counts.done</div></div>
-  <div class="stat"><b>13</b><span>AxonLoop tasks blocked</span><div class="src">answer summary: counts.blocked</div></div>
-  <div class="stat"><b>17</b><span>AxonLoop tasks planned</span><div class="src">answer summary: counts.planned (revision 986)</div></div>
-  <div class="stat"><b>2</b><span>AxonLoop tasks in review</span><div class="src">answer summary: counts.review</div></div>
-  <div class="stat"><b>91</b><span>AxonLoop tasks, all states</span><div class="src">54 + 13 + 17 planned + 1 running + 4 cancelled + 2 review</div></div>
-  <div class="stat"><b>46 / 74</b><span>scope done (62%); was 27 / 43 (63%) before 31 tasks were added</span><div class="src">answer summary: scope</div></div>
-  <div class="stat"><b>123 + 68</b><span>src files: tracked + uncommitted</span><div class="src">git ls-files src | wc -l; git ls-files --others --exclude-standard src | wc -l</div></div>
+  <div class="stat"><b>78</b><span>AxonLoop tasks done</span><div class="src">answer summary: counts.done (revision 1229)</div></div>
+  <div class="stat"><b>4</b><span>AxonLoop tasks blocked</span><div class="src">answer summary: counts.blocked</div></div>
+  <div class="stat"><b>2</b><span>AxonLoop tasks planned</span><div class="src">answer summary: counts.planned (revision 1229)</div></div>
+  <div class="stat"><b>4</b><span>AxonLoop tasks in review</span><div class="src">answer summary: counts.review</div></div>
+  <div class="stat"><b>94</b><span>AxonLoop tasks, all states</span><div class="src">78 + 4 blocked + 2 planned + 0 running + 6 cancelled + 4 review</div></div>
+  <div class="stat"><b>67 / 74</b><span>scope done (91%); was 27 / 43 (63%) before tasks were added. About 80% of all 94 tasks are done (78)</span><div class="src">answer summary: scope</div></div>
+  <div class="stat"><b>10</b><span>sqlite tenants served by the test app; header and query spoofing ignored</span><div class="src">LaravelRustTenancyTestApp run, 2026-12-21</div></div>
   <div class="stat"><b>387</b><span>lib tests passed, default build (2026-12-21)</span><div class="src">cargo test --lib, scripts/test-pieces.sh lib (no features)</div></div>
 </div>
-<p class="note"><b>Working tree:</b> most of the work is not committed. The git index tracks 123 files under <code>src/</code>; 68 more are new and uncommitted. The new modules (<code>src/mysql</code>, <code>src/mail</code>, <code>src/ops</code>, <code>src/database</code>, <code>src/middleware/resolution.rs</code>) are uncommitted and, where noted below, not verified by a live test run.</p>
+<p class="note"><b>Verified beyond unit runs:</b> per-tenant MySQL users and PostgreSQL roles (MySQL live canary passed on 8.4; PostgreSQL canary passed once on postgres:16, CI run pending, task PG-LIVE-001 in review); SQLite tenant routing; impersonation and handoff behind an admin authorization witness with audit before sign-in; live MySQL isolation suite and live backup round trip (MySQL 8.4). <b>Still open:</b> BACKUP-001 restore hardening (blocked, owner question Q-0008), OPS-002, PG-LIVE-001 CI run. Coverage percentages are not measured.</p>
 </section>
 
 <section id="done">
@@ -89,7 +89,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
   <tr><td>Domain normalization, central-domain check</td><td>FEAT-001</td><td><code>src/domain</code>, <code>tests/prop_host.rs</code> (8 property tests), <code>fuzz/fuzz_targets/host.rs</code></td></tr>
   <tr><td>Tenant identity, status, secret redaction</td><td>FEAT-002</td><td><code>src/tenant</code>, <code>src/secret</code>, <code>src/identifiers</code></td></tr>
   <tr><td>Tenant registry (bounded cache, invalidation epoch)</td><td>FEAT-003</td><td><code>src/registry</code></td></tr>
-  <tr><td>Central schema (tenants, domains, tenant_modules)</td><td>FEAT-004</td><td><code>src/migrations.rs</code>, <code>database/migrations</code>. <span class="badge blocked">not run on live MySQL</span> (FEAT-004-F3)</td></tr>
+  <tr><td>Central schema (tenants, domains, tenant_modules)</td><td>FEAT-004</td><td><code>src/migrations.rs</code>, <code>database/migrations</code>. live MySQL 8.4 run passed 2026-12-21</td></tr>
   <tr><td>Module assignments and route visibility</td><td>FEAT-005</td><td><code>src/modules</code>, <code>src/assignments</code>, <code>src/routes</code></td></tr>
   <tr><td>Per-tenant connection routing, pool budget</td><td>FEAT-006</td><td><code>src/pool</code>, <code>src/mysql</code>, <code>tests/concurrency.rs</code> (in-process only)</td></tr>
   <tr><td>Tenant migrate and status commands, first slice</td><td>FEAT-007</td><td><code>src/commands.rs</code>, <code>src/commands/tenant_admin.rs</code>, <code>tests/commands_admin.rs</code></td></tr>
@@ -118,12 +118,13 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <table>
   <tr><th>Run</th><th>Result</th><th>Notes</th></tr>
   <tr><td><code>cargo test --lib</code> (default build, no framework)</td><td>387 passed</td><td>2026-12-21, through <code>scripts/test-pieces.sh lib</code></td></tr>
-  <tr><td><code>--features mysql --lib</code></td><td>558 passed, 0 failed, 2 ignored</td><td>2026-12-21. The 2 ignored tests need live MySQL</td></tr>
+  <tr><td><code>--features mysql --lib</code></td><td>558 passed, 0 failed, 2 ignored</td><td>2026-12-21. The 2 ignored tests need live MySQL (run separately, passed on 8.4)</td></tr>
   <tr><td>Integration tests (<code>--features mysql</code>)</td><td>All 24 files pass</td><td>2026-12-21, run one at a time with <code>--test</code>. Example: isolation 72, commands_admin 10, admin_ops 9, database_mode 10, resolver_headers 11</td></tr>
   <tr><td><code>--features sqlite</code></td><td>lib 391 passed; <code>sqlite_isolation</code> 8 passed</td><td>2026-12-21</td></tr>
   <tr><td><code>--features postgres --lib</code></td><td>538 passed, 1 ignored</td><td>2026-12-21</td></tr>
   <tr><td>Full default run (earlier)</td><td>333 tests passed</td><td>Earlier full run, all default targets</td></tr>
-  <tr><td>Live MySQL tests</td><td>Not run</td><td>Docker Desktop is not running on this host</td></tr>
+  <tr><td>Live MySQL tests</td><td>Isolation suite and backup round trip passed (MySQL 8.4)</td><td>Run once on 2026-12-21. Restore hardening is still open (BACKUP-001)</td></tr>
+  <tr><td>Live PostgreSQL canary</td><td>Passed once (postgres:16)</td><td>CI run pending (PG-LIVE-001, in review)</td></tr>
   <tr><td>Line coverage</td><td>Not measured</td><td><code>docs/TEST-COVERAGE.md</code>: <code>cargo llvm-cov</code> build fails on the Windows host</td></tr>
 </table>
 </div>
@@ -132,40 +133,24 @@ Status: nothing on this page has been built or tested in this revision. Test num
 
 <section id="blocked">
 <h2>2. In progress and blocked</h2>
-<p>The engine reports 10 blocked tasks, one per row below except SEC-H1-ADMIN-HOST, which is partial. The engine also reports 1 running task. The text below lists BACKUP-001 and SITE-001-F1 as running; reconcile with <code>answer summary</code> and <code>answer next</code> before relying on either list.</p>
+<p>From <code>answer standup</code>, 2026-12-21: 4 blocked, 4 in review, 2 planned, 2 ready, 0 running. The earlier rows for TEST-001, TEST-002, FEAT-004-F3, ISO-DBUSER-001, SEC-H1, CMD-001-F, FEAT-008-F and the resolver follow-ups are no longer blocked.</p>
 <div class="scroll">
 <table>
   <tr><th>Task</th><th class="v">Status</th><th>Reason</th><th>Owner action</th></tr>
-  <tr><td>TEST-001: real MySQL integration tests</td><td class="v"><span class="badge blocked">blocked</span></td><td>Needs a throwaway MySQL container. Docker Desktop is not running.</td><td>Start Docker Desktop, then run the MySQL tests</td></tr>
-  <tr><td>TEST-002: concurrency and pool-limit stress tests</td><td class="v"><span class="badge blocked">blocked</span></td><td>In-process checks pass. Live cross-tenant rows and the physical connection check need a MySQL server.</td><td>Start a MySQL server (same as above)</td></tr>
-  <tr><td>FEAT-004-F3: run central migrations on MySQL</td><td class="v"><span class="badge blocked">blocked</span></td><td>Docker Desktop daemon not running (environment only)</td><td>Start Docker Desktop, rerun the migration check</td></tr>
-  <tr><td>ISO-DBUSER-001: per-tenant database user (ADR-0005)</td><td class="v"><span class="badge blocked">blocked</span></td><td>Implemented in <code>src/mysql</code>, opt-in. Not live-tested. Open owner questions: (1) default or opt-in for MySQL, (2) how users are provisioned, since CREATE USER and GRANT need a privileged admin credential. <span class="badge partial">unverified (no build)</span></td><td>Decide both questions; then start Docker for the access-denied canary test</td></tr>
-  <tr><td>SEC-H1-ADMIN-HOST: admin DDL runs on the tenant host (security H1)</td><td class="v"><span class="badge partial">partial</span></td><td>Guards in <code>src/mysql/admin/</code>: create refused for a dedicated tenant off the admin server; drop checks the server before any DROP. The fuller fix (tenant DDL on the tenant's own host) is deferred. <span class="badge partial">unverified by a run</span></td><td>Decide the deferred fix; then build and test</td></tr>
-  <tr><td>RESOLVER-002-F1: wire resolver into the HTTP layer</td><td class="v"><span class="badge blocked">blocked</span></td><td>Code fix is in place (peer from <code>ConnectInfo</code>). Test evidence needs a cargo build, and the build drive has 0 GB free (earlier report)</td><td>Free space on the build drive or approve another target directory outside the repo and off C:</td></tr>
-  <tr><td>RESOLVER-002-F1-F1: HTTP resolver middleware follow-up</td><td class="v"><span class="badge blocked">blocked</span></td><td>Depends on RESOLVER-002-F1 build capacity. Peer-address question resolved (the framework exposes it)</td><td>Same as RESOLVER-002-F1</td></tr>
-  <tr><td>BACKUP-001-F1: audit fixes for backup and restore</td><td class="v"><span class="badge blocked">blocked</span></td><td>Overlaps BACKUP-001, which failed three critic reviews. Includes the security items H/M3 and M4 (host and force handling)</td><td>Decide whether to rework BACKUP-001 as one task or split these items out</td></tr>
-  <tr><td>CMD-001-F: admin DDL ignores tenant host (security H1)</td><td class="v"><span class="badge blocked">blocked</span></td><td>Code written but not built or tested. the build drive reported full (stale build folder in the shared build root)</td><td>Delete the stale build folder to free the build drive (the command guard refuses agents)</td></tr>
-  <tr><td>FEAT-008-F: tenant:seed runs on central connection (security H2)</td><td class="v"><span class="badge blocked">blocked</span></td><td>Code written but not built or tested. Same build-drive capacity problem</td><td>Free space on the build drive</td></tr>
-  <tr><td>DOC-001-F: README and command reference</td><td class="v"><span class="badge blocked">blocked</span></td><td>Code and docs written but not verified. Same build-drive capacity problem. Includes a one-call MySQL wiring helper, <code>tenant:activate</code>, and module enable/disable commands</td><td>Free space on the build drive, then verify</td></tr>
+  <tr><td>BACKUP-001: per-tenant backup and restore</td><td class="v"><span class="badge blocked">blocked</span></td><td>Failed review 6 times. Question Q-0008: one more round, split, change the acceptance or cancel</td><td>Answer Q-0008</td></tr>
+  <tr><td>BACKUP-001-F1: audit fixes for backup and restore</td><td class="v"><span class="badge blocked">blocked</span></td><td>Depends on BACKUP-001</td><td>Same as BACKUP-001</td></tr>
+  <tr><td>OPS-002: tenant backup, restore and scheduled deletion commands</td><td class="v"><span class="badge blocked">blocked</span></td><td>Needs mysqldump and mysql client tools (download needs owner OK) and the Q-0008 outcome; files overlap BACKUP-001</td><td>Approve the tools; answer Q-0008</td></tr>
+  <tr><td>DOC-001-F: README and command reference</td><td class="v"><span class="badge blocked">blocked</span></td><td>Needs free space on the Z: build drive (the command guard refuses the agent)</td><td>Free space on Z:</td></tr>
 </table>
 </div>
-<div class="note"><b>Single biggest blocker:</b> disk space on the build drive. It blocks five tasks from being built and tested (CMD-001-F, FEAT-008-F, DOC-001-F, RESOLVER-002-F1, RESOLVER-002-F1-F1). Docker Desktop blocks four more (TEST-001, TEST-002, FEAT-004-F3, and the live part of ISO-DBUSER-001).</div>
-<h3>In review or written (not yet live-tested)</h3>
-<p>"In review" is the AxonLoop state; "written" means code exists with no task state. None of these is done. Each one touches code that the 2026-12-21 lib run covers, but none has a named test result of its own.</p>
+<h3>In review</h3>
 <div class="scroll">
 <table>
   <tr><th>Task</th><th class="v">Status</th><th>Notes</th></tr>
-  <tr><td>REL-DOC-001: stale docs refreshed (laravel-rust 0.4.0 pin, ADR-0005 accepted, ISO status, done count)</td><td class="v"><span class="badge partial">in review</span></td><td><code>docs/AI-GUIDE.md</code>, <code>docs/AGENT-SETUP.md</code>, <code>docs/DECISIONS/ADR-0005</code>. Docs only; unverified (no build)</td></tr>
-  <tr><td>SEC-M5-REQUEST-CACHE: request-path cache</td><td class="v"><span class="badge partial">in review</span></td><td>Registry and cache code is covered by the lib run</td></tr>
-  <tr><td>SERVER-CMD-001: read-only server commands (<code>tenants:server-*</code>)</td><td class="v"><span class="badge partial">written</span></td><td>Not built</td></tr>
-</table>
-</div>
-<h3>Running (per roadmap text)</h3>
-<div class="scroll">
-<table>
-  <tr><th>Task</th><th class="v">Status</th><th>Notes</th></tr>
-  <tr><td>BACKUP-001: per-tenant backup and restore (<code>tenant:backup</code>, <code>tenant:restore</code>)</td><td class="v"><span class="badge partial">running</span></td><td>Code exists in <code>src/ops</code> (uncommitted). Unverified against a live database</td></tr>
-  <tr><td>SITE-001-F1: uniform 404 end to end</td><td class="v"><span class="badge partial">running</span></td><td>Code and <code>tests/site_http.rs</code> say it passes. Plan task not closed</td></tr>
+  <tr><td>PG-LIVE-001: live PostgreSQL isolation canary</td><td class="v"><span class="badge partial">in review</span></td><td>Passed once against postgres:16. The CI run is still pending (PG-LIVE-001-F)</td></tr>
+  <tr><td>SEC-LOW-CREDS: tool passwords via a 0600 defaults file</td><td class="v"><span class="badge partial">in review</span></td><td>Part of the backup work</td></tr>
+  <tr><td>SEC-M3-BACKUP-ENDPOINT: backup and restore use db.endpoint()</td><td class="v"><span class="badge partial">in review</span></td><td>Part of the backup work</td></tr>
+  <tr><td>SEC-M4-RESTORE-QUALIFIED: restore --force relaxes only the header comparison</td><td class="v"><span class="badge partial">in review</span></td><td>Part of the backup work</td></tr>
 </table>
 </div>
 </section>
@@ -174,20 +159,14 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <h2>3. Next, prioritised</h2>
 <p>Order follows AxonLoop priority and the critical path reported by <code>answer health</code> (TEST-001, EXAMPLE-001, DOC-001, DOC-003).</p>
 <ol class="prio">
-  <li><strong>Free space on the build drive and start Docker Desktop (owner).</strong> This unblocks 9 of the 10 blocked tasks and the live MySQL evidence. Nothing else gets verified without it.</li>
-  <li><strong>Decide ISO-DBUSER-001 (ADR-0005).</strong> Default or opt-in for per-tenant MySQL users, and how the privileged admin credential is handled.</li>
-  <li><strong>Fix the two High security findings</strong> (CMD-001-F H1, FEAT-008-F H2): wrong-database DDL and seeders on the central connection. Build and test each.</li>
-  <li><strong>Review the in-review tasks.</strong> REL-DOC-001, SEC-H1-ADMIN-HOST, SEC-H2-SEED-TENANT-CONN, SEC-M5-REQUEST-CACHE, SEC-LOW-HOSTS, BACKUP-001, CMD-001 and SQLITE-DRIVER-001.</li>
-  <li><strong>TEST-001 and TEST-002: real MySQL integration and concurrency tests</strong>, including the canary-record isolation checks.</li>
-  <li><strong>BACKUP-001 rework, then TEST-ALL-001</strong> (coverage gate and gap list). Line coverage is not measured yet; the <code>llvm-cov</code> host failure needs a fix or a Linux CI run.</li>
-  <li><strong>Wire DBMODE-001 into TenantConnection, the central table and the commands</strong> (ADR-0006 says this is not done).</li>
-  <li><strong>EXAMPLE-001: example app against the real framework.</strong> <code>examples/basic</code> boots the provider only.</li>
-  <li><strong>DOC-001 and DOC-003: README, command reference, and verified docs</strong>, after the code they describe is tested.</li>
-  <li><strong>Commit the uncommitted work in reviewed slices (owner decision).</strong> 68 source files are not in git. No commit or push is done from this roadmap.</li>
-  <li><strong>Gap items in the table below</strong>, in order: partial ports need wiring and tests first (SIGNED-URL-001, IMPERSONATE-001, EVENTS-001, SETTINGS-001), then the behind items with a task ID.</li>
-  <li><strong>Refresh <code>docs/FEATURE_PARITY.md</code>.</strong> Its statuses are stale. Rebuild from the test evidence.</li>
+  <li><strong>Answer Q-0008 (owner).</strong> It decides BACKUP-001 restore hardening and unblocks BACKUP-001-F1 and OPS-002.</li>
+  <li><strong>PG-LIVE-001 CI run, then LIVE-CANARY-MYSQL-CI-001.</strong> Run the live MySQL and PostgreSQL isolation canaries in CI.</li>
+  <li><strong>Free space on Z: for DOC-001-F</strong> (README and command reference).</li>
+  <li><strong>Measure line coverage.</strong> The <code>llvm-cov</code> host failure needs a fix or a Linux CI run. No percentage is claimed.</li>
+  <li><strong>Review the four in-review tasks</strong> listed in section 2.</li>
+  <li><strong>Refresh <code>docs/FEATURE_PARITY.md</code></strong> from the test evidence.</li>
 </ol>
-<div class="note">Not claimed anywhere in this page: that any tenant isolation is proven on a live MySQL, that the pool limit holds on a real server, or that the two High security findings (H1, H2) are fixed.</div>
+<div class="note">Not claimed anywhere in this page: line-coverage percentages, a passing PostgreSQL CI run, or finished restore hardening.</div>
 </section>
 
 <section id="stats">
@@ -197,16 +176,16 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <div class="scroll">
 <table>
   <tr><th>Status</th><th class="v">Count</th><th>Command</th></tr>
-  <tr><td>done</td><td class="v">35</td><td><code>python .axonloop/axonloop.py answer summary</code> (counts.done)</td></tr>
-  <tr><td>blocked</td><td class="v">10</td><td>same (counts.blocked)</td></tr>
-  <tr><td>planned</td><td class="v">37</td><td>same (counts.planned, revision 807)</td></tr>
-  <tr><td>running</td><td class="v">1</td><td>same (counts.running)</td></tr>
-  <tr><td>cancelled</td><td class="v">4</td><td>same (counts.cancelled)</td></tr>
-  <tr><td>review</td><td class="v">4</td><td>same (counts.review) at the 2026-12-20 snapshot. Not re-read on 2026-12-21</td></tr>
-  <tr><td><strong>Total</strong></td><td class="v"><strong>91</strong></td><td>sum of the above</td></tr>
+  <tr><td>done</td><td class="v">78</td><td><code>python .axonloop/axonloop.py answer summary</code> (counts.done)</td></tr>
+  <tr><td>blocked</td><td class="v">4</td><td>same (counts.blocked)</td></tr>
+  <tr><td>planned</td><td class="v">2</td><td>same (counts.planned, revision 1229)</td></tr>
+  <tr><td>running</td><td class="v">0</td><td>same (counts.running)</td></tr>
+  <tr><td>cancelled</td><td class="v">6</td><td>same (counts.cancelled)</td></tr>
+  <tr><td>review</td><td class="v">4</td><td>same (counts.review), 2026-12-21</td></tr>
+  <tr><td><strong>Total</strong></td><td class="v"><strong>94</strong></td><td>sum of the above</td></tr>
 </table>
 </div>
-<p>Scope: 27 of 74 done (36%). A task was added after work started, so the scope went from 27/43 (63%) to 27/74. Found work: 8 done, 7 open, 4 cancelled, 19 total; 2 blocking follow-ups (CMD-001-F, FEAT-008-F) count in scope. Command: <code>answer summary</code> (scope).</p>
+<p>Scope: 67 of 74 done (91%). Tasks were added after work started, so the scope went from 27/43 (63%) to 74 tasks. Found work: 13 done, 3 open, 6 cancelled, 22 total. Command: <code>answer summary</code> (scope).</p>
 
 <h3>4b. ADRs by status</h3>
 <div class="scroll">
@@ -246,7 +225,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
   <tr><td>Lib tests passed, default build</td><td class="v">387 (2026-12-21)</td><td><code>scripts/test-pieces.sh lib</code>, real run</td></tr>
   <tr><td>Tests passed, full default run (earlier)</td><td class="v">333</td><td>earlier full run</td></tr>
   <tr><td>Lib tests passed, mysql</td><td class="v">558 (2026-12-21)</td><td><code>scripts/test-pieces.sh lib</code>, real run; 2 ignored</td></tr>
-  <tr><td>Live MySQL tests</td><td class="v">not run</td><td>Docker down. All 24 integration files pass without live MySQL</td></tr>
+  <tr><td>Live MySQL tests</td><td class="v">passed once (MySQL 8.4)</td><td>Isolation suite and backup round trip. All 24 integration files pass</td></tr>
 </table>
 </div>
 <div class="note">Attribute counts measure tests that exist, not tests that pass. Some may be gated behind the <code>mysql</code> or <code>laravel</code> features. Pass counts come only from real runs.</div>
@@ -280,7 +259,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
   <tr><td>Reference deep audit (done: <code>docs/REF-AUDIT.md</code>, 25 gap rows)</td><td><code>REF-AUDIT-001</code></td><td class="v"><span class="badge done">done</span></td></tr>
 </table>
 </div>
-<div class="note"><b>Counts (recounted 2026-12-21 after PG-DRIVER-001 moved to match):</b> functions 55 rows: 21 match, 11 ahead, 17 behind, 5 partial, 1 n.a. Commands 29 rows: 9 match, 5 ahead, 12 behind, 3 n.a. (recounted 2026-12-21) Top gaps: (1) server and tenant lifecycle control: maintenance, rolling migration, server registry; (2) impersonation, signed URLs, handoff, settings and events, now partial (ported, not wired); (3) SQLite driver.</div>
+<div class="note"><b>Counts (recounted 2026-12-21 after PG-DRIVER-001 moved to match):</b> functions 55 rows: 21 match, 11 ahead, 16 behind, 6 partial, 1 n.a. (SQLite moved to partial) Commands 29 rows: 9 match, 5 ahead, 12 behind, 3 n.a. (recounted 2026-12-21) Top gaps: (1) server and tenant lifecycle control: maintenance, rolling migration, server registry; (2) impersonation, signed URLs, handoff, settings and events, now partial (ported, not wired); (3) SQLite driver.</div>
 <h3>Stats method</h3>
 <div class="scroll">
 <table>
@@ -297,7 +276,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
 
 <section id="fixed-unverified">
 <h2>Fixed, verified</h2>
-<p>These fixes were checked by the real runs of 2026-12-21 (see section 1). A row says verified when a run covers it. Live MySQL checks are still pending.</p>
+<p>These fixes were checked by the real runs of 2026-12-21 (see section 1). A row says verified when a run covers it. Live MySQL isolation and backup checks passed once (MySQL 8.4); the PostgreSQL CI run is pending.</p>
 <div class="scroll">
 <table>
   <tr><th>Fix</th><th class="v">Status</th><th>What is written and what is still open</th></tr>
@@ -323,7 +302,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
   <tr><th>Check</th><th class="v">Status</th><th>Notes</th></tr>
   <tr><td><code>cargo fmt --all -- --check</code></td><td class="v"><span class="badge done">verified</span></td><td>Clean.</td></tr>
   <tr><td><code>cargo clippy --all-targets --features mysql -- -D warnings</code></td><td class="v"><span class="badge done">verified</span></td><td>Clean. Fixes made to get there: pool test pattern; impersonation tokens use <code>laravel-rust-core</code> 0.4.0 <code>str::try_random</code> through a new optional direct dependency <code>laravel_core</code> (already in <code>Cargo.lock</code>); redundant <code>#[must_use]</code> removed in <code>handoff.rs</code>; settings store methods made <code>async fn</code>.</td></tr>
-  <tr><td><code>--features mysql --lib</code></td><td class="v"><span class="badge done">verified</span></td><td>558 passed, 0 failed, 2 ignored. Live MySQL not run.</td></tr>
+  <tr><td><code>--features mysql --lib</code></td><td class="v"><span class="badge done">verified</span></td><td>558 passed, 0 failed, 2 ignored. Live MySQL ran separately (8.4).</td></tr>
   <tr><td>Integration tests, one file at a time</td><td class="v"><span class="badge done">verified</span></td><td>All 24 files pass under mysql.</td></tr>
 </table>
 </div>
@@ -333,7 +312,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <h2>5. Verification gaps and reference notes</h2>
 <ul>
   <li><b>Written, no named test result yet:</b> SERVER-CMD-001. <b>In review, covered by the lib run:</b> SEC-M5-REQUEST-CACHE. <b>Behaviour change (SEC-M1):</b> framework <code>migrate</code> and <code>db:seed</code> need <code>--database=&lt;central&gt;</code>; the lib run passes.</li>
-  <li>The uncommitted modules (src/mysql, src/mail, src/ops, src/database, src/middleware/resolution.rs) are covered by the 2026-12-21 lib and integration runs. Live MySQL is still not run.</li>
+  <li>The uncommitted modules (src/mysql, src/mail, src/ops, src/database, src/middleware/resolution.rs) are covered by the 2026-12-21 lib and integration runs. Live MySQL isolation and backup ran once on 8.4.</li>
   <li>Reference package: <code>references/laravel-rust-tenancy/</code> is read-only. <code>docs/IMPROVEMENT-PLAN.md</code> lists where we are ahead (per-tenant DB users, modules, boot safety) and where we are behind (live database tests).</li>
   <li>Security review (<code>docs/SECURITY-REVIEW.md</code>, 2026-12-20): no remote cross-tenant path through HTTP was found. Two High findings (H1, H2) are wrong-database writes or drops in operator paths.</li>
   <li>No commit, push, publish, or release is performed by this page. Those need owner authorization.</li>

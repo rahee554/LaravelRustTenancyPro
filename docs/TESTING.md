@@ -95,6 +95,32 @@ Without `TENANCY_PG_URL` the live test writes a `SKIPPED ...` line to stderr and
 
 CI runs the canary in the `postgres-canary` job (`.github/workflows/ci.yml`). The job uses a health-checked `postgres:16` service container whose password is a throw-away literal for that container.
 
+## CI live canary jobs
+
+`.github/workflows/ci.yml` runs two live jobs, each against a health-checked service container with a throw-away literal password for that container only (LIVE-CANARY-MYSQL-CI-001).
+
+| Job | Container | Runs | Proves |
+|---|---|---|---|
+| `mysql-canary` | `mysql:8.4` | `mysql_integration`, `tenant_user`, `central_migrations_live`, `isolation` (the first three with `--ignored`; `isolation` runs without it and is an offline suite, so the live MySQL cross-tenant assertions come from `mysql_integration` and `tenant_user`) with `--test-threads=1` | Tenant databases and users are separate, no tenant sees another tenant's rows, per-tenant MySQL users are confined, and central migrations stay central. Any cross-tenant row fails an assertion and fails the job. |
+| `postgres-canary` | `postgres:16` | `postgres_canary` | The per-tenant role checks listed above. |
+
+Each job has an "Assert live URL is set" step that fails when `TENANCY_PRO_TEST_MYSQL_URL` or `TENANCY_PG_URL` is empty, because a skipped live test counts as passed. `backup_live` needs `mysql` and `mysqldump` on `PATH` and is not run in CI; run it locally.
+
+Run the MySQL job locally (Docker required; use your own generated password):
+
+```sh
+docker run -d --name tp-mysql-canary -e MYSQL_ROOT_PASSWORD=<password> -e MYSQL_DATABASE=tenancy_central -p 127.0.0.1:3306:3306 mysql:8.4
+# wait until `docker exec tp-mysql-canary mysqladmin ping -uroot -p<password>` succeeds
+export TENANCY_PRO_TEST_MYSQL_URL="mysql://root:<password>@127.0.0.1:3306/tenancy_central"
+for t in mysql_integration tenant_user central_migrations_live; do
+  cargo test --features mysql --test "$t" -- --ignored --test-threads=1 || break
+done
+cargo test --features mysql --test isolation -- --test-threads=1
+docker rm -f tp-mysql-canary
+```
+
+For PostgreSQL use the command in the PostgreSQL section against a `postgres:16` container.
+
 ## Status
 
 - The compose file and the live-test gating are in place.

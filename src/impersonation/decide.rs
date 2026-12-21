@@ -191,6 +191,17 @@ mod tests {
     }
 
     #[test]
+    fn a_token_is_accepted_up_to_the_last_second_before_expiry() {
+        let tenant = tenant();
+        let row = stored(1_000);
+        assert_eq!(row.expires_at, 1_060);
+        assert_eq!(
+            decide(&request(&tenant, 1_059), &presented(), Some(&row), true),
+            Ok(())
+        );
+    }
+
+    #[test]
     fn a_redeemed_token_is_refused() {
         let tenant = tenant();
         let mut row = stored(1_000);

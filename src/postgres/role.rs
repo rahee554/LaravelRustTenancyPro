@@ -9,7 +9,9 @@
 use std::fmt;
 use std::num::NonZeroU32;
 
-use super::identifier::{MAX_PG_IDENTIFIER_LEN, PgIdentifierError, validate_pg_identifier};
+use super::identifier::{
+    MAX_PG_IDENTIFIER_LEN, PgIdentifierError, validate_pg_identifier, validate_pg_schema,
+};
 use crate::secret::Secret;
 
 /// The prefix of every generated tenant role. It keeps generated roles apart from the `pg_`
@@ -128,7 +130,7 @@ impl PgRoleSettings {
     /// [`PgIdentifierError`] when `schema` breaks PostgreSQL's identifier rules.
     pub fn with_schema(mut self, schema: impl Into<String>) -> Result<Self, PgIdentifierError> {
         let schema = schema.into();
-        validate_pg_identifier(&schema)?;
+        validate_pg_schema(&schema)?;
         self.schema = schema;
         Ok(self)
     }
@@ -226,7 +228,17 @@ mod tests {
         assert_eq!(settings.schema(), "public");
         assert_eq!(settings.connection_limit(), None);
         assert!(PgRoleSettings::default().with_schema("app").is_ok());
-        for bad in ["", "a\"b", "a b", "a;b"] {
+        for bad in [
+            "",
+            "a\"b",
+            "a b",
+            "a;b",
+            "pg_catalog",
+            "PG_Temp",
+            "pg_toast",
+            "information_schema",
+            "Information_Schema",
+        ] {
             assert!(
                 PgRoleSettings::default().with_schema(bad).is_err(),
                 "{bad:?}"

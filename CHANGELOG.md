@@ -6,6 +6,10 @@ All notable changes to TenancyPro (`laravel-rust-tenancy-pro`) are recorded here
 
 First development series, working towards 0.1.0 (`Cargo.toml` already declares `version = "0.1.0"`). Nothing has been published to crates.io yet. Each entry names its module and test file; paths were checked to exist on 2026-12-21.
 
+### Changed
+
+- `PgRoleSettings::with_schema` now refuses `information_schema` and any `pg_`-prefixed name (new `PgIdentifierError::ReservedSchema`, `validate_pg_schema`). `IssueRequest` is no longer `Clone`, so one approval cannot issue several tokens. `ModuleAssignments::enable` docs state that the caller must run `seeding::on_modules_enabled`.
+
 ### Added
 
 **Core**
