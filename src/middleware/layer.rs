@@ -3,6 +3,8 @@
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, DatabaseManager};
 use laravel::http::{Middleware, Next, Request, Response};
+#[cfg(feature = "sqlite")]
+use std::sync::Arc;
 
 use super::context::TenantContext;
 use super::not_found::not_found;
@@ -11,6 +13,8 @@ use super::settings::ConnectionSettings;
 use crate::config::TenancyConfig;
 use crate::pool::{ConnectionSink, PoolBudget, PoolLimits, PoolLimitsError};
 use crate::queue::stamp_dispatch;
+#[cfg(feature = "sqlite")]
+use crate::sqlite::SqliteDirectory;
 use crate::tenant::Tenant;
 
 /// Registers tenant connections with the framework's `DatabaseManager`
@@ -36,16 +40,42 @@ impl ConnectionSink for ManagerSink<'_> {
 
 /// Middleware that runs the request on its tenant's connection. Clone it to attach it to
 /// several route groups: clones share one [`PoolBudget`], so the limits hold across them.
+///
+/// Tenant databases are MySQL by default. With feature `sqlite`,
+/// [`with_sqlite_directory`](Self::with_sqlite_directory) makes every tenant this middleware
+/// serves a SQLite file in that directory instead (ADR-0009).
 #[derive(Clone, Debug)]
 pub struct TenantConnection {
     pools: PoolBudget,
     settings: ConnectionSettings,
+    /// Set by `with_sqlite_directory`: tenant databases are files here, never MySQL.
+    #[cfg(feature = "sqlite")]
+    sqlite: Option<Arc<SqliteDirectory>>,
 }
 
 impl TenantConnection {
     /// Uses `pools` (shared) and `settings` for every request.
     pub fn new(pools: PoolBudget, settings: ConnectionSettings) -> Self {
-        Self { pools, settings }
+        Self {
+            pools,
+            settings,
+            #[cfg(feature = "sqlite")]
+            sqlite: None,
+        }
+    }
+
+    /// Serves every tenant from its SQLite file in `directory`: the `tenant:<id>` connection
+    /// opens `{database name}.sqlite` there
+    /// ([`ConnectionSettings::sqlite_connection_config`]). A file that is missing, a link, a
+    /// directory, a device name or outside `directory` refuses the request with the fixed 500
+    /// answer before any connection is registered; nothing
+    /// falls back to MySQL, another file or the central database. The choice is per middleware
+    /// value, so it is explicit in the application's wiring and never read from a tenant's host.
+    #[cfg(feature = "sqlite")]
+    #[must_use]
+    pub fn with_sqlite_directory(mut self, directory: SqliteDirectory) -> Self {
+        self.sqlite = Some(Arc::new(directory));
+        self
     }
 
     /// Builds the budget and timeouts from `TENANCY_PRO_POOL_*` / `TENANCY_PRO_MAX_ACTIVE_POOLS`.
@@ -60,6 +90,22 @@ impl TenantConnection {
     pub fn pools(&self) -> &PoolBudget {
         &self.pools
     }
+
+    /// The connection configuration for `tenant`: its SQLite file when a directory is set,
+    /// MySQL otherwise. Any error is the fixed `InvalidSettings` refusal.
+    fn connection_config(&self, tenant: &Tenant) -> Result<ConnectionConfig, RoutingError> {
+        let max = self.pools.limits().max_connections();
+        #[cfg(feature = "sqlite")]
+        if let Some(directory) = &self.sqlite {
+            return self
+                .settings
+                .sqlite_connection_config(directory, tenant, max)
+                .map_err(|_| RoutingError::InvalidSettings);
+        }
+        self.settings
+            .connection_config(tenant, max)
+            .map_err(|_| RoutingError::InvalidSettings)
+    }
 }
 
 impl Middleware for TenantConnection {
@@ -68,9 +114,8 @@ impl Middleware for TenantConnection {
             let manager = db::manager();
             let config = match request.extension::<TenantContext>() {
                 Some(context) if context.tenant().status.is_servable() => Some(
-                    self.settings
-                        .connection_config(context.tenant(), self.pools.limits().max_connections())
-                        .map_err(|_| abort(&RoutingError::InvalidSettings))?,
+                    self.connection_config(context.tenant())
+                        .map_err(|err| abort(&err))?,
                 ),
                 _ => None,
             };
@@ -119,5 +164,7 @@ fn refuse(err: &RoutingError) -> laravel::Result<Response> {
     }
 }
 
+#[cfg(all(test, feature = "sqlite"))]
+mod sqlite_tests;
 #[cfg(test)]
 mod tests;

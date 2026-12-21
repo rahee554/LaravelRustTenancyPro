@@ -6,7 +6,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::task::{Context, Poll, Waker};
 
-use laravel_rust_tenancy_pro::queue::{JobPolicy, TenantStamp, restore_tenant};
+use laravel_rust_tenancy_pro::queue::{JobPolicy, run_in_tenant};
 use laravel_rust_tenancy_pro::scope::TenantScope;
 use laravel_rust_tenancy_pro::site::{FileSiteSource, MAX_PROFILE_BYTES, PROFILE_FILE, SiteSource};
 use laravel_rust_tenancy_pro::storage::StorageSettings;
@@ -35,10 +35,12 @@ fn scope(id: &str) -> TenantScope {
             password: Secret::new("p"),
         },
     };
-    let stamp = TenantStamp::from_payload(Some(id)).unwrap();
-    let context = block_on(restore_tenant(&stamp, JobPolicy::default(), |_| async {
-        Ok::<_, Infallible>(Some(t))
-    }))
+    let context = block_on(run_in_tenant(
+        Some(id),
+        JobPolicy::default(),
+        |_| async { Ok::<_, Infallible>(Some(t)) },
+        |ctx| async move { ctx },
+    ))
     .unwrap();
     TenantScope::of(&context).unwrap()
 }

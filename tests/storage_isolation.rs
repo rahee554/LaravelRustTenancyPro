@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use laravel::config::filesystems::Filesystems;
 use laravel::storage::StorageManager;
-use laravel_rust_tenancy_pro::queue::{JobPolicy, TenantStamp, restore_tenant};
+use laravel_rust_tenancy_pro::queue::{JobPolicy, run_in_tenant};
 use laravel_rust_tenancy_pro::storage::{
     StoragePathError, StorageSettings, TenantStorageError, tenant_disk,
 };
@@ -39,18 +39,20 @@ fn db() -> TenantDatabase {
     }
 }
 
-/// A context only comes from the resolution path. `restore_tenant` is the public one: the loader
-/// closure plays the registry. `TenantContext::new` is crate-private.
+/// A context only comes from the resolution path. `run_in_tenant` is the public one: the loader
+/// closure plays the registry. `TenantContext::new` and `restore_tenant` are crate-private.
 async fn context(id: &str, db: &TenantDatabase) -> TenantContext {
     let tenant = Tenant {
         id: TenantId::new(id).unwrap(),
         status: TenantStatus::Active,
         database: db.clone(),
     };
-    let stamp = TenantStamp::from_payload(Some(id)).unwrap();
-    restore_tenant(&stamp, JobPolicy::default(), |_| async {
-        Ok::<_, Infallible>(Some(tenant))
-    })
+    run_in_tenant(
+        Some(id),
+        JobPolicy::default(),
+        |_| async { Ok::<_, Infallible>(Some(tenant)) },
+        |ctx| async move { ctx },
+    )
     .await
     .unwrap()
 }

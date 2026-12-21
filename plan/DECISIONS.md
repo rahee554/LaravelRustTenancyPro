@@ -1,5 +1,7 @@
 # Decisions
 
+Status note (2026-12-20): D-001 to D-013 are implemented as described, except where a line says otherwise. Per-decision implementation status is in `docs/ROADMAP.md`.
+
 Written for: engineers building and reviewing laravel-rust-tenancy-pro.
 
 ## D-001 Use the framework's package migrations, one set per tenant
@@ -51,7 +53,7 @@ The crate is a Laravel Rust package, as `docs/packages.md` describes:
 - A `TenancyServiceProvider` implementing `ServiceProvider` (`config`, `register`, `boot`). The application adds it with `with_providers`.
 - Settings are a `#[derive(Section)]` struct (`src/config.rs`) read with `config.discover`. Values are read with `laravel::config().section::<TenancyConfig>()`. Durations use `ExactDuration`.
 - The configuration is validated at boot, and an invalid configuration stops the application from starting. Verified by `tests/provider_boot.rs` against a real `laravel::Application`.
-- Package migrations and commands will be registered through `Registrar::migrations()` and `Registrar::commands()`, not by hand.
+- Package migrations and commands are registered through `Registrar::migrations()` and `Registrar::commands()`, not by hand (`src/provider.rs`).
 
 ## D-010 Host trust: framework list plus tenant resolver
 The framework's `trust_hosts` is a static list set in `src/app.rs`. Tenant domains are dynamic, so the list cannot hold them.
@@ -64,7 +66,7 @@ See D-001 notes. `laravel-rust` 0.3.0 fails to compile with `database` alone (E0
 
 ## D-011 Tenant identification is a runtime strategy, not one fixed rule
 Applications differ: some identify tenants by domain, some by path prefix, some by a header from a trusted proxy, some by the authenticated user.
-Decision: `TenantResolver` is a trait (`src/resolver.rs`). The strategy is chosen at startup from `TENANCY_PRO_RESOLVER` (`domain`, `path`, `header`) and built as `Box<dyn TenantResolver>`, so one binary can serve different app shapes. Each strategy fails closed on malformed input.
+Decision: `TenantResolver` is a trait (`src/resolver.rs`). The strategy is named by `TENANCY_PRO_RESOLVER` (`domain`, `path`, `header`; parsed by `ResolverKind`, not read by `TenancyConfig`) and built by the application at startup as `Box<dyn TenantResolver>`, so one binary can serve different app shapes. Each strategy fails closed on malformed input.
 The authenticated-user strategy needs the app's auth guard and is added with the auth integration, not in the core.
 
 ## D-012 One concern per file
@@ -79,7 +81,7 @@ Why: a running request must never lose its pool, and the process must stay withi
 Status: implemented in `src/pool/` and `src/middleware/` (`TenantConnection`, feature `laravel`).
 
 ## ARCH-002 decision record
-Decisions 1-7 were recorded with `fl.py project decision "<text>" --task ARCH-002 --by agent --topic isolation-scope`:
+Decisions 1-7 were recorded with `axonloop.py project decision "<text>" --task ARCH-002 --by agent --topic isolation-scope`:
 1. Tenant context is one hidden context marker (`tenancy_pro.tenant_id`) plus a logged `tenant` tag; every tenant resource adapter fails closed when the marker is missing, and `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` never relaxes this.
 2. Queue: one central queue on an explicitly named central connection; tenant jobs declare a `TenantJob` middleware that re-enters the tenant scope from the hidden marker and fails the job when the marker or tenant is missing; tenant jobs carry keys not models and guard `failed`.
 3. API and web routes: tenancy middleware is prepended to the `api` and `web` groups; no tenant means 404; routes outside both groups are central-only.
@@ -88,9 +90,9 @@ Decisions 1-7 were recorded with `fl.py project decision "<text>" --task ARCH-00
 6. Mail: a custom `tenant` default mailer whose transport selects tenant sending settings and refuses sends without the marker; central mail names the `central` mailer.
 7. Logs are tagged per tenant, not split; broadcasting uses `tenant.<id>.*` private or presence channels authorized against the current tenant; Reverb, log sinks, queue storage and the app key are central-only.
 
-Decisions 8-15 refine 1-7 after review and are recorded the same way (`--task ARCH-002 --topic isolation-scope`). Their texts are in the fl.py decision log, read through `fl.py answer`. If a recorded text and ADR-0004 disagree, the recorded text wins until a superseding decision is recorded.
+Decisions 8-15 refine 1-7 after review and are recorded the same way (`--task ARCH-002 --topic isolation-scope`). Their texts are in the AxonLoop decision log, read through `axonloop.py answer`. If a recorded text and ADR-0004 disagree, the recorded text wins until a superseding decision is recorded.
 
-Not yet in the fl.py decision log:
+Not yet in the AxonLoop decision log:
 - From ARCH-002-F2:
   - central routes are host-restricted (ADR-0004 section 9, "Central routes"; recorded in D-010 above);
   - tenant cache tables are pruned by a per-tenant job (ADR-0004 Consequences, G18);

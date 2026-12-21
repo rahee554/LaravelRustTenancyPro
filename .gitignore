@@ -39,3 +39,4 @@ axonloop.cmd
 
 # GitHub Pages build output (scripts/build-pages.sh)
 _site/
+/LaravelRustTenancyTestApp/

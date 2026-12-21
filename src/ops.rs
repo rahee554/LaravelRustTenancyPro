@@ -1,4 +1,5 @@
 //! The logic behind `tenant:migrate`, `tenancy:check`, `tenant:backup` and `tenant:restore`,
+//! scheduled deletion in [`delete`],
 //! independent of the framework. Backup and restore are in [`backup`] and [`restore`]; the
 //! administration commands are in [`admin`].
 //!
@@ -9,6 +10,7 @@ use std::fmt;
 
 pub mod admin;
 pub mod backup;
+pub mod delete;
 pub mod restore;
 
 use crate::backend::{BackendError, TenancyBackend};

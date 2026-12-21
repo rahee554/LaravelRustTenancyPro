@@ -5,7 +5,14 @@
 
 use laravel::container::Registrar;
 
-laravel::db::migrations!(fn central_migrations = "src/database/migrations");
+// The macro defines an undocumented function; the lint allow keeps `missing_docs` quiet for it.
+#[allow(missing_docs)]
+mod generated {
+    laravel::db::migrations!(pub fn central_migrations = "src/database/migrations");
+}
+
+/// The package's central migrations. `mysql::schema` re-exports this, so the directory is loaded once.
+pub use generated::central_migrations;
 
 /// Adds the central schema migrations to the application's migration set.
 pub fn register(app: &mut Registrar) {

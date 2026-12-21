@@ -3,33 +3,37 @@ Written for: engineers implementing and operating laravel-rust-tenancy-pro. Sour
 # Command parity with the PHP package
 
 Status values: **planned** (named, not implemented), **done** (implemented and tested), **n/a** (replaced by a framework or design choice; the reason is given).
-Nothing is marked done until it has a test. As of this commit, no command is done.
+Nothing is marked done until it has a test. Checked against `src/commands.rs`, `src/commands/` and `tests/` on 2026-12-21: each **done** row below names the test that covers it (a test by path is `tests/<file>.rs::<fn>`; a lib test is `module::tests::<fn>`). A row without a named test is not done. Commands that need data access run through traits the application implements (`TenancyBackend`, `TenantAdmin`, `TenantConnections`); the crate ships no MySQL implementation of the first two, so "done" means implemented and tested against fakes. Live MySQL runs are pending (TEST-001). Real runs on 2026-12-21 pass for the lib tests and all 24 integration files (see `CHANGELOG.md`); `tenant:activate`, `tenant:suspend`, `tenant:schedule-drop` and `tenant:purge-due` have tests but no recorded run, so they are partial.
+
+Implemented commands: `tenant:migrate`, `tenancy:check`, `tenant:seed`, `tenant:backup`, `tenant:restore`, `tenant:create`, `tenant:list`, `tenant:show`, `tenant:drop`, `tenant:migrate-status`. `tenant:activate`, `tenant:suspend`, `tenant:schedule-drop` and `tenant:purge-due` are partial (written with tests, no recorded run). Every other command in this file is planned.
 
 ## Central and tenant migrations and seeders (D-005 to D-007)
 | PHP command | Rust command | Status | Notes |
 |---|---|---|---|
 | (migration files, run by `migrate`) | `tenancy:migrate --central` | planned | Central registry only (D-005). |
-| (migration files, run per tenant) | `tenant:migrate [--domain=H] [--tenant=ID] [--all] [--dry-run] [--concurrency=N]` | planned | Only pending work runs (D-007). Domain-scoped. |
+| (migration files, run per tenant) | `tenant:migrate --domain=H [--dry-run]` | done (fake backend) | Only pending work runs (D-007). Domain-scoped. `--tenant`, `--all` and `--concurrency` are planned. Tests: `commands::tests::migrate_through_the_console_writes_only_pending`, `commands::tests::dry_run_through_the_console_leaves_the_row_count_unchanged`. The live MySQL test is `#[ignore]`d. |
 | tenants:run | `tenant:run <command> [--domain=H] [--all]` | planned | Runs any command per tenant. |
-| (none) | `db:seed --central` / `tenant:seed [--domain=H]` | planned | Explicit only (D-006). |
-| (none) | `tenancy:check [--domain=H]` | planned | Pending migrations and seeders, read-only (D-007). |
+| (none) | `db:seed --central` / `tenant:seed --domain=H --module=M` | `tenant:seed` done (fake backend); `db:seed --central` planned | Explicit only (D-006). `tenant:seed` refuses an inactive tenant and a module the tenant has not enabled, and runs each seeder on the tenant's connection `tenant:<id>`. Tests: `commands::tenant_seed::tests::seeders_run_on_the_tenant_connection_once`, `a_module_that_is_not_enabled_or_has_no_seeder_is_refused`. |
+| (none) | `tenancy:check [--domain=H]` | done (fake backend) | Pending migrations and seeders, read-only (D-007). Test: `commands::tests::check_through_the_console_is_read_only`. |
 
 ## Installation and lifecycle
-| PHP command | Rust command | Status |
-|---|---|---|
-| tenancypro:install | tenancy:install | planned |
-| tenancypro:uninstall | tenancy:uninstall | planned |
-| tenant:create | tenant:create | planned |
-| tenant:delete | tenant:delete | planned |
-| tenant:list | tenant:list | planned |
-| tenant:link | tenant:link | planned |
-| tenant:manage | tenant:manage | planned |
-| tenant:directories | tenant:directories | planned |
-| tenancy:create-test-tenants | tenancy:create-test-tenants | planned |
-| tenant:git:track | tenant:git:track | planned |
-| tenancypro:link-assets | tenancy:link-assets | planned |
-| tenancy:validate-integrations | tenancy:validate-integrations | planned |
-| tenancy:migrate-scope | tenancy:migrate-scope | planned |
+| PHP command | Rust command | Status | Tests / reason |
+|---|---|---|---|
+| tenancypro:install | tenancy:install | planned | | not built |
+| tenancypro:uninstall | tenancy:uninstall | planned | | not built |
+| tenant:create | `tenant:create <id> --domain --database [--username --password-file] [--host]` | done (fake `TenantAdmin`) | `tests/commands_admin.rs::create_needs_a_password_file_with_a_username_and_never_prints_the_password`; `--password-file` is optional: `tests/commands_create_credentials.rs::create_without_a_username_or_password_file_succeeds` |
+| tenant:delete | `tenant:drop <id> --confirm=<id>` (renamed) | done (fake `TenantAdmin`) | `tests/commands_admin.rs::drop_succeeds_only_with_confirm_and_refuses_otherwise` |
+| tenant:list | `tenant:list` | done (fake `TenantAdmin`) | `tests/commands_admin.rs::list_and_show_print_no_credentials_and_unknown_fails` |
+| tenant:activate | `tenant:activate <id> [--connection]` | partial | Tests exist (`commands::tenant_status::tests::status_commands_are_in_the_framework_command_list`, `ops::admin::status::tests::active_activates_and_suspended_or_blocked_suspend`) but no run is recorded. Reference has no equivalent. |
+| tenant:suspend | `tenant:suspend <id> [--connection]` | partial | Same tests as `tenant:activate` (`ops::admin::status::tests::activating_an_unfinished_create_is_refused_but_suspending_it_is_not`); no run recorded. |
+| tenant:link | tenant:link | planned | | not built |
+| tenant:manage | tenant:manage | planned | | not built |
+| tenant:directories | tenant:directories | planned | | not built |
+| tenancy:create-test-tenants | tenancy:create-test-tenants | planned | | not built |
+| tenant:git:track | tenant:git:track | planned | | not built |
+| tenancypro:link-assets | tenancy:link-assets | planned | | not built |
+| tenancy:validate-integrations | tenancy:validate-integrations | planned | | not built |
+| tenancy:migrate-scope | tenancy:migrate-scope | planned | | not built |
 
 ## Database
 | PHP command | Rust command | Status |
@@ -72,4 +76,18 @@ Nothing is marked done until it has a test. As of this commit, no command is don
 ## Commands the specification adds (no PHP equivalent)
 tenant:show, tenant:update, tenant:activate, tenant:suspend, tenant:clone, tenant:restore, tenant:health, tenant:pools, tenant:stats, tenant:cache-clear, tenant:rotate-credentials, tenancy:config, tenancy:status, tenant:migrate, tenant:seed, tenant:run.
 
-Mapped to existing PHP commands: PHP `tenant:backup` maps to `tenant:backup` (same name, now also `tenant:restore`). PHP `tenant:analytics` maps to `tenant:stats`.
+Implemented from this list, with tests: `tenant:show` (`tests/commands_admin.rs::list_and_show_print_no_credentials_and_unknown_fails`), `tenant:restore` (`tests/backup_restore.rs::restore_refuses_another_tenants_dump_unless_forced`; the live round trip `tests/backup_live.rs` needs MySQL), `tenant:migrate`, `tenant:seed`, and `tenant:migrate-status` (`tests/commands_admin.rs::migrate_status_is_read_only_and_refuses_unknown_tenant`). Partial (tests, no recorded run): `tenant:activate`, `tenant:suspend`, `tenant:schedule-drop`, `tenant:purge-due` (`ops::delete::tests`). Not implemented: `tenant:update`, `tenant:clone`, `tenant:health`, `tenant:pools`, `tenant:stats`, `tenant:cache-clear`, `tenant:rotate-credentials`, `tenancy:config`, `tenancy:status`, `tenant:run`.
+
+Mapped to existing PHP commands: PHP `tenant:backup` maps to `tenant:backup` (same name, done, test `tests/backup_isolation.rs::backup_dumps_only_the_named_tenants_database_without_leaking_credentials`, with `tenant:restore`; both need `TENANCY_PRO_BACKUP_DIR`, and `TENANCY_PRO_MYSQLDUMP` / `TENANCY_PRO_MYSQL` override the tool paths). PHP `tenant:analytics` maps to `tenant:stats`.
+
+## Database servers (SERVER-CMD-001)
+Names are `tenancy:server-*` (the reference uses `tenants:server-*`). The server list is derived on every call from the application's default server, the admin connection's server and the tenants' stored placements, so no password is held or printed (security review H1).
+
+| Reference command | Rust command | Status | Tests |
+|---|---|---|---|
+| tenants:server-list | `tenancy:server-list` | done (fake `ServerDirectory`) | `commands::server_admin::tests::list_prints_one_line_per_server`, `directory::tests::list_prints_one_tab_separated_line_per_server` |
+| (none) | `tenancy:server-show <host[:port]>` | done (fake `ServerDirectory`) | `commands::server_admin::tests::show_prints_one_server_and_fails_for_an_unknown_one`, `directory::tests::show_prints_one_server_and_refuses_an_unknown_one` |
+| tenants:server-check | `tenancy:server-status` (exit 1 on a failed check) | done (fake `ServerDirectory`) | `commands::server_admin::tests::status_exits_zero_with_warnings_and_one_on_a_failed_check` |
+| (none) | no command is output-shaped to leak a credential | done | `commands::server_admin::tests::no_server_command_prints_a_credential` |
+| tenants:server-add, -trust, -remove | n/a | n/a | Stored server registry with admin passwords is not ported (H1). |
+| (server reload) | n/a | n/a | Nothing is cached, so every call already re-reads the directory; a reload command would do nothing. |

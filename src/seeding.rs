@@ -5,14 +5,27 @@
 //! a tenant. The central seed ledger ([`SeedLedger`]) records which modules were seeded, and
 //! [`modules_to_seed`] keeps a second enable from seeding again.
 //!
+//! A seeder runs for one resolved, active tenant, named by a [`SeedTarget`]: the tenant's
+//! [`TenantScope`] and its connection `tenant:<id>`. With the `laravel` feature every seeder runs
+//! inside `laravel::db::using_connection("tenant:<id>", ..)`
+//! (`laravel-rust-database-0.4.0/src/db.rs:630`), so the default connection a seeder sees is the
+//! tenant's, never the central one. The ledger is read and written outside that scope, on the
+//! ledger's own connection. A seeder should still query `db::connection(target.connection())`
+//! explicitly: the override is task-local, so a task the seeder spawns sees the application
+//! default again.
+//!
 //! A seeder can still run twice, for example after a crash between running and recording. Every
 //! seeder must therefore be idempotent (`first_or_create` or `upsert`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::Arc;
 
 use crate::backend::{BackendError, BackendResult, BoxFuture};
 use crate::plan::modules_to_seed;
+use crate::pool::tenant_connection_name;
+use crate::scope::TenantScope;
+use crate::tenant::TenantId;
 
 /// The central seed ledger: which modules already ran their seeders for a tenant.
 pub trait SeedLedger: Send + Sync {
@@ -23,8 +36,96 @@ pub trait SeedLedger: Send + Sync {
     fn record<'a>(&'a self, tenant: &'a str, module: &'a str) -> BoxFuture<'a, BackendResult<()>>;
 }
 
-/// One module's seeder. It receives the tenant id and must be idempotent.
-pub type SeederFn = Arc<dyn Fn(String) -> BoxFuture<'static, BackendResult<()>> + Send + Sync>;
+/// The future a seeder returns.
+pub type SeedFuture = BoxFuture<'static, BackendResult<()>>;
+
+/// One module's seeder. It receives the [`SeedTarget`] it runs for and must be idempotent.
+pub type SeederFn = Arc<dyn Fn(SeedTarget) -> SeedFuture + Send + Sync>;
+
+/// How a seeder's future is entered: on the target's connection, or (tests, no framework) as is.
+type Enter = fn(Arc<str>, SeedFuture) -> SeedFuture;
+
+/// Runs the seeder with `connection` as the default connection of its task.
+#[cfg(feature = "laravel")]
+fn on_connection(connection: Arc<str>, seeder: SeedFuture) -> SeedFuture {
+    Box::pin(laravel::db::using_connection(
+        connection.to_string(),
+        seeder,
+    ))
+}
+
+/// Without the framework there is no default connection to switch; the seeder uses the
+/// connection name from its target. Also the test entry, which needs no running application.
+#[cfg(any(test, not(feature = "laravel")))]
+fn as_is(_connection: Arc<str>, seeder: SeedFuture) -> SeedFuture {
+    seeder
+}
+
+#[cfg(feature = "laravel")]
+const ENTER: Enter = on_connection;
+#[cfg(not(feature = "laravel"))]
+const ENTER: Enter = as_is;
+
+/// Where a module's seeders run: one resolved, active tenant and the name of its connection.
+///
+/// Made only from a [`TenantScope`], so a seeder cannot be pointed at the central database or at
+/// a tenant nobody resolved. The connection is always `tenant:<id>`
+/// ([`tenant_connection_name`]); it must be registered with the database manager while the
+/// seeders run. Inside a tenant request or job it is; `tenant:seed` registers it itself. An
+/// unregistered name makes the seeder's queries fail; they never fall back to another connection.
+#[derive(Clone)]
+pub struct SeedTarget {
+    scope: Arc<TenantScope>,
+    connection: Arc<str>,
+    enter: Enter,
+}
+
+impl SeedTarget {
+    /// The target for the tenant of `scope`, on its connection `tenant:<id>`.
+    pub fn new(scope: TenantScope) -> Self {
+        Self::with_enter(scope, ENTER)
+    }
+
+    /// A target whose seeders run without entering the connection, for tests that run no
+    /// application.
+    #[cfg(test)]
+    pub(crate) fn for_tests(scope: TenantScope) -> Self {
+        Self::with_enter(scope, as_is)
+    }
+
+    fn with_enter(scope: TenantScope, enter: Enter) -> Self {
+        let connection: Arc<str> = tenant_connection_name(&scope).into();
+        Self {
+            scope: Arc::new(scope),
+            connection,
+            enter,
+        }
+    }
+
+    /// The tenant's scope.
+    pub fn scope(&self) -> &TenantScope {
+        &self.scope
+    }
+
+    /// The tenant.
+    pub fn tenant_id(&self) -> &TenantId {
+        self.scope.tenant_id()
+    }
+
+    /// The tenant's connection name, `tenant:<id>`.
+    pub fn connection(&self) -> &str {
+        &self.connection
+    }
+}
+
+impl fmt::Debug for SeedTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SeedTarget")
+            .field("tenant", self.tenant_id())
+            .field("connection", &self.connection)
+            .finish_non_exhaustive()
+    }
+}
 
 /// Seeders keyed by module. A module without an entry has nothing to seed.
 #[derive(Default, Clone)]
@@ -49,11 +150,16 @@ impl ModuleSeeders {
         self.seeders.contains_key(module)
     }
 
-    async fn run(&self, tenant: &str, module: &str) -> BackendResult<()> {
-        match self.seeders.get(module) {
-            Some(seeder) => seeder(tenant.to_owned()).await,
-            None => Ok(()),
-        }
+    /// Runs the module's seeder for `target`. The seeder function itself is called inside the
+    /// entered connection too, so work it does before returning its future also sees the tenant's
+    /// connection.
+    async fn run(&self, target: &SeedTarget, module: &str) -> BackendResult<()> {
+        let Some(seeder) = self.seeders.get(module).cloned() else {
+            return Ok(());
+        };
+        let for_seeder = target.clone();
+        let work: SeedFuture = Box::pin(async move { seeder(for_seeder).await });
+        (target.enter)(target.connection.clone(), work).await
     }
 }
 
@@ -66,20 +172,25 @@ pub struct SeedReport {
     pub skipped: Vec<String>,
 }
 
-/// Runs the seeders of `modules` that the ledger does not list yet, then records each one.
+/// Runs the seeders of `modules` that the ledger does not list yet for the target's tenant, then
+/// records each one. Each seeder runs on the target's connection (see the module docs).
+///
+/// The caller decides which modules may be seeded: pass only modules the tenant has enabled
+/// (`tenant:seed` checks this; the first-enable hook passes the keys enabling just returned).
 ///
 /// A module is recorded only after its seeder succeeded. If a seeder fails the call returns the
 /// error; earlier modules stay recorded and the failed one stays pending.
 pub async fn seed_modules(
     ledger: &dyn SeedLedger,
     seeders: &ModuleSeeders,
-    tenant: &str,
+    target: &SeedTarget,
     modules: &[String],
 ) -> Result<SeedReport, BackendError> {
+    let tenant = target.tenant_id().as_str();
     let done = ledger.seeded(tenant).await?;
     let todo = modules_to_seed(modules, &done);
     for module in &todo {
-        seeders.run(tenant, module).await?;
+        seeders.run(target, module).await?;
         ledger.record(tenant, module).await?;
     }
     let skipped = modules
@@ -93,14 +204,16 @@ pub async fn seed_modules(
     })
 }
 
-/// The first-enable hook: call it with the keys `TenantModules::enable` returned as newly enabled.
+/// The first-enable hook: call it with the keys `TenantModules::enable` (or
+/// `ModuleAssignments::enable`) returned as newly enabled, and the target of the tenant they were
+/// enabled for.
 pub async fn on_modules_enabled(
     ledger: &dyn SeedLedger,
     seeders: &ModuleSeeders,
-    tenant: &str,
+    target: &SeedTarget,
     newly_enabled: &[String],
 ) -> Result<SeedReport, BackendError> {
-    seed_modules(ledger, seeders, tenant, newly_enabled).await
+    seed_modules(ledger, seeders, target, newly_enabled).await
 }
 
 #[cfg(test)]

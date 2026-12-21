@@ -1,6 +1,6 @@
 # ADR-0006: Database mode (default and dedicated)
 
-Status: proposed (task DBMODE-001). Extends ADR-0004 (isolation scope). Supersedes nothing. ADR-0005 stays reserved for per-tenant database users (task ISO-DBUSER-001); this file does not change it.
+Status: accepted; the logic is implemented and tested (task DBMODE-001 done), but it is not wired into `TenantConnection`, the central `tenants` table or the commands yet. Extends ADR-0004 (isolation scope). Supersedes nothing. ADR-0005 stays reserved for per-tenant database users (task ISO-DBUSER-001); this file does not change it.
 
 Written for: engineers implementing and reviewing where tenant data lives. Code: `src/database_mode.rs`. Tests: `tests/database_mode.rs`.
 
@@ -67,7 +67,7 @@ Implemented (this task): the `DatabaseMode`, `DefaultConnection`, `DatabaseModeP
 
 Not implemented (named so nobody assumes it):
 - `Tenant` still always carries a `TenantDatabase`, and the registry, `TenantConnection` middleware, `ConnectionSettings` and `PoolBudget` still treat every tenant as dedicated. A `default`-mode tenant cannot be loaded through the registry yet. That needs a breaking change to `Tenant` (a placement in place of `database`) across files outside this task: `src/middleware/*`, `src/pool/*`, and many tests.
-- The central `tenants` table has no `database_mode` column. A package migration (new, not an edit of an old one) is needed.
+- The central `tenants` table has no `database_mode` column. The column is added to the `create_tenants_table` migration in place, not in a new migration, because the project is local and pre-release (owner direction; nothing has been released or applied elsewhere).
 - No config key for the default connection (planned `TENANCY_PRO_DEFAULT_CONNECTION`) and no provider code that reads the framework's default connection name.
 - Follow-up requirements from review: (1) bind the tenant id to its placement (carry the id inside the placement, or take a `&Tenant`/`&TenantScope`), because `resolve_target` takes them separately today and a caller could pair one tenant's id with another's database; (2) delete `impl From<&Tenant> for DatabasePlacement`, which infers `dedicated` and contradicts "stored, never inferred" once `Tenant` carries a placement; (3) make the pool use `dedicated_connection_name` instead of its own copy.
 - Row-level enforcement is the scope's job (ISO-SCOPE-001); this crate cannot prove an application's queries carry the filter.

@@ -1,0 +1,215 @@
+//! Creating and dropping a tenant's PostgreSQL login role (PG-ROLE-001, ADR-0010).
+//!
+//! Fail closed, as the MySQL per-tenant user (ADR-0005): a role of the generated name that already
+//! exists is refused before anything is made; a failed `CREATE ROLE` makes nothing; after it
+//! succeeds, any failed grant revokes what was granted and drops the role again, and the error
+//! says whether that worked. A drop removes only the stored role, and only when it is the role
+//! generated for that database; any other stored name is refused before a statement is sent.
+
+use laravel::db::{Connection, Driver};
+
+use super::manager::{PostgresDatabaseManager, check_target};
+use super::role::{PgRole, PgRoleSettings, ProvisionedRole, tenant_role_name};
+use super::role_admin::RoleAdmin;
+use super::{role_sql, scram};
+use crate::backend::{BackendError, BackendResult};
+
+impl PostgresDatabaseManager {
+    /// Creates `database`'s login role (`tr_<database>`), grants it `CONNECT` on that database
+    /// and data access in one schema, and returns the role with its generated password. Off
+    /// unless called; the database must already exist (made by [`create`](Self::create)).
+    ///
+    /// `tenant_db` is an admin connection to `database` itself, logged in as the role that owns
+    /// the tenant's tables and runs its migrations: schema grants and default privileges can only
+    /// be given there. It is checked to be on `database` before anything is sent.
+    ///
+    /// Store [`ProvisionedRole::role`] and [`ProvisionedRole::password`] as the tenant's database
+    /// user and password. The admin role needs `CREATEROLE` on the server.
+    ///
+    /// # Errors
+    ///
+    /// [`BackendError`] when the name is refused, the role already exists, `tenant_db` is not a
+    /// PostgreSQL connection on `database`, or a statement fails (everything made is undone).
+    pub async fn create_tenant_role(
+        &self,
+        database: &str,
+        tenant_db: &Connection,
+        settings: &PgRoleSettings,
+    ) -> BackendResult<ProvisionedRole> {
+        check_target(self.prefix(), database)?;
+        let tenant_db = tenant_connection(tenant_db)?;
+        create_tenant_role(self.admin(), &tenant_db, database, settings).await
+    }
+
+    /// Drops the role [`create_tenant_role`](Self::create_tenant_role) made for `database`.
+    /// `stored_role` is the user stored with the tenant; it must be exactly the role generated
+    /// for `database`, otherwise nothing is sent.
+    ///
+    /// Pass `tenant_db` (an admin connection to `database`) while the database still exists, so
+    /// the role's privileges there are revoked first; pass `None` once the database has been
+    /// dropped (its privileges went with it). Dropping a role that is already gone succeeds.
+    ///
+    /// # Errors
+    ///
+    /// [`BackendError`] when the stored name is not the generated role, `tenant_db` is on another
+    /// database, or a statement fails (the error names the role left behind).
+    pub async fn drop_tenant_role(
+        &self,
+        database: &str,
+        stored_role: &str,
+        tenant_db: Option<&Connection>,
+        settings: &PgRoleSettings,
+    ) -> BackendResult<()> {
+        check_target(self.prefix(), database)?;
+        let tenant_db = tenant_db.map(tenant_connection).transpose()?;
+        drop_tenant_role(
+            self.admin(),
+            tenant_db.as_ref(),
+            database,
+            stored_role,
+            settings,
+        )
+        .await
+    }
+}
+
+/// The tenant database connection, checked to be PostgreSQL and kept outside any transaction
+/// open on it, so a rollback there cannot undo a grant.
+fn tenant_connection(connection: &Connection) -> BackendResult<Connection> {
+    if connection.driver() != Driver::Postgres {
+        return Err(BackendError::new(
+            "the tenant database connection is not a PostgreSQL connection",
+        ));
+    }
+    Ok(connection.clone().outside_transaction())
+}
+
+/// The create, over any [`RoleAdmin`]: `server` is the admin connection, `tenant_db` the admin
+/// connection to the tenant database.
+pub(super) async fn create_tenant_role(
+    server: &impl RoleAdmin,
+    tenant_db: &impl RoleAdmin,
+    database: &str,
+    settings: &PgRoleSettings,
+) -> BackendResult<ProvisionedRole> {
+    // Every statement is built before anything is sent, so a refused name sends nothing.
+    let role = tenant_role_name(database).map_err(|e| refused(&e))?;
+    let connect = role_sql::grant_connect(database, &role).map_err(|e| refused(&e))?;
+    let grants = role_sql::schema_grants(settings.schema(), &role).map_err(|e| refused(&e))?;
+    ensure_on(tenant_db, database).await?;
+    if server.role_exists(&role).await? {
+        return Err(BackendError::new(format!(
+            "refusing: the role `{role}` already exists; it may hold privileges from an earlier \
+             tenant, so drop it by hand and retry"
+        )));
+    }
+    let password = scram::new_password()?;
+    let verifier = scram::verifier(&password)?;
+    server
+        .create_role(role_sql::create_role(
+            &role,
+            &verifier,
+            settings.connection_limit(),
+        ))
+        .await?;
+    if let Err(e) = server.execute(connect).await {
+        let cause = format!("granting CONNECT to the tenant role failed: {e}");
+        return Err(undo(server, tenant_db, database, &role, settings, &cause).await);
+    }
+    for grant in grants {
+        if let Err(e) = tenant_db.execute(grant).await {
+            let cause = format!("granting schema privileges to the tenant role failed: {e}");
+            return Err(undo(server, tenant_db, database, &role, settings, &cause).await);
+        }
+    }
+    Ok(ProvisionedRole { role, password })
+}
+
+/// Revokes and drops the role just made, and reports `cause` with the outcome.
+async fn undo(
+    server: &impl RoleAdmin,
+    tenant_db: &impl RoleAdmin,
+    database: &str,
+    role: &PgRole,
+    settings: &PgRoleSettings,
+    cause: &str,
+) -> BackendError {
+    let left = match revoke_and_drop(server, Some(tenant_db), database, role, settings).await {
+        Ok(()) => "the new role was dropped again".to_owned(),
+        Err(_) => format!("the new role `{role}` was left behind and must be dropped by hand"),
+    };
+    BackendError::new(format!("{cause} ({left})"))
+}
+
+/// The drop, over any [`RoleAdmin`]. `tenant_db` is `None` once the database is gone.
+pub(super) async fn drop_tenant_role<A: RoleAdmin>(
+    server: &A,
+    tenant_db: Option<&A>,
+    database: &str,
+    stored_role: &str,
+    settings: &PgRoleSettings,
+) -> BackendResult<()> {
+    let role = stored_generated_role(database, stored_role)?;
+    if let Some(tenant_db) = tenant_db {
+        ensure_on(tenant_db, database).await?;
+    }
+    if !server.role_exists(&role).await? {
+        return Ok(());
+    }
+    revoke_and_drop(server, tenant_db, database, &role, settings)
+        .await
+        .map_err(|e| {
+            BackendError::new(format!(
+                "dropping the tenant role `{role}` failed; it was left behind: {e}"
+            ))
+        })
+}
+
+/// The stored role, only when it is exactly the role generated for `database`. A stored name
+/// that is not a valid role, or names any other role (another tenant's included), is refused.
+pub(super) fn stored_generated_role(database: &str, stored: &str) -> BackendResult<PgRole> {
+    let stored = PgRole::new(stored)
+        .map_err(|_| BackendError::new("refusing: the stored tenant role name is invalid"))?;
+    let generated = tenant_role_name(database).map_err(|e| refused(&e))?;
+    if stored != generated {
+        return Err(BackendError::new(
+            "refusing: the stored role is not the role generated for this database",
+        ));
+    }
+    Ok(generated)
+}
+
+/// Revokes the role's privileges in the tenant database (when it still exists) and on the
+/// database, then `DROP ROLE IF EXISTS`. Stops at the first failure.
+async fn revoke_and_drop<A: RoleAdmin, T: RoleAdmin>(
+    server: &A,
+    tenant_db: Option<&T>,
+    database: &str,
+    role: &PgRole,
+    settings: &PgRoleSettings,
+) -> BackendResult<()> {
+    if let Some(tenant_db) = tenant_db {
+        let revokes = role_sql::schema_revokes(settings.schema(), role).map_err(|e| refused(&e))?;
+        for revoke in revokes {
+            tenant_db.execute(revoke).await?;
+        }
+        let revoke = role_sql::revoke_database(database, role).map_err(|e| refused(&e))?;
+        server.execute(revoke).await?;
+    }
+    server.execute(role_sql::drop_role(role)).await
+}
+
+/// Refuses a tenant connection that is not on `database`: grants through it would go to another
+/// tenant's tables.
+async fn ensure_on(tenant_db: &impl RoleAdmin, database: &str) -> BackendResult<()> {
+    if tenant_db.current_database().await? != database {
+        return Err(BackendError::new(
+            "refusing: the tenant database connection is on another database",
+        ));
+    }
+    Ok(())
+}
+
+fn refused(cause: &dyn std::fmt::Display) -> BackendError {
+    BackendError::new(format!("refusing the tenant role: {cause}"))
+}

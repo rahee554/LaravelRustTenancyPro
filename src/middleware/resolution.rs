@@ -1,30 +1,49 @@
-//! The tenant resolution step. It turns a request into a [`TenantContext`] for the connection
-//! middleware to use.
+//! The tenant resolution step. It turns a request into a [`TenantContext`](super::TenantContext)
+//! for the connection middleware to use.
 //!
 //! Fails closed: a request that names no tenant, an unknown tenant, or a failed lookup is refused
 //! with the canonical [`not_found`] response. It never falls through to the central database.
 //!
-//! The peer address is not supplied yet: the framework does not expose the direct connection
-//! publicly. Until it does, the header strategy is refused in production, because it refuses every
-//! tenant header (it cannot tell a trusted proxy from a client). Only the domain and path
-//! strategies work end to end. A follow-up (RESOLVER-002-F1-F1) tracks the peer address.
+//! The peer address is the direct TCP peer the server saw (`ConnectInfo<SocketAddr>`, read from
+//! the request extensions), not `Request::ip()`, which reports the forwarded client behind a
+//! trusted proxy. The header strategy trusts a tenant header only when that peer is a configured
+//! trusted proxy. A request with no peer information (built by hand) has `peer: None`, so a tenant
+//! header is refused.
 //!
 //! Every response this middleware returns gets the tenant `Vary` and `Cache-Control` headers (see
 //! `tenant_response_headers`): a resolved tenant's response and this middleware's own refusal
 //! alike, so an unknown host and a tenant refused later (suspended, no site profile) get identical
 //! 404s (see `super::not_found`). The refusal already carries `Cache-Control: no-store`, which is
 //! kept. Central routes do not run this middleware and are untouched.
+//!
+//! **Cache (security review M5).** A domain key goes through a [`TenantRegistry`] first: a warm
+//! host costs no central query, concurrent misses for one host share one lookup, and a host that
+//! matched no tenant is remembered for `TENANCY_PRO_NEGATIVE_CACHE_TTL`, so repeating an unknown
+//! host does not reach the central database either. A negative entry only ever answers "unknown";
+//! the only way into the positive cache is a lookup that returned the tenant it was asked for.
+//! Lookup failures are never cached. Id keys (path, header, query) are not cached: the registry
+//! is keyed by host.
+//!
+//! **Invalidation.** Every hit is status-checked, but the status is the one cached. After a
+//! tenant's status, domains or database settings change in this process, call
+//! [`TenantRegistry::invalidate_tenant`] (or [`TenantRegistry::forget_host`] for a new host) on the
+//! registry from [`InitializeTenancy::registry`] (or the one passed to
+//! [`InitializeTenancy::with_registry`]). Other processes keep their entries until
+//! `TENANCY_PRO_CACHE_TTL` ends, which bounds how long a suspended tenant can still be served.
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+
+use laravel::axum::extract::ConnectInfo;
 
 use laravel::http::{Middleware, Next, Request, Response};
 
-use super::context::TenantContext;
 use super::not_found::not_found;
 use crate::backend::TenancyBackend;
+use crate::config::TenancyConfig;
 use crate::queue::TenantLoader;
-use crate::resolver::{RequestParts, TenantKey, TenantResolver, tenant_response_headers};
-use crate::tenant::TenantId;
+use crate::registry::TenantRegistry;
+use crate::resolver::{RequestParts, TenantResolver, tenant_response_headers};
 
 /// Why a request did not resolve to a tenant. Internal: the client only ever sees a 404.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,63 +52,51 @@ pub enum ResolveRequestError {
     Refused,
     /// The request named no tenant, or the named tenant does not exist.
     Unknown,
+    /// The tenant exists but its status does not allow serving requests (suspended, inactive,
+    /// blocked). Answered with the same 404 as [`Unknown`](Self::Unknown).
+    NotServable,
     /// The backend or loader failed. Not cached, and never treated as the central database.
     Lookup,
 }
 
-/// Resolves `parts` to a tenant. Pure apart from the backend and loader calls, so it can be tested
-/// without a request.
-pub async fn resolve_request(
-    resolver: &dyn TenantResolver,
-    backend: &dyn TenancyBackend,
-    loader: &dyn TenantLoader,
-    parts: &RequestParts,
-) -> Result<TenantContext, ResolveRequestError> {
-    let key = resolver
-        .resolve(parts)
-        .map_err(|_| ResolveRequestError::Refused)?
-        .ok_or(ResolveRequestError::Unknown)?;
-    let id = match key {
-        TenantKey::Domain(domain) => {
-            let owner = backend
-                .tenant_for_domain(&domain)
-                .await
-                .map_err(|_| ResolveRequestError::Lookup)?
-                .ok_or(ResolveRequestError::Unknown)?;
-            TenantId::new(owner).map_err(|_| ResolveRequestError::Lookup)?
-        }
-        TenantKey::Id(id) => id,
-    };
-    let tenant = loader
-        .load(&id)
-        .await
-        .map_err(|_| ResolveRequestError::Lookup)?
-        .ok_or(ResolveRequestError::Unknown)?;
-    // A loader that returns another tenant than the one asked for is refused, never served.
-    if tenant.id != id {
-        return Err(ResolveRequestError::Unknown);
-    }
-    Ok(TenantContext::new(Arc::new(tenant)))
-}
+mod lookup;
 
-/// The request as the resolver sees it. The peer is `None` until the framework exposes it.
+pub use lookup::{resolve_cached, resolve_request};
+
+/// The request as the resolver sees it. The peer is the direct connection's IP address (IPv4 stays
+/// IPv4 when the server listens on `::`), or `None` when the server did not record one.
 ///
-/// Only values of `tenant_header` are copied (every occurrence, so the resolver can see
-/// duplicates). A value that is not UTF-8 is kept in lossy form, which is never a valid tenant id,
+/// Only values of `tenant_header` and `Origin` are copied, and the raw query string (every
+/// occurrence of a header, so the resolver can see duplicates). A value that is not UTF-8 is kept in lossy form, which is never a valid tenant id,
 /// so the resolver refuses it instead of the header being dropped.
 pub fn request_parts(request: &Request, tenant_header: &str) -> RequestParts {
+    let header_pairs = || {
+        request
+            .headers()
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bytes()))
+    };
+    // The `Origin` values are copied too, for the origin resolver. Both kinds are read only when
+    // the peer is a trusted proxy, so copying them here is not a trust decision.
+    let mut headers = tenant_header_values(header_pairs(), tenant_header);
+    headers.extend(tenant_header_values(
+        header_pairs(),
+        crate::resolver::ORIGIN_HEADER,
+    ));
     RequestParts {
         host: Some(request.host()),
         path: request.path().to_owned(),
-        headers: tenant_header_values(
-            request
-                .headers()
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_bytes())),
-            tenant_header,
-        ),
-        peer: None,
+        headers,
+        peer: direct_peer(request),
+        query: request.uri().query().map(str::to_owned),
     }
+}
+
+/// The direct peer's address in canonical form, so `::ffff:10.0.0.1` is `10.0.0.1`.
+fn direct_peer(request: &Request) -> Option<IpAddr> {
+    request
+        .extension::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.ip().to_canonical())
 }
 
 /// The occurrences of `tenant_header` among `headers`, in order, with non-UTF-8 values made lossy.
@@ -134,31 +141,76 @@ pub struct InitializeTenancy {
     backend: Arc<dyn TenancyBackend>,
     loader: Arc<dyn TenantLoader>,
     tenant_header: String,
+    registry: TenantRegistry,
+    /// `TENANCY_PRO_ENABLED`. When off, every request is refused before any lookup.
+    enabled: bool,
 }
 
 impl InitializeTenancy {
     /// Uses `resolver` to name the tenant, `backend` to map a domain to a tenant id, and `loader`
     /// to load the tenant record. `tenant_header` is the configured tenant header name: it is the
     /// only header the resolver sees, and tenant responses vary on it.
+    ///
+    /// Tenancy is on and the registry cache uses the `TENANCY_PRO_*` defaults. Use
+    /// [`from_config`](Self::from_config) to apply the configured values.
     pub fn new(
         resolver: Box<dyn TenantResolver>,
         backend: Arc<dyn TenancyBackend>,
         loader: Arc<dyn TenantLoader>,
         tenant_header: impl Into<String>,
     ) -> Self {
+        Self::from_config(
+            resolver,
+            backend,
+            loader,
+            tenant_header,
+            &TenancyConfig::default(),
+        )
+    }
+
+    /// Like [`new`](Self::new), with `TENANCY_PRO_ENABLED` and the registry cache settings
+    /// (`TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL`, `TENANCY_PRO_CACHE_MAX_ENTRIES`)
+    /// taken from `config`.
+    pub fn from_config(
+        resolver: Box<dyn TenantResolver>,
+        backend: Arc<dyn TenancyBackend>,
+        loader: Arc<dyn TenantLoader>,
+        tenant_header: impl Into<String>,
+        config: &TenancyConfig,
+    ) -> Self {
         Self {
             resolver,
             backend,
             loader,
             tenant_header: tenant_header.into(),
+            registry: TenantRegistry::new(config.registry_config()),
+            enabled: config.enabled,
         }
+    }
+
+    /// Uses `registry` (shared: it is cheap to clone) instead of the middleware's own, so the
+    /// application keeps a handle to invalidate entries when a tenant changes.
+    #[must_use]
+    pub fn with_registry(mut self, registry: TenantRegistry) -> Self {
+        self.registry = registry;
+        self
+    }
+
+    /// The registry cache in front of the central lookup. Call
+    /// [`TenantRegistry::invalidate_tenant`] on it after a tenant's status changes.
+    pub fn registry(&self) -> &TenantRegistry {
+        &self.registry
     }
 }
 
 impl Middleware for InitializeTenancy {
     async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
+        if !self.enabled {
+            return Ok(apply_tenant_headers(not_found(), &self.tenant_header));
+        }
         let parts = request_parts(&request, &self.tenant_header);
-        let response = match resolve_request(
+        let response = match resolve_cached(
+            &self.registry,
             self.resolver.as_ref(),
             self.backend.as_ref(),
             self.loader.as_ref(),
@@ -176,5 +228,9 @@ impl Middleware for InitializeTenancy {
     }
 }
 
+#[cfg(test)]
+mod bypass_tests;
+#[cfg(test)]
+mod cache_tests;
 #[cfg(test)]
 mod tests;

@@ -52,6 +52,10 @@ impl Partial {
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(BackupError::AlreadyExists),
             Err(_) => {
+                // `rename` replaces an existing file on Unix, so refuse a taken name first.
+                if final_path.symlink_metadata().is_ok() {
+                    return Err(BackupError::AlreadyExists);
+                }
                 std::fs::rename(&self.path, final_path)
                     .map_err(|e| BackupError::Io(e.kind().to_string()))?;
                 self.armed = false;

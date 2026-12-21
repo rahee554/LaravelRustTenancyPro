@@ -1,0 +1,16 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+  --> tests/ui/context_tuple_private.rs:20:13
+   |
+20 |     let _ = TenantContext(Arc::new(tenant));
+   |             ^^^^^^^^^^^^^
+   |
+   = note: a struct named `TenantContext` exists in another namespace
+note: constructor is not visible here due to private fields
+  --> src/middleware/context.rs
+   |
+   | pub struct TenantContext(Arc<Tenant>);
+   |                          ^^^^^^^^^^^ private field
+help: you might have meant to use the `new` associated function
+   |
+20 |     let _ = TenantContext::new(Arc::new(tenant));
+   |                          +++++

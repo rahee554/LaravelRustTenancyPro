@@ -270,3 +270,6 @@ pub fn serve_homepage_for(
         Err(_) => SiteResponse::not_found(),
     }
 }
+
+#[cfg(test)]
+mod tests;

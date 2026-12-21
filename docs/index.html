@@ -5,7 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TenancyPro for Laravel Rust</title>
   <meta name="description" content="Database-per-tenant multitenancy for Laravel Rust. One application, many businesses, no shared data.">
+  <meta name="theme-color" content="#0B1020">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="TenancyPro for Laravel Rust">
+  <meta property="og:description" content="Database-per-tenant multitenancy for Laravel Rust. One application, many businesses, no shared data.">
   <link rel="icon" href="site/favicon/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="site/favicon/favicon.ico" sizes="48x48">
+  <link rel="apple-touch-icon" href="site/favicon/apple-touch-icon.png">
+  <link rel="manifest" href="site/favicon/site.webmanifest">
   <style>
     :root { --bg:#0B1020; --panel:#111827; --line:#1F2937; --text:#F9FAFB; --muted:#9CA3AF; --accent:#FF6A3D; --accent2:#E8432A; --soft:#C7D2FE; }
     * { box-sizing: border-box; }
@@ -19,7 +26,11 @@
     .sub { color:var(--muted); margin:8px 0 28px; }
     .cta { display:flex; gap:12px; justify-content:center; flex-wrap:wrap; }
     .btn { display:inline-block; padding:12px 20px; border-radius:12px; text-decoration:none; font-weight:600; border:1px solid var(--line); color:var(--text); background:var(--panel); }
-    .btn.primary { background:linear-gradient(90deg,var(--accent),var(--accent2)); border-color:transparent; color:#fff; }
+    .btn.primary { background:linear-gradient(90deg,#C2410C,#B91C1C); border-color:transparent; color:#fff; }
+    a:focus-visible, .btn:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
+    .skip { position:absolute; left:-999px; top:8px; background:var(--panel); padding:8px 12px; border-radius:8px; z-index:5; }
+    .skip:focus { left:8px; }
+    .links a span { color:var(--muted); font-size:.92rem; }
     .status { display:inline-block; margin-top:20px; padding:6px 14px; border-radius:999px; background:#2A1A12; color:#FDBA74; font-size:.9rem; }
     h2 { font-size:1.6rem; margin:48px 0 16px; }
     .grid { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); }
@@ -37,6 +48,8 @@
   </style>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
+<main id="main">
 
 <div class="hero">
   <img src="../assets/brand/logo-dark-transparent.svg" alt="TenancyPro for Laravel Rust logo" width="420">
@@ -48,9 +61,11 @@
     <a class="btn" href="INSTALLATION.md">Install</a>
     <a class="btn" href="GUIDE.md">Usage guide</a>
     <a class="btn" href="AI-GUIDE.md">AI guide</a>
+    <a class="btn" href="AGENT-SETUP.md">AI agent runbook</a>
+    <a class="btn" href="MIGRATE-EXISTING-APP.md">Existing apps</a>
     <a class="btn" href="ROADMAP.md">Roadmap</a>
   </div>
-  <span class="status">In development · Rust 1.99+ · laravel-rust 0.3.0</span>
+  <span class="status">In development · Rust 1.99+ · laravel-rust 0.4.0</span>
 </div>
 
 <section>
@@ -92,6 +107,9 @@ providers.add(laravel_rust_tenancy_pro::TenancyServiceProvider::new());</code></
     <a href="INSTALLATION.md"><strong>Installation</strong><br><span>Add the crate, configure, verify</span></a>
     <a href="GUIDE.md"><strong>Usage guide</strong><br><span>Everyday tasks and troubleshooting</span></a>
     <a href="AI-GUIDE.md"><strong>AI guide</strong><br><span>For AI coding assistants</span></a>
+    <a href="AGENT-SETUP.md"><strong>AI agent runbook</strong><br><span>Step-by-step setup, new or existing app</span></a>
+    <a href="MIGRATE-EXISTING-APP.md"><strong>Existing apps</strong><br><span>Convert a single-database app</span></a>
+    <a href="../llms.txt"><strong>llms.txt</strong><br><span>Index of every doc for LLM agents</span></a>
     <a href="ISOLATION.md"><strong>Tenant isolation</strong><br><span>What is isolated, and how</span></a>
     <a href="ARCHITECTURE.md"><strong>Architecture</strong><br><span>How the parts fit together</span></a>
     <a href="DECISIONS/README.md"><strong>Decisions</strong><br><span>Architecture decision records</span></a>
@@ -109,8 +127,10 @@ providers.add(laravel_rust_tenancy_pro::TenancyServiceProvider::new());</code></
     <tr><td><code>TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS</code></td><td><code>300</code></td><td>connections across all tenant pools</td></tr>
     <tr><td><code>TENANCY_PRO_CACHE_TTL</code></td><td><code>300</code></td><td>seconds a tenant stays cached</td></tr>
   </table>
-  <p>The full list is in the <a href="INSTALLATION.md#3-configure-the-environment">installation guide</a>.</p>
+  <p>The full list is in the <a href="site/index.html#configuration">configuration reference</a>.</p>
 </section>
+
+</main>
 
 <footer>
   TenancyPro is MIT licensed. It is the Rust successor to the PHP package <code>artflow-studio/tenancy</code>.

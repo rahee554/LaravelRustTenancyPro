@@ -4,7 +4,7 @@ mod admin_common;
 
 use admin_common::*;
 use laravel_rust_tenancy_pro::ops::admin::{
-    AdminError, create_tenant, drop_tenant, list_tenants, show_tenant, summary_lines,
+    AdminError, CreateStep, create_tenant, drop_tenant, list_tenants, show_tenant, summary_lines,
 };
 use laravel_rust_tenancy_pro::secret::Secret;
 use laravel_rust_tenancy_pro::tenant::TenantStatus;
@@ -32,7 +32,7 @@ fn create(admin: &FakeAdmin, id: &str, domain: &str, db: &str) -> Result<(), Adm
         domain,
         db,
         None,
-        None,
+        Some("ops_user".to_owned()),
         Secret::new("hunter2-secret"),
     ))
     .map(|_| ())
@@ -138,4 +138,170 @@ fn drop_needs_exact_confirmation_a_known_tenant_and_a_non_active_status() {
         *admin.dropped.lock().unwrap(),
         vec![("old".to_owned(), "tenant_old".to_owned())]
     );
+}
+
+fn create_acme(admin: &FakeAdmin) -> Result<(), AdminError> {
+    create(admin, "acme", "acme.example.com", "tenant_acme")
+}
+
+fn assert_clean(admin: &FakeAdmin) {
+    assert!(!admin.has_record("acme"), "no row left behind");
+    assert!(
+        admin.databases.lock().unwrap().is_empty(),
+        "no database left behind"
+    );
+    assert!(admin.provisioning_ids.lock().unwrap().is_empty());
+}
+
+#[test]
+fn create_runs_the_steps_in_the_adr_0008_order() {
+    let admin = FakeAdmin::default();
+    create_acme(&admin).unwrap();
+    assert_eq!(
+        *admin.log.lock().unwrap(),
+        vec![
+            "reserve:acme",
+            "create-db:tenant_acme",
+            "migrate:tenant_acme",
+            "finish:acme"
+        ]
+    );
+    assert!(admin.has_record("acme"));
+    assert!(admin.provisioning_ids.lock().unwrap().is_empty());
+    assert!(matches!(create_acme(&admin), Err(AdminError::Exists(_))));
+}
+
+#[test]
+fn a_failure_at_each_step_rolls_back_completely_and_a_retry_succeeds() {
+    for (step, expect_rollback_log) in [
+        ("reserve", vec![]),
+        (
+            "database_exists",
+            vec!["reserve:acme", "rollback-release:acme"],
+        ),
+        // A create that fails having made nothing. One that fails after making something is never
+        // rolled back by a drop: tests/admin_create_database_failure.rs.
+        (
+            "create_database_early",
+            vec!["reserve:acme", "rollback-release:acme"],
+        ),
+        (
+            "migrate",
+            vec![
+                "reserve:acme",
+                "create-db:tenant_acme",
+                "migrate:tenant_acme",
+                "rollback-drop-db:tenant_acme",
+                "rollback-release:acme",
+            ],
+        ),
+        (
+            "finish",
+            vec![
+                "reserve:acme",
+                "create-db:tenant_acme",
+                "migrate:tenant_acme",
+                "rollback-drop-db:tenant_acme",
+                "rollback-release:acme",
+            ],
+        ),
+    ] {
+        let admin = FakeAdmin::default().failing_at(step);
+        let err = create_acme(&admin).unwrap_err();
+        let AdminError::CreateFailed {
+            leftovers, cause, ..
+        } = &err
+        else {
+            panic!("{step}: {err:?}");
+        };
+        assert!(leftovers.is_empty(), "{step}");
+        assert!(!cause.contains("hunter2-secret"), "{step}: {cause}");
+        assert!(!err.to_string().contains("hunter2-secret"), "{step}");
+        assert_eq!(*admin.log.lock().unwrap(), expect_rollback_log, "{step}");
+        assert_clean(&admin);
+        create_acme(&admin).unwrap_or_else(|e| panic!("retry after {step}: {e}"));
+        assert!(admin.has_record("acme"));
+    }
+}
+
+#[test]
+fn a_database_this_call_did_not_make_is_never_dropped() {
+    let admin = FakeAdmin::default();
+    admin
+        .databases
+        .lock()
+        .unwrap()
+        .push("tenant_acme".to_owned());
+    let err = create_acme(&admin).unwrap_err();
+    assert!(matches!(
+        err,
+        AdminError::CreateFailed {
+            step: CreateStep::CreateDatabase,
+            ..
+        }
+    ));
+    assert!(
+        admin
+            .databases
+            .lock()
+            .unwrap()
+            .contains(&"tenant_acme".to_owned())
+    );
+    assert!(!admin.has_record("acme"), "the row it reserved is released");
+    assert!(
+        !admin
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("rollback-drop-db"))
+    );
+}
+
+#[test]
+fn a_failing_rollback_names_what_is_left_and_keeps_the_row_reachable() {
+    let admin = FakeAdmin::default()
+        .failing_at("migrate")
+        .failing_at("drop_database");
+    let err = create_acme(&admin).unwrap_err();
+    let AdminError::CreateFailed { leftovers, .. } = &err else {
+        panic!("{err:?}")
+    };
+    assert_eq!(leftovers.len(), 2, "{leftovers:?}");
+    assert!(err.to_string().contains("database tenant_acme"));
+    assert!(
+        admin.has_record("acme"),
+        "the row stays so tenant:drop can reach it"
+    );
+    // Same command resumes the provisioning row: the database exists, so it is reused, not dropped.
+    create_acme(&admin).unwrap();
+    assert!(admin.provisioning_ids.lock().unwrap().is_empty());
+    // A failure while resuming leaves the row and the database it did not make.
+    let admin = FakeAdmin::default()
+        .failing_at("migrate")
+        .failing_at("drop_database");
+    let _ = create_acme(&admin);
+    let admin_fail = admin.failing_at("finish");
+    assert!(create_acme(&admin_fail).is_err());
+    assert!(admin_fail.has_record("acme"));
+    assert!(
+        admin_fail
+            .databases
+            .lock()
+            .unwrap()
+            .contains(&"tenant_acme".to_owned())
+    );
+    create_acme(&admin_fail).unwrap();
+}
+
+#[test]
+fn a_finished_tenant_or_another_domain_is_not_resumed() {
+    let admin = FakeAdmin::default()
+        .failing_at("migrate")
+        .failing_at("drop_database");
+    let _ = create_acme(&admin);
+    assert!(matches!(
+        create(&admin, "acme", "other.example.com", "tenant_acme"),
+        Err(AdminError::Exists(_))
+    ));
 }

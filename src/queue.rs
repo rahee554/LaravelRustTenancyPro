@@ -10,7 +10,7 @@
 //! the worker wiring: it reads the hidden context marker the dispatch copied into the payload,
 //! restores the tenant through a [`TenantJobRuntime`] service and runs the job on the tenant's
 //! connection. Optionally dispatch with `queue::dispatch(job).on_queue(tenant_queue_name(&scope))`
-//! (`laravel-rust-queue-0.3.0/src/queue/dispatch.rs:85`); `TenantJob` then also checks that the
+//! (`laravel-rust-queue-0.4.0/src/queue/dispatch.rs:85`); `TenantJob` then also checks that the
 //! queue and the marker name the same tenant.
 
 #[cfg(feature = "laravel")]
@@ -21,9 +21,10 @@ mod worker;
 
 #[cfg(feature = "laravel")]
 pub use dispatch::stamp_dispatch;
-pub use tenant_job::{
-    JobPolicy, JobRefusal, RefusalAction, TenantStamp, restore_tenant, run_in_tenant,
-};
+pub use tenant_job::{JobPolicy, JobRefusal, RefusalAction, TenantStamp, run_in_tenant};
+// Crate-private: a caller outside the crate reaches a context only through `run_in_tenant` or the
+// framework request path, so it cannot pass an arbitrary loader to mint one without a job body.
+pub(crate) use tenant_job::restore_tenant;
 #[cfg(feature = "laravel")]
 pub use worker::{TENANT_MARKER, TenantJob, TenantJobRuntime, TenantLoader};
 
@@ -36,7 +37,12 @@ const QUEUE_PREFIX: &str = "tenant-";
 /// The queue a tenant's jobs join: `tenant-<id>`. A tenant id is `[a-z0-9][a-z0-9_-]{0,63}`, so
 /// the name is a safe queue name and two tenants never share one.
 pub fn tenant_queue_name(scope: &TenantScope) -> String {
-    format!("{QUEUE_PREFIX}{}", scope.tenant_id().as_str())
+    queue_name_of(scope.tenant_id())
+}
+
+/// The queue name of a tenant id, for code that holds a validated stamp instead of a scope.
+pub(crate) fn queue_name_of(id: &TenantId) -> String {
+    format!("{QUEUE_PREFIX}{}", id.as_str())
 }
 
 /// The tenant a queue name belongs to, or `None` for a central or malformed queue name. Lets a

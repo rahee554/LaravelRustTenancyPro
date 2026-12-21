@@ -5,8 +5,16 @@
 //! refused, dynamic SQL and file access words are refused, and the values of an `INSERT` may hold
 //! literals only. The first [`HEAD_CAP`] tokens are kept for the statement-kind check in
 //! [`super::head`].
+//!
+//! A `CREATE` statement may not name a user variable (`@x`, `@@x`) anywhere outside a string or
+//! comment, except for the `@` of `DEFINER = user@host` before the object kind. A trigger that
+//! fires on a restored `INSERT` runs in the restore session, so `SET @saved_sql_mode =
+//! 'ANSI_QUOTES'` in its body would feed the later `SET sql_mode = @saved_sql_mode` that
+//! `mysqldump` writes and make the server read quotes differently from this scanner. With that
+//! closed, a saved variable can only be written by `SET @saved = @@same_setting` (see
+//! [`super::set_stmt`]).
 
-use super::head;
+use super::head::{self, Cur};
 use super::tok::{Refuse, Tok};
 
 const HEAD_CAP: usize = 4096;
@@ -14,9 +22,57 @@ const HEAD_CAP: usize = 4096;
 /// Words that run SQL built at run time or touch server files.
 const FORBIDDEN: [&str; 5] = ["prepare", "execute", "outfile", "dumpfile", "load_file"];
 
+/// Words that have no place in a view, routine, trigger or event body a dump carries: they act on
+/// users, files, the server or other databases, and the body is otherwise not parsed.
+const BODY_DENIED: [&str; 14] = [
+    "grant",
+    "revoke",
+    "use",
+    "shutdown",
+    "kill",
+    "load",
+    "flush",
+    "purge",
+    "install",
+    "uninstall",
+    "global",
+    "persist",
+    "rename",
+    "password",
+];
+/// `CREATE|DROP|ALTER` followed by one of these reaches beyond the tenant's tables.
+const BODY_OBJECTS: [&str; 7] = [
+    "database",
+    "schema",
+    "user",
+    "role",
+    "server",
+    "tablespace",
+    "logfile",
+];
+const BODY: Refuse = "a statement body that creates or drops databases or users, or changes grants";
+const USER_VAR: Refuse = "a user or system variable (`@x`, `@@x`) in a CREATE statement or body";
+
 pub(super) fn add_name(names: &mut Vec<String>, name: String) {
     if !names.contains(&name) {
         names.push(name);
+    }
+}
+
+/// The database names a scan collects.
+#[derive(Default)]
+pub(super) struct Names {
+    /// Every database the dump names anywhere, in order of first appearance.
+    pub(super) all: Vec<String>,
+    /// The ones `USE` and `CREATE DATABASE` switch to or create: statements that act on that
+    /// database whatever the connection's default is.
+    pub(super) switches: Vec<String>,
+}
+
+impl Names {
+    pub(super) fn switch(&mut self, name: String) {
+        add_name(&mut self.switches, name.clone());
+        add_name(&mut self.all, name);
     }
 }
 
@@ -37,6 +93,8 @@ pub(super) struct Stmt {
     prev_dot: bool,
     in_values: bool,
     any: bool,
+    /// The word right before the current token, when the previous token was a bare word.
+    prev: Option<String>,
 }
 
 /// A literal an `INSERT ... VALUES` row may hold.
@@ -63,6 +121,7 @@ impl Stmt {
             prev_dot: false,
             in_values: false,
             any: false,
+            prev: None,
         }
     }
 
@@ -78,14 +137,14 @@ impl Stmt {
             && self.head.iter().take(40).any(|t| t.is("trigger"))
     }
 
-    fn dot(&mut self, names: &mut Vec<String>) -> Result<(), Refuse> {
+    fn dot(&mut self, names: &mut Names) -> Result<(), Refuse> {
         match std::mem::replace(&mut self.pend, Pend::None) {
             Pend::Str => return Err("a quoted string followed by a dot"),
             Pend::Name {
                 name,
                 bare,
                 after_dot: false,
-            } if !(bare && self.row_alias(&name)) => add_name(names, name),
+            } if !(bare && self.row_alias(&name)) => add_name(&mut names.all, name),
             _ => {}
         }
         self.prev_dot = true;
@@ -111,8 +170,55 @@ impl Stmt {
         self.prev_dot = false;
     }
 
-    pub(super) fn push(&mut self, tok: Tok, names: &mut Vec<String>) -> Result<(), Refuse> {
+    /// Inside a `CREATE` statement, refuses the words in [`BODY_DENIED`] and the pairs in
+    /// [`BODY_OBJECTS`]. A routine, trigger or event body runs later with the tenant's rights, so
+    /// `CREATE EVENT ... DO DROP DATABASE other` must not get through just because it names no dot.
+    fn check_body(&mut self, tok: &Tok) -> Result<(), Refuse> {
+        let prev = self.prev.take();
+        let Tok::Word(w) = tok else { return Ok(()) };
+        let lower = w.to_ascii_lowercase();
+        let database_stmt = self.head.get(1).map_or(
+            self.head.len() == 1 && ["database", "schema"].contains(&lower.as_str()),
+            |t| t.is("database") || t.is("schema"),
+        );
+        if self.head.first().is_some_and(|t| t.is("create")) && !database_stmt {
+            let object = BODY_OBJECTS.contains(&lower.as_str());
+            let verb = prev
+                .as_deref()
+                .is_some_and(|p| matches!(p, "create" | "drop" | "alter" | "rename"));
+            if BODY_DENIED.contains(&lower.as_str()) || (object && verb) {
+                return Err(BODY);
+            }
+        }
+        self.prev = Some(lower);
+        Ok(())
+    }
+
+    /// True when an `@` arriving now is the one in `DEFINER = user@host`: everything before
+    /// `DEFINER` is `CREATE` and its modifiers, so the object kind and its body have not started.
+    fn definer_at(&self) -> bool {
+        let n = self.head.len();
+        if !(4..HEAD_CAP).contains(&n) {
+            return false;
+        }
+        let user = matches!(
+            self.head[n - 1],
+            Tok::Word(_) | Tok::Quoted(_) | Tok::Str { .. }
+        );
+        let mut c = Cur::new(&self.head[..n - 3]);
+        user && self.head[n - 3].is("definer")
+            && self.head[n - 2] == Tok::Punct(b'=')
+            && c.kw("create")
+            && c.modifiers()
+            && c.done()
+    }
+
+    pub(super) fn push(&mut self, tok: Tok, names: &mut Names) -> Result<(), Refuse> {
         self.any = true;
+        let create = self.head.first().is_some_and(|t| t.is("create"));
+        if create && tok == Tok::Punct(b'@') && !self.definer_at() {
+            return Err(USER_VAR);
+        }
         if tok == Tok::Punct(b'.') {
             self.dot(names)?;
         } else {
@@ -123,6 +229,7 @@ impl Stmt {
         {
             return Err("dynamic SQL or server file access");
         }
+        self.check_body(&tok)?;
         if self.in_values && !literal(&tok) {
             return Err("INSERT values that are not plain literals");
         }
@@ -142,7 +249,7 @@ impl Stmt {
     }
 
     /// The statement ended: check its kind against what `mysqldump` writes.
-    pub(super) fn finish(&self, in_block: bool, names: &mut Vec<String>) -> Result<(), Refuse> {
+    pub(super) fn finish(&self, in_block: bool, names: &mut Names) -> Result<(), Refuse> {
         head::check(&self.head, self.overflow, in_block, names)
     }
 }

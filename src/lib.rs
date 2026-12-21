@@ -23,7 +23,7 @@ pub use laravel::{MigrationSetError, ModuleMigrations};
 pub mod plan;
 
 pub mod seeding;
-pub use seeding::{ModuleSeeders, SeedLedger, SeedReport, SeederFn};
+pub use seeding::{ModuleSeeders, SeedLedger, SeedReport, SeedTarget, SeederFn};
 
 pub mod backend;
 pub mod ops;
@@ -35,6 +35,12 @@ mod fake_backend;
 
 #[cfg(feature = "laravel")]
 pub mod commands;
+#[cfg(feature = "mysql")]
+pub mod mysql;
+#[cfg(feature = "postgres")]
+pub mod postgres;
+#[cfg(feature = "sqlite")]
+pub mod sqlite;
 pub use plan::{MigrationStatus, Target, migration_status, modules_to_seed};
 
 #[cfg(feature = "laravel")]
@@ -46,11 +52,14 @@ pub mod provider;
 #[cfg(feature = "laravel")]
 pub use provider::TenancyServiceProvider;
 
+pub mod database;
 pub mod identifiers;
+pub mod lifecycle;
 pub mod logging;
 pub mod scope;
 pub mod secret;
 pub mod tenant;
+pub mod tenant_settings;
 pub use secret::Secret;
 pub use tenant::{DatabaseName, Tenant, TenantDatabase, TenantError, TenantId, TenantStatus};
 
@@ -65,8 +74,8 @@ pub use registry::{LoaderError, RegistryConfig, RegistryError, TenantRegistry};
 
 pub mod resolver;
 pub use resolver::{
-    RequestParts, ResolveError, ResolverKind, TenantKey, TenantResolver, build, build_trusted,
-    tenant_response_headers,
+    OriginResolver, QueryResolver, RequestParts, ResolveError, ResolverKind, TenantKey,
+    TenantResolver, build, build_trusted, tenant_response_headers,
 };
 
 pub mod pool;
@@ -95,6 +104,10 @@ pub mod broadcasting;
 pub mod session;
 
 pub mod site;
+
+pub mod handoff;
+pub mod impersonation;
+pub mod signed;
 
 #[cfg(feature = "laravel")]
 pub use session::TenantSessionGuard;

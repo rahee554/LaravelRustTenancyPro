@@ -22,7 +22,7 @@ fn failure(err: BackupError) -> laravel::Error {
     laravel::Error::msg(err.to_string())
 }
 
-fn settings() -> laravel::Result<BackupSettings> {
+pub(super) fn settings() -> laravel::Result<BackupSettings> {
     let dir = std::env::var("TENANCY_PRO_BACKUP_DIR")
         .ok()
         .filter(|dir| !dir.trim().is_empty())

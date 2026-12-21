@@ -48,6 +48,22 @@ pub enum BackupError {
         /// Scrubbed, truncated stderr.
         stderr: String,
     },
+    /// `USE` or `CREATE DATABASE` in the dump names another database. `--force` cannot allow it.
+    ForeignSwitch {
+        /// The tenant's database.
+        expected: String,
+        /// The other databases (escaped).
+        found: Vec<String>,
+    },
+    /// A statement in the dump names another database in a qualified name (`db.table`). Such a
+    /// statement writes to that database whatever the connection's default is, so `--force`
+    /// cannot allow it: `--force` only relaxes the `-- Database:` header comparison.
+    ForeignReference {
+        /// The tenant's database.
+        expected: String,
+        /// The other databases (escaped).
+        found: Vec<String>,
+    },
     /// The dump names other databases than the tenant's, and `--force` was not given.
     DatabaseMismatch {
         /// The tenant's database.
@@ -91,6 +107,19 @@ impl fmt::Display for BackupError {
             } => {
                 write!(f, "`{program}` failed ({status}): {stderr}")
             }
+            Self::ForeignSwitch { expected, found } => write!(
+                f,
+                "the dump switches to {} but the tenant's database is `{expected}`; \
+                 --force cannot change the target, dump without --databases instead",
+                found.join(", ")
+            ),
+            Self::ForeignReference { expected, found } => write!(
+                f,
+                "the dump names tables in {} but the tenant's database is `{expected}`; \
+                 --force cannot allow names qualified with another database (the scanner also \
+                 reads `table.column` in a view or routine body this way)",
+                found.join(", ")
+            ),
             Self::DatabaseMismatch { expected, found } if found.is_empty() => write!(
                 f,
                 "the dump does not name a database; it is refused for `{expected}` without --force"

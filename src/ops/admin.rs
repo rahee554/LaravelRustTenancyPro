@@ -6,120 +6,23 @@
 //! all checks pass, so a refusal never writes.
 
 mod error;
+mod port;
+mod provision;
+mod status;
 
 pub use error::AdminError;
+pub use port::{NewTenant, TenantAdmin, TenantSummary};
+pub use provision::{CreateStep, create_tenant};
+#[cfg(feature = "laravel")]
+pub use status::set_status;
+pub use status::{
+    CentralTenants, StatusPlan, StoredStatus, parse_status, plan_status_change, transition_for,
+};
 
-use crate::backend::{BackendError, BoxFuture, TenancyBackend};
-use crate::domain::Domain;
+use crate::backend::TenancyBackend;
 use crate::ops::{CheckEntry, check};
 use crate::plan::Target;
-use crate::secret::Secret;
 use crate::tenant::{DatabaseName, TenantId, TenantStatus};
-
-/// A tenant to register. The password is a [`Secret`]: redacted in `Debug`, never printed.
-#[derive(Debug, Clone)]
-pub struct NewTenant {
-    /// Validated id.
-    pub id: TenantId,
-    /// First domain, normalized as in request handling.
-    pub domain: Domain,
-    /// The tenant's own database name. Never the central database.
-    pub database: DatabaseName,
-    /// Database host. `None` means the application's default.
-    pub host: Option<String>,
-    /// Database user. `None` means the application's default.
-    pub username: Option<String>,
-    /// Database password.
-    pub password: Secret,
-}
-
-/// What `tenant:list` and `tenant:show` may reveal. It has no credential field by design.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TenantSummary {
-    /// Tenant id.
-    pub id: TenantId,
-    /// Lifecycle status.
-    pub status: TenantStatus,
-    /// Domains that resolve to this tenant.
-    pub domains: Vec<String>,
-    /// Database host.
-    pub host: String,
-    /// Database name.
-    pub database: DatabaseName,
-}
-
-/// What the admin commands need from the application. Implemented by the application.
-///
-/// # Contract for implementations
-///
-/// The command layer validates first and treats its own checks (duplicate id, domain or database,
-/// central database, active status) as **advisory**: they give a fast, clear refusal but cannot
-/// prevent races between two operators. The store behind this port is the authority.
-///
-/// - **Atomic uniqueness.** The store must enforce uniqueness of tenant id, domain and database
-///   atomically (unique indexes or an equivalent), and report a violation as an error. A check-then-
-///   insert in application code is not enough.
-/// - **Atomic or compensating create.** [`create`](Self::create) must be all-or-nothing, or must
-///   compensate on failure (remove the row it wrote and drop any database it provisioned), so a
-///   failed create never leaves a half-created tenant that makes a retry fail with "already exists".
-///   If a compensation step itself fails, the returned error text must say so and name what is
-///   left behind (for example "the inactive tenant row remains"), never hide it.
-/// - **Drop order: database first, then record.** [`drop_tenant`](Self::drop_tenant) drops the
-///   tenant's database first and removes the tenant record second. A partial failure therefore
-///   always leaves "database gone, record present", which a retry can finish because the command
-///   layer still finds the record. The reverse order would leave an orphan database that no command
-///   can reach. Implementations must not reverse it.
-/// - **Idempotent, safe drop.** `drop_tenant` must be idempotent: when the database is already gone
-///   (a previous attempt failed between the two steps) it must treat that step as done and still
-///   remove the record, succeeding. It must re-check inside its own transaction that the tenant is
-///   not active; the command layer's earlier check can be stale by then. A failure of either step
-///   must be reported in the error text, saying which step failed.
-///
-/// # Operator recovery
-///
-/// - After a failed `tenant:drop`, rerun the same `tenant:drop <id> --confirm=<id>` command. It is
-///   safe to repeat and finishes whatever remains.
-/// - After a failed `tenant:create`, an inactive leftover row (and database) can be removed with
-///   `tenant:drop <id> --confirm=<id>`; then `tenant:create` can be retried. Until then a create
-///   with the same id is refused as a duplicate.
-///
-/// The console prints this guidance after a failed drop or create.
-/// - **No secrets in errors.** Implementations must never put the password or a connection string
-///   into a returned [`BackendError`]; errors reach the console and logs.
-pub trait TenantAdmin: Send + Sync {
-    /// Name of the central database. A tenant database must never equal it.
-    fn central_database(&self) -> &str;
-
-    /// Every tenant.
-    fn list(&self) -> BoxFuture<'_, Result<Vec<TenantSummary>, BackendError>>;
-
-    /// One tenant, or `None` when unknown. Read-only; used for advisory checks.
-    fn find<'a>(
-        &'a self,
-        id: &'a TenantId,
-    ) -> BoxFuture<'a, Result<Option<TenantSummary>, BackendError>>;
-
-    /// Registers the tenant (status `inactive`) and provisions its database.
-    ///
-    /// Must be all-or-nothing, or compensate on failure so no half-created tenant remains. The
-    /// store enforces uniqueness of id, domain and database atomically; the command layer's
-    /// duplicate checks are advisory only. A uniqueness violation is an error. The error must not
-    /// contain the password or a connection string.
-    fn create<'a>(&'a self, tenant: &'a NewTenant) -> BoxFuture<'a, Result<(), BackendError>>;
-
-    /// Drops this tenant's own database, then removes the tenant record, in that order.
-    /// `database` is the tenant's validated database, never the central one.
-    ///
-    /// Must be idempotent: when the database is already gone it must still remove the record and
-    /// succeed. It must re-check inside its own transaction that the tenant is not active, and
-    /// refuse if it is. A failed step is reported in the error text. The error must not contain a
-    /// password or a connection string.
-    fn drop_tenant<'a>(
-        &'a self,
-        id: &'a TenantId,
-        database: &'a DatabaseName,
-    ) -> BoxFuture<'a, Result<(), BackendError>>;
-}
 
 /// Output lines for one tenant. Never contains a credential.
 pub fn summary_lines(s: &TenantSummary) -> Vec<String> {
@@ -147,57 +50,8 @@ pub fn status_name(status: TenantStatus) -> &'static str {
     }
 }
 
-fn is_central(admin: &dyn TenantAdmin, name: &DatabaseName) -> bool {
+pub(super) fn is_central(admin: &dyn TenantAdmin, name: &DatabaseName) -> bool {
     name.as_str().eq_ignore_ascii_case(admin.central_database())
-}
-
-/// `tenant:create`: validates every input, refuses duplicates and the central database, then
-/// registers the tenant. Returns the validated id.
-pub async fn create_tenant(
-    admin: &dyn TenantAdmin,
-    id: &str,
-    domain: &str,
-    database: &str,
-    host: Option<String>,
-    username: Option<String>,
-    password: Secret,
-) -> Result<TenantId, AdminError> {
-    let id = TenantId::new(id)?;
-    let domain = Domain::parse(domain).map_err(AdminError::Domain)?;
-    let database = DatabaseName::new(database)?;
-    if is_central(admin, &database) {
-        return Err(AdminError::DatabaseInUse(database.as_str().to_owned()));
-    }
-    if admin.find(&id).await?.is_some() {
-        return Err(AdminError::Exists(id.to_string()));
-    }
-    for other in admin.list().await? {
-        // Stored domains may not be normalized; compare case-insensitively.
-        if other
-            .domains
-            .iter()
-            .any(|d| d.trim().eq_ignore_ascii_case(domain.as_str()))
-        {
-            return Err(AdminError::DomainTaken(domain.into_string()));
-        }
-        if other
-            .database
-            .as_str()
-            .eq_ignore_ascii_case(database.as_str())
-        {
-            return Err(AdminError::DatabaseInUse(database.as_str().to_owned()));
-        }
-    }
-    let new = NewTenant {
-        id: id.clone(),
-        domain,
-        database,
-        host,
-        username,
-        password,
-    };
-    admin.create(&new).await?;
-    Ok(id)
 }
 
 /// `tenant:list`: every tenant, sorted by id.
@@ -220,6 +74,12 @@ pub async fn show_tenant(admin: &dyn TenantAdmin, id: &str) -> Result<TenantSumm
 ///
 /// Requires `confirm` to equal the tenant id exactly, an existing tenant that is not active, and a
 /// database name that is not the central one.
+///
+/// After a successful drop it sends [`TenantDropped`](crate::lifecycle::TenantDropped) (id and
+/// the status the tenant had when dropped) through `lifecycle::fire` (`laravel` feature only).
+/// It does not touch the request cache: the [`TenantRegistry`](crate::registry::TenantRegistry)
+/// lives in the application's resolution middleware, so the caller must call
+/// `registry().invalidate_tenant(&id)` on it after this returns `Ok`.
 pub async fn drop_tenant(
     admin: &dyn TenantAdmin,
     id: &str,
@@ -242,6 +102,8 @@ pub async fn drop_tenant(
         ));
     }
     admin.drop_tenant(&id, &tenant.database).await?;
+    #[cfg(feature = "laravel")]
+    let _ = crate::lifecycle::fire(crate::lifecycle::TenantDropped::new(&id, tenant.status)).await;
     Ok(id)
 }
 

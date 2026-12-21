@@ -1,18 +1,20 @@
 //! `tenant:backup`: dump one tenant's database, and only that database, to a file.
 //!
 //! The argument list for `mysqldump` is built by a pure function ([`dump_command`]) and run through
-//! a [`ProcessRunner`], so tests use a fake and no shell is involved. The password goes to the tool
-//! in the `MYSQL_PWD` environment variable, wrapped in [`Secret`]; it is never in argv, in the
+//! a [`ProcessRunner`], so tests use a fake and no shell is involved. The password stays a
+//! [`Secret`](crate::secret::Secret) in [`ToolCommand::client_password`] until the runner writes
+//! it to a private option file passed as `--defaults-file` (see `option_file`); it is never in
+//! argv, in the environment (`MYSQL_PWD` is not used: other local processes can read it), in the
 //! dump file, in an error or in a log line.
 
 use std::path::{Component, Path, PathBuf};
 
 use crate::backend::{BackendError, BoxFuture, TenancyBackend};
 use crate::identifiers::validate_identifier;
-use crate::secret::Secret;
 use crate::tenant::{TenantDatabase, TenantId};
 
 mod error;
+mod option_file;
 mod partial;
 mod process;
 mod run;
@@ -60,12 +62,25 @@ fn plain(value: &str, allowed_extra: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || allowed_extra.contains(c))
 }
 
-/// `--no-defaults`, `--host` and `--user`, validated. `--no-defaults` must come first and keeps a
-/// local `my.cnf` from changing the target.
+/// `--host`, `--port`, `--protocol=TCP` and `--user`, validated, and the password checked.
+///
+/// - No `--no-defaults`: the runner puts `--defaults-file=<private option file>` first, which
+///   reads only that file, so a local `my.cnf` cannot change the target either. MySQL ignores
+///   `--defaults-file` after `--no-defaults`, so the two cannot be combined.
+/// - A password the option file cannot hold (a line break or NUL) is refused here, before any
+///   file or process exists.
+/// - The host text is split by [`TenantDatabase::endpoint`] (the crate's one endpoint parser), so
+///   `--host` gets the bare host (an IPv6 literal without brackets) and `--port` the port, 3306
+///   when none is stored. The tools do not read `host:port` from `--host`.
+/// - `--protocol=TCP` stops the client from using a local socket for `localhost`, which would
+///   ignore `--port` and could reach another server.
 pub(crate) fn connection_args(db: &TenantDatabase) -> Result<Vec<String>, BackupError> {
     validate_identifier(db.name.as_str())
         .map_err(|_| BackupError::InvalidConnection("database name"))?;
-    if !plain(&db.host, ".-_:[]") || db.host.starts_with('-') {
+    let (host, port) = db
+        .endpoint()
+        .map_err(|_| BackupError::InvalidConnection("host"))?;
+    if !plain(host, ".-_:") || host.starts_with('-') {
         return Err(BackupError::InvalidConnection("host"));
     }
     if db.username.is_empty()
@@ -76,22 +91,20 @@ pub(crate) fn connection_args(db: &TenantDatabase) -> Result<Vec<String>, Backup
     {
         return Err(BackupError::InvalidConnection("user"));
     }
+    option_file::check_password(&db.password)?;
     Ok(vec![
-        "--no-defaults".to_owned(),
-        format!("--host={}", db.host),
+        format!("--host={host}"),
+        format!("--port={port}"),
+        "--protocol=TCP".to_owned(),
         format!("--user={}", db.username),
     ])
 }
 
-pub(crate) fn password_env(db: &TenantDatabase) -> Vec<(String, Secret)> {
-    if db.password.expose().is_empty() {
-        Vec::new()
-    } else {
-        vec![("MYSQL_PWD".to_owned(), db.password.clone())]
-    }
-}
-
 /// Pure: the `mysqldump` call for one tenant database. Its stdout is wired by the caller.
+///
+/// `--set-gtid-purged=OFF` keeps `SET @@GLOBAL.GTID_PURGED` out of the dump: a restore must not
+/// change server-wide replication state, and on a GTID server that statement fails or rewrites the
+/// target's GTID history.
 pub fn dump_command(
     settings: &BackupSettings,
     db: &TenantDatabase,
@@ -99,6 +112,7 @@ pub fn dump_command(
     let mut args = connection_args(db)?;
     args.extend(
         [
+            "--set-gtid-purged=OFF",
             "--single-transaction",
             "--routines",
             "--triggers",
@@ -112,7 +126,8 @@ pub fn dump_command(
     Ok(ToolCommand {
         program: settings.dump_program.clone(),
         args,
-        env: password_env(db),
+        env: Vec::new(),
+        client_password: Some(db.password.clone()),
     })
 }
 

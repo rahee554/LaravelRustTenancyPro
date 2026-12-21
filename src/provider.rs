@@ -25,7 +25,9 @@ use crate::middleware::{TenantConnection, not_found};
 /// route then runs the resolver step, then [`TenantConnection`], before any other middleware of
 /// its group, so the session is read and saved on the tenant's connection. Without it
 /// ([`new`](Self::new)), both groups answer 404 before any session is read: no request falls back
-/// to the central database.
+/// to the central database. At boot the default connection becomes an unregistered sentinel
+/// unless the central fallback is explicitly allowed ([`crate::database::fail_closed`]), so code
+/// outside a tenant scope fails instead of using the central database.
 #[derive(Clone, Default)]
 pub struct TenancyServiceProvider {
     /// The resolver step followed by `TenantConnection`; `None` refuses both groups.
@@ -91,11 +93,19 @@ impl ServiceProvider for TenancyServiceProvider {
             &app_config.session,
             |warning| laravel::report(laravel::Error::msg(warning)),
         ));
-        if problems.is_empty() {
-            Ok(())
-        } else {
-            Err(laravel::Error::msg(problems.join("; ")))
+        if !problems.is_empty() {
+            return Err(laravel::Error::msg(problems.join("; ")));
         }
+        // Security review M1: outside a tenant scope the default connection is an unregistered
+        // sentinel, so a query that forgot its scope fails instead of reaching the central pool.
+        // Only `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true` keeps the central default, and strict
+        // mode refused that above. The framework's `DatabaseManager` is an instance
+        // (`laravel-rust-0.4.0/src/db/provider.rs:13`), so `db::manager()` finds it during boot.
+        if crate::database::fails_closed(config) {
+            crate::database::fail_closed::install(&laravel::db::manager())
+                .map_err(laravel::Error::msg)?;
+        }
+        Ok(())
     }
 }
 

@@ -144,6 +144,25 @@ impl DatabaseModePolicy {
             default_connection: Some(connection),
         }
     }
+
+    /// Whether the operator enabled default mode (R5).
+    pub fn default_enabled(&self) -> bool {
+        self.default_connection.is_some()
+    }
+
+    /// Checks that a tenant may be created or served in `mode` under this policy. `Dedicated` is
+    /// always allowed; `Default` only when the operator enabled it.
+    ///
+    /// # Errors
+    ///
+    /// [`DatabaseModeError::DefaultModeRefused`] for `Default` while default mode is off.
+    pub fn allows(&self, mode: DatabaseMode) -> Result<(), DatabaseModeError> {
+        match mode {
+            DatabaseMode::Dedicated => Ok(()),
+            DatabaseMode::Default if self.default_enabled() => Ok(()),
+            DatabaseMode::Default => Err(DatabaseModeError::DefaultModeRefused),
+        }
+    }
 }
 
 /// A tenant's stored placement: the mode and, for dedicated, the database settings.

@@ -48,7 +48,9 @@ pub use layer::TenantConnection;
 pub use not_found::not_found;
 pub use not_found::{NOT_FOUND_BODY, NOT_FOUND_CONTENT_TYPE, NOT_FOUND_HEADERS, NOT_FOUND_STATUS};
 #[cfg(feature = "laravel")]
-pub use resolution::{InitializeTenancy, ResolveRequestError, request_parts, resolve_request};
+pub use resolution::{
+    InitializeTenancy, ResolveRequestError, request_parts, resolve_cached, resolve_request,
+};
 pub use routing::{RoutingError, route};
 #[cfg(feature = "laravel")]
 pub use settings::{ConnectionSettings, HostError};

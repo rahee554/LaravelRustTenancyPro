@@ -1,0 +1,523 @@
+# AI agent runbook: TenancyPro in a Laravel Rust app
+
+Follow this file top to bottom. Each step has a command or a code block, and an expected result.
+
+- Crate: `laravel-rust-tenancy-pro` (library `laravel_rust_tenancy_pro`), version `0.1.0` in `Cargo.toml`.
+- Framework: `laravel-rust` `0.4.0` (the crate depends on it; features `database-mysql`).
+- Verified against: crate source `src/` and the framework source in the cargo registry (`laravel-rust-*-0.4.0`), read on 2026-12-20.
+- Not verified: the crate was not compiled in that session (the build drive was full). Every item marked **NOT VERIFIED** must be checked by building and running it.
+- Companion docs: [MIGRATE-EXISTING-APP.md](MIGRATE-EXISTING-APP.md) (existing apps), [AI-GUIDE.md](AI-GUIDE.md) (rules), [ISOLATION.md](ISOLATION.md) (tenant code rules).
+
+Placeholders in angle brackets, for example `<CRATE_PATH>`, must be replaced. Nothing else is a placeholder.
+
+---
+
+## 0. Decision tree
+
+```
+Does the app already have a database with data?
+├── No  -> Path A: new app (about 60 seconds). Go to step 1.
+└── Yes -> Path B: existing app. Read MIGRATE-EXISTING-APP.md first,
+           then run steps 1 to 9 here.
+
+Where does each tenant's data live?
+├── Its own database (default)           -> dedicated mode. Steps below use this.
+└── One shared database, rows per tenant -> default mode. Read MIGRATE-EXISTING-APP.md
+                                            section 5. Every tenant query must filter
+                                            by tenant id (TenantScope gives no SQL).
+```
+
+## 1. Prerequisites
+
+```shell
+rustc --version
+cargo --version
+```
+
+Expected: `rustc` 1.99 or later (`rust-version = "1.99"` in the crate's `Cargo.toml`), edition 2024.
+
+Database server: MySQL or MariaDB (the framework accepts the `mysql://` and `mariadb` URL schemes, `laravel-rust-core-0.4.0/src/config/database.rs:168`).
+
+Database account rules:
+- The central connection needs to read and write the central tables.
+- Dedicated tenants need a connection with `CREATE DATABASE` (it is the admin connection; `MysqlSettings::admin_connection`, default = central connection). `CREATE USER` and `GRANT` are needed only if per-tenant users are enabled.
+
+Crate location: `<CRATE_PATH>` is the directory that contains this crate's `Cargo.toml`.
+
+## 2. Cargo.toml
+
+Add both dependencies. Use `path` (the crate is not on crates.io as of this writing).
+
+```toml
+[dependencies]
+laravel-rust = { version = "0.4.0", default-features = false, features = ["database-mysql"] }
+laravel-rust-tenancy-pro = { path = "<CRATE_PATH>", features = ["mysql"] }
+```
+
+Feature meanings (`Cargo.toml` of the crate):
+- `laravel` enables the framework integration and `laravel-rust/database-mysql`.
+- `mysql` enables `laravel` plus the MySQL backend (`src/mysql/`).
+- `redis` is for the crate's tests only. Do not enable it for an app.
+
+Verify:
+
+```shell
+cargo check
+```
+
+Expected: the last line is `Finished` (standard cargo output). **NOT VERIFIED** for this crate in the current environment.
+
+## 3. Environment variables
+
+Put these in `.env` at the application root. Use real values for the placeholders. Never commit the file.
+
+```dotenv
+# Framework database. DB_CONNECTION names the central connection. Use the same name in step 6.
+DB_CONNECTION=mysql
+DATABASE_URL=mysql://CENTRAL_USER:CENTRAL_PASSWORD@127.0.0.1:3306/CENTRAL_DATABASE
+
+# Required. Strict mode refuses the cookie driver (src/session/check.rs).
+SESSION_DRIVER=database
+# Leave these unset: SESSION_CONNECTION, SESSION_TABLE with a schema prefix, SESSION_DOMAIN.
+
+# TenancyPro. Values shown are the defaults from src/config.rs.
+TENANCY_PRO_STRICT_MODE=true
+TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=false
+TENANCY_PRO_POOL_MAX_CONNECTIONS=3
+TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS=300
+TENANCY_PRO_MAX_ACTIVE_POOLS=100
+TENANCY_PRO_POOL_IDLE_TIMEOUT=300
+TENANCY_PRO_POOL_ACQUIRE_TIMEOUT=10
+
+# Only for tenant:backup and tenant:restore (required there, src/commands/backup.rs).
+TENANCY_PRO_BACKUP_DIR=/absolute/path/to/tenant-backups
+# Optional overrides for the dump and client programs (src/commands/backup.rs).
+# TENANCY_PRO_MYSQLDUMP=mysqldump
+# TENANCY_PRO_MYSQL=mysql
+```
+
+App-defined variables used by step 6. The crate reads none of them:
+
+```dotenv
+CENTRAL_DB_NAME=CENTRAL_DATABASE
+CENTRAL_DOMAIN=central.example.test
+TENANT_DB_HOST=127.0.0.1:3306
+TENANT_DB_USERNAME=TENANT_SERVER_USER
+TENANT_DB_PASSWORD=TENANT_SERVER_PASSWORD
+```
+
+Rules:
+- `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true` is refused while `TENANCY_PRO_STRICT_MODE=true`. Boot fails.
+- `TENANCY_PRO_DB_PREFIX` is validated but no code applies it to a name. Do not rely on it.
+- `TENANCY_PRO_RESOLVER` is not read at runtime. The resolver is chosen in code (step 6). Do not set it.
+- The cache variables `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL` and `TENANCY_PRO_CACHE_MAX_ENTRIES` are not read by any request path (`TenantRegistry` is not constructed outside tests). Do not rely on them.
+- `TENANCY_PRO_ENABLED` is defined but not read by any code. Do not rely on it.
+
+Check (boot fails with a message when a value is invalid):
+
+```shell
+cargo run -- migrate
+```
+
+Expected: the framework runs the central migrations. The crate's central migrations are registered by the provider in step 4 (`src/migrations.rs`). Their names include `create_tenants_table` and `create_domains_table` (`src/migrations.rs` test). **NOT VERIFIED** end to end.
+
+## 4. Register the provider (new app, minimal)
+
+`src/main.rs`:
+
+```rust
+use std::process::ExitCode;
+
+use laravel::Application;
+use laravel_rust_tenancy_pro::TenancyServiceProvider;
+
+fn main() -> ExitCode {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(TenancyServiceProvider::new());
+        })
+        .run()
+}
+```
+
+This is the same shape as `examples/basic/src/main.rs`. `TenancyServiceProvider::new()` does configuration, commands and boot checks only. Every `web` and `api` route answers 404 until step 6 adds `with_http`. That is correct by design (`src/provider.rs`).
+
+What the provider does (verified in `src/provider.rs`):
+- `config` discovers the `TenancyConfig` section from `TENANCY_PRO_*`.
+- `register` adds central migrations, the commands (`tenant:migrate`, `tenancy:check`, `tenant:seed`, and the admin, backup and delete commands), and the `web`/`api` middleware groups.
+- `boot` refuses to start on invalid configuration, and refuses session settings that are unsafe in strict mode.
+
+## 5. Central and tenant migrations are separate
+
+| Registry | Runs on | Who adds it | Command |
+|---|---|---|---|
+| Central (`app.migrations()`) | central database only | the provider adds the crate's central schema; the app adds its own central tables | `cargo run -- migrate` |
+| Tenant (`ModuleMigrations`) | each tenant database, only for its enabled modules | the app, step 6 | `cargo run -- tenant:migrate --domain=<host>` |
+
+Rules:
+- Never add a tenant table migration to `app.migrations()`. The framework's `migrate` runs every migration in the set it is given, so a tenant table would be created on the central database (`laravel-rust-0.4.0/docs/migrations.md`, "Running migrations").
+- The crate's central tables are `tenants`, `domains`, `tenant_seed_ledger`, `tenant_modules`, and the database-settings columns on `tenants` (`database_mode`, `db_host`, `db_port`, `db_username`, `db_password`, `provisioning`) (`src/database/migrations/`).
+
+## 6. Wire the tenancy services (dedicated mode)
+
+Create `src/tenancy.rs`. It is the only place that builds the tenancy stack.
+
+Migration folders the app must create, one per module:
+- `src/tenant_migrations/core/`: the core tenant tables. `CORE` is always included in every tenant (`ModuleCatalog::new` adds it, `src/modules.rs`).
+- `src/tenant_migrations/inventory/`: one folder per module key.
+
+```rust
+// src/tenancy.rs
+use std::error::Error;
+use std::sync::Arc;
+
+use laravel::config::Env;
+use laravel::container::Registrar;
+use laravel::routing::Router;
+use laravel_rust_tenancy_pro::config::TenancyConfig;
+use laravel_rust_tenancy_pro::middleware::InitializeTenancy;
+use laravel_rust_tenancy_pro::mysql::{
+    MysqlBackend, MysqlSeedLedger, MysqlSettings, MysqlTenantAdmin, MysqlTenantConnections,
+    MysqlTenantLoader, ServerDefaults,
+};
+use laravel_rust_tenancy_pro::ops::admin::TenantAdmin;
+use laravel_rust_tenancy_pro::ops::backup::TenantConnections;
+use laravel_rust_tenancy_pro::queue::TenantLoader;
+use laravel_rust_tenancy_pro::resolver::{ResolverKind, build};
+use laravel_rust_tenancy_pro::routes::{central_only, tenant_only};
+use laravel_rust_tenancy_pro::seeding::{ModuleSeeders, SeedLedger};
+use laravel_rust_tenancy_pro::{
+    CORE, CentralDomains, ConnectionSettings, ModuleCatalog, ModuleMigrations, ModuleSpec, Secret,
+    TenancyBackend, TenancyServiceProvider, TenantConnection,
+};
+
+laravel::db::migrations!(pub fn core_migrations = "src/tenant_migrations/core");
+laravel::db::migrations!(pub fn inventory_migrations = "src/tenant_migrations/inventory");
+
+const TENANT_HEADER: &str = "X-Tenant";
+
+#[derive(Clone)]
+pub struct Wiring {
+    backend: Arc<MysqlBackend>,
+    loader: Arc<MysqlTenantLoader>,
+    admin: Arc<MysqlTenantAdmin>,
+    connections: Arc<MysqlTenantConnections>,
+    ledger: Arc<MysqlSeedLedger>,
+    seeders: ModuleSeeders,
+    tenancy: TenantConnection,
+    central_domains: Vec<String>,
+}
+
+impl Wiring {
+    pub fn from_env(env: &Env) -> Result<Self, Box<dyn Error>> {
+        let config = TenancyConfig::from_env(env);
+        let problems = config.problems();
+        if !problems.is_empty() {
+            return Err(problems.join("; ").into());
+        }
+
+        let central_connection = env
+            .get::<String>("DB_CONNECTION")
+            .unwrap_or_else(|| "mysql".to_owned());
+        let central_database = env
+            .get::<String>("CENTRAL_DB_NAME")
+            .ok_or("CENTRAL_DB_NAME is not set")?;
+        let server = ServerDefaults {
+            host: env.get::<String>("TENANT_DB_HOST").ok_or("TENANT_DB_HOST is not set")?,
+            username: env.get::<String>("TENANT_DB_USERNAME").ok_or("TENANT_DB_USERNAME is not set")?,
+            password: Secret::new(env.get::<String>("TENANT_DB_PASSWORD").ok_or("TENANT_DB_PASSWORD is not set")?),
+        };
+        let settings = Arc::new(MysqlSettings::new(
+            central_connection,
+            central_database,
+            server,
+            ConnectionSettings::from_config(&config),
+        )?);
+
+        let catalog = Arc::new(ModuleCatalog::new([ModuleSpec::new("inventory")?])?);
+        let modules = Arc::new(
+            ModuleMigrations::new()
+                .register(CORE, core_migrations)
+                .register("inventory", inventory_migrations),
+        );
+        let seeders = ModuleSeeders::new();
+
+        let backend = Arc::new(MysqlBackend::new(
+            settings.clone(),
+            catalog,
+            modules,
+            Arc::new(seeders.clone()),
+        ));
+
+        Ok(Self {
+            admin: Arc::new(MysqlTenantAdmin::new(settings.clone(), backend.clone())),
+            loader: Arc::new(MysqlTenantLoader::new(settings.clone())),
+            connections: Arc::new(MysqlTenantConnections::new(settings.clone())),
+            ledger: Arc::new(MysqlSeedLedger::new(settings)),
+            backend,
+            seeders,
+            tenancy: TenantConnection::from_config(&config)?,
+            central_domains: env.get::<String>("CENTRAL_DOMAIN").into_iter().collect(),
+        })
+    }
+
+    /// The provider with HTTP tenancy. The resolver is `domain` (host based).
+    pub fn provider(&self) -> TenancyServiceProvider {
+        let kind: ResolverKind = "domain".parse().expect("domain is a valid resolver");
+        let resolver = InitializeTenancy::new(
+            build(kind, TENANT_HEADER),
+            self.backend.clone(),
+            self.loader.clone(),
+            TENANT_HEADER,
+        );
+        TenancyServiceProvider::new().with_http(resolver, self.tenancy.clone())
+    }
+
+    /// Ports the commands and the request path read from the container.
+    pub fn register(&self, app: &mut Registrar) {
+        app.instance_as::<dyn TenancyBackend>(self.backend.clone());
+        app.instance_as::<dyn TenantAdmin>(self.admin.clone());
+        app.instance_as::<dyn TenantConnections>(self.connections.clone());
+        app.instance_as::<dyn SeedLedger>(self.ledger.clone());
+        // `tenant:seed` loads the tenant (status, database) through the same loader as requests.
+        app.instance_as::<dyn TenantLoader>(self.loader.clone());
+        app.instance(self.seeders.clone());
+    }
+
+    fn central(domains: &[String]) -> CentralDomains {
+        CentralDomains::parse(domains).expect("CENTRAL_DOMAIN is a valid host")
+    }
+
+    /// Tenant routes, registered inside the provider's `web` group.
+    pub fn web_routes(&self) -> impl FnOnce(&mut Router) + 'static {
+        let tenancy = self.tenancy.clone();
+        let domains = self.central_domains.clone();
+        move |router: &mut Router| {
+            tenant_only(router, &Self::central(&domains), &tenancy, |r| {
+                r.get("/orders", async || "tenant orders");
+            });
+        }
+    }
+
+    /// Central-only routes, registered without tenancy middleware.
+    pub fn central_routes(&self) -> impl FnOnce(&mut Router) + 'static {
+        let domains = self.central_domains.clone();
+        move |router: &mut Router| {
+            central_only(router, &Self::central(&domains), |r| {
+                r.get("/central/health", async || "central ok");
+            })
+            .expect("at least one central domain is configured");
+        }
+    }
+}
+```
+
+Then `src/main.rs`:
+
+```rust
+mod tenancy;
+
+use std::process::ExitCode;
+
+use laravel::Application;
+use laravel::config::Env;
+
+fn main() -> ExitCode {
+    let wiring = match tenancy::Wiring::from_env(&Env::from_process()) {
+        Ok(wiring) => wiring,
+        Err(err) => {
+            eprintln!("tenancy configuration: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let (http, services, routes) = (wiring.clone(), wiring.clone(), wiring);
+    Application::configure()
+        .with_providers(move |providers| {
+            providers.add(http.provider());
+        })
+        .with_services(move |app| services.register(app))
+        .with_routing(move |routing, _config| {
+            routing.web(routes.web_routes());
+            routing.routes(routes.central_routes());
+        })
+        .run()
+}
+```
+
+Verified facts behind this code:
+- `Env::from_process()` reads `.env` too (`laravel-rust-core-0.4.0/src/config/env.rs:67`).
+- `TenancyConfig::from_env(&Env)` is generated by the `Section` derive as `pub fn` (`laravel-rust-macros-0.4.0/src/section.rs:51`).
+- `with_providers` runs its closure immediately. `with_services` runs after every provider has registered (`laravel-rust-0.4.0/src/foundation/mod.rs`). `with_routing` gets the final configuration.
+- `Routing::web` and `Routing::routes` take `FnOnce(&mut Router) + 'static` (`laravel-rust-http-0.4.0/src/routing/files.rs:26,39`).
+- `InitializeTenancy` is a `Middleware`, so the blanket `IntoMiddleware` impl applies (`laravel-rust-http-0.4.0/src/http/middleware/pipeline.rs:828`).
+- `Registrar::instance_as` (`laravel-rust-0.4.0/src/container/registrar.rs:550`) and the registration pattern are the ones the crate's own command tests use (`src/commands.rs`, tests).
+
+**NOT VERIFIED**: this file is assembled from verified signatures but was not compiled. Known risks:
+- `laravel::db::migrations!` with a path under the app crate (the crate uses the same macro form, `src/mysql/schema.rs:10`). Confirm the path resolves relative to the app's manifest.
+- `ModuleSeeders` must be `Clone` (the crate's test clones it). Confirm.
+- `Routing` and `Router` closure types (`r.get(...)` returns a value that the example ignores).
+- The app-defined env names in step 3 must match the code.
+
+## 7. Verify the wiring
+
+```shell
+cargo run -- tenancy:check
+```
+
+Expected: exit 0. It reports the central database, and each tenant if any exist. Without a registered `TenancyBackend` the command fails with the container's error and writes nothing (`src/commands.rs` doc). **NOT VERIFIED** for exact output.
+
+```shell
+cargo run -- route:list
+```
+
+Expected: the routes include `/orders` under the tenant group and `/central/health`. **NOT VERIFIED.** Note: `route:list` is the framework's command name shown in `laravel-rust-0.4.0/docs/development.md`.
+
+## 8. Create the first tenant
+
+Create the password file outside the repository, with no trailing newline (write it with `printf`). Delete it after step 8.
+
+```shell
+printf '%s' 'TENANT_DB_PASSWORD_VALUE' > /absolute/path/to/acme.pass
+cargo run -- tenant:create acme --domain=acme.example.test --database=tenant_acme --username=acme_app --password-file=/absolute/path/to/acme.pass
+rm /absolute/path/to/acme.pass
+```
+
+Flags (verified in `src/commands/tenant_admin.rs`):
+- `id` (positional): lowercase letters, digits, `_` and `-`.
+- `--domain`: the first domain, normalized as in request handling.
+- `--database`: the tenant's own database name. It must not be the central database.
+- `--host`, `--username`: optional. They default to the application's server (`TENANT_DB_*` in step 6).
+- `--password-file`: optional. Required with `--username`, refused without it. The password stays out of argv and shell history. With neither flag the default (or a generated limited) database user applies.
+
+Expected: exit 0. The tenant row is created with status `inactive`, and its database is created (ADR-0008 order). The crate leaves the tenant `inactive` (`src/ops/admin.rs`, `reserve` and `finish` steps).
+
+The tenant is not servable until it is `active`. There is no command to activate it. Run this SQL on the central database:
+
+```sql
+UPDATE tenants SET status = 'active' WHERE id = 'acme';
+```
+
+The enum values are `active`, `inactive`, `suspended`, `blocked` (`src/database/migrations/2026_01_01_000001_create_tenants_table.rs`). Only `active` is servable (`src/tenant.rs`, `is_servable`).
+
+## 9. Enable modules, seed, migrate
+
+Modules are stored in `tenant_modules`. Core is implicit and is never stored. **There is no command or API that writes this table** (verified: only reads in `src/mysql/targets.rs`). Insert the rows with SQL on the central database:
+
+```sql
+INSERT INTO tenant_modules (tenant_id, module_key, enabled_at, enabled_by)
+VALUES ('acme', 'inventory', NOW(), 'setup');
+```
+
+Migrate the tenant, first as a dry run:
+
+```shell
+cargo run -- tenant:migrate --domain=acme.example.test --dry-run
+cargo run -- tenant:migrate --domain=acme.example.test
+```
+
+Expected: the dry run lists the pending migrations of `core` and `inventory` and writes nothing. The real run applies them and records each name on the tenant's `migrations` table. A failed migration stops the run. The earlier names stay applied (`src/backend.rs`, `apply_migrations` contract). **NOT VERIFIED** for exact output.
+
+Seed (only for a module that has a seeder registered in `ModuleSeeders`, that the tenant has enabled, for an `active` tenant):
+
+```shell
+cargo run -- tenant:seed --domain=acme.example.test --module=inventory
+```
+
+Expected: `Seeded: inventory` the first time, then `Already seeded: inventory` (`src/commands/tenant_seed/tests.rs`). Each seeder receives a `SeedTarget` and runs with the tenant's connection `tenant:<id>` as its default connection; query `db::connection(target.connection())` to be explicit. An inactive tenant, a module that is not enabled and a module without a seeder are refused before anything runs.
+
+Check status:
+
+```shell
+cargo run -- tenancy:check --domain=acme.example.test
+cargo run -- tenant:migrate-status acme
+```
+
+Expected: no pending migrations once the migrate step completed. **NOT VERIFIED** for exact output.
+
+## 10. Verify a tenant request
+
+Start the server (the port is whatever the framework prints), then:
+
+```shell
+curl -i -H "Host: acme.example.test" http://127.0.0.1:PORT/orders
+curl -i -H "Host: unknown.example.test" http://127.0.0.1:PORT/orders
+```
+
+Expected:
+- First request: `HTTP/1.1 200` with body `tenant orders`, when the tenant is active and its modules are migrated.
+- Second request: `404` with the crate's canonical not-found response. An unknown host, an inactive tenant and a missing tenant context all look the same (`src/middleware/resolution.rs`).
+
+**NOT VERIFIED.**
+
+## 11. Ports the app must provide, or the crate's MySQL backend
+
+The MySQL backend (feature `mysql`) implements all of these. Step 6 registers them:
+
+| Port | Trait | Implementation | Used by |
+|---|---|---|---|
+| `TenancyBackend` | `src/backend.rs` | `MysqlBackend` | `tenant:migrate`, `tenancy:check`, request resolution |
+| `TenantLoader` | `src/queue/worker/runtime.rs` | `MysqlTenantLoader` | request resolution, queue jobs, `tenant:seed` |
+| `TenantAdmin` | `src/ops/admin.rs` | `MysqlTenantAdmin` | `tenant:create`, `tenant:list`, `tenant:show`, `tenant:drop` |
+| `TenantConnections` | `src/ops/backup.rs` | `MysqlTenantConnections` | `tenant:backup`, `tenant:restore` |
+| `SeedLedger` | `src/seeding.rs` | `MysqlSeedLedger` | `tenant:seed` |
+
+If you do not use the MySQL backend, implement `TenancyBackend` (six methods, `src/backend.rs`). Its `apply_migrations` must take a per-target lock and skip names already recorded. Register it with `app.instance_as::<dyn TenancyBackend>(...)`.
+
+Job runtime (not wired by the provider):
+- `TenantJobRuntime::new(loader, pools, settings)` (`src/queue/worker/runtime.rs:57`). Pass `tenancy.pools().clone()` (the `TenantConnection` budget) and `ConnectionSettings::from_config(&config)`.
+- Attaching it to the framework's queue worker was **NOT VERIFIED**. Treat it as app work.
+
+Mail, storage, cache and broadcasting: the crate has helpers (`src/mail.rs`, `src/storage.rs`, `src/cache.rs`, `src/broadcasting.rs`). The provider does not wire them. Read [ISOLATION.md](ISOLATION.md) and the relevant ADR before use. Per-tenant mail transport needs a framework feature that is not built (see [ROADMAP.md](ROADMAP.md)).
+
+## 12. Tenant routes: groups
+
+| Group | Helper | Registered in | Runs tenancy |
+|---|---|---|---|
+| tenant-only | `tenant_only(router, &central, &tenant_connection, |r| {...})` | `routing.web(...)` or `routing.api(...)` | yes (already leased by the provider) |
+| central-only | `central_only(router, &central, |r| {...})` (returns `Result`) | `routing.routes(...)` | no. Answers 404 on tenant hosts |
+| universal, no data | `universal_no_data(router, &marker, |r| {...})` | `routing.routes(...)` | no. No tenant or central data may be used |
+| universal, host split | `universal_split(router, &marker, &central, &tenant_connection, central_fn, tenant_fn)` | `routing.routes(...)` | yes, only on tenant hosts |
+
+`universal_*` need `UniversalMarker::new(UniversalRule::NoData | HostSplit, "reason")` (`src/routes/marker.rs`). Import them from `laravel_rust_tenancy_pro::routes` and `laravel_rust_tenancy_pro::UniversalRule`.
+
+Never register a tenant route outside `tenant_only` or a `HostSplit` universal group.
+
+## 13. Troubleshooting
+
+| Symptom | Cause (from source) | Fix |
+|---|---|---|
+| Boot fails: `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true is refused while TENANCY_PRO_STRICT_MODE=true` | `src/config.rs` `problems()` | Set `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=false`. Fallback is not supported. |
+| Boot fails: `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS must be at least TENANCY_PRO_POOL_MAX_CONNECTIONS` | `src/config.rs` | Raise the total or lower the per-pool value. |
+| Boot fails: `TENANCY_PRO_DB_PREFIX must be at most 32 characters ...` | `src/config.rs` | Use `[A-Za-z0-9_]`, at most 32 characters, not a system schema name. |
+| Boot fails: `SESSION_DRIVER=cookie ... cannot be revoked` | `src/session/check.rs` | Set `SESSION_DRIVER=database`. |
+| Boot fails: `SESSION_CONNECTION is set` / `SESSION_DOMAIN is set` / `SESSION_TABLE names a schema` | `src/session/check.rs` | Unset that variable, or use an unqualified table name. |
+| Every tenant route returns 404 | Provider has no `with_http` (step 4), or the host is not a tenant, or the tenant is not `active` | Use step 6. Check `tenants.domain` and `tenants.status`. |
+| Setting `TENANCY_PRO_RESOLVER` changes nothing | Not read at runtime (`src/resolver.rs`) | Choose the resolver in code with `resolver::build`. |
+| Setting `TENANCY_PRO_CACHE_TTL` (or the other cache variables) changes nothing | Not read by any request path | No workaround in this version. |
+| Setting `TENANCY_PRO_ENABLED=false` does not disable tenant routes | Not read by code | Remove the tenant group from routing, or do not call `with_http`. |
+| `tenant:create` refuses: `refusing: the database host is invalid` | `--host` is not `host[:port]` | Fix the host. |
+| `tenant:create` refuses: `--username needs --password-file` or `--password-file is only used with --username` | `--username` without `--password-file`, or the reverse | Pass both or neither. |
+| `tenant:create` refuses with a policy message | `new_tenant_mode` not allowed by policy (`MysqlSettings::with_modes`) | Default mode is off unless configured. See MIGRATE-EXISTING-APP.md. |
+| A command fails with the container's error and writes nothing | `TenancyBackend` or `TenantAdmin` not registered | Complete step 6 `register`. |
+| `module X is enabled but has no migrations registered` | Module key in `tenant_modules` has no `ModuleMigrations` entry | Register the module in `ModuleMigrations` (step 6). |
+| `tenant:seed`: `no tenant owns the domain` | Domain not in `domains` | Insert the domain row, or use the correct host. |
+| `tenant:drop` refuses: `tenant ... is active; suspend, block or deactivate it first` | Drop needs a non-active tenant | `UPDATE tenants SET status = 'suspended' WHERE id = '...'`, then drop. |
+| `tenant:backup` fails: `TENANCY_PRO_BACKUP_DIR is not set` | Missing variable | Set it (step 3). |
+| Migration stops partway | A migration failed. Earlier names stay applied | Fix the migration, run `tenant:migrate` again. |
+| Tenant requests refused under load | The pool budget is exhausted (`src/middleware/layer.rs` refuses the request). Limits: `TENANCY_PRO_MAX_ACTIVE_POOLS`, `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS`, `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT` | Raise the limits within the server's connection capacity; see `src/pool/limits.rs`. |
+| Tenant rows visible to other tenants (default mode) | Queries not filtered by tenant id. `TenantScope` is a marker, not a query filter | Add `WHERE tenant_id = ?` to every default-mode query. |
+
+## 14. Final checklist
+
+- [ ] `cargo check` finishes (dependencies resolve, `mysql` feature on).
+- [ ] `.env` has `DB_CONNECTION`, `DATABASE_URL`, `SESSION_DRIVER=database`, `TENANCY_PRO_*` (step 3). No secret is committed.
+- [ ] `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` is `false` (or unset).
+- [ ] Central migrations ran: `cargo run -- migrate`.
+- [ ] Tenant migration folders exist and `CORE` is registered in `ModuleMigrations`.
+- [ ] `TenancyServiceProvider::new().with_http(...)` is registered (step 6).
+- [ ] No tenant migration is in `app.migrations()`.
+- [ ] `tenancy:check` exits 0.
+- [ ] One tenant is created, `active`, with its modules inserted and migrated.
+- [ ] A request with that tenant's host returns 200 and an unknown host returns 404.
+- [ ] No password appears in logs, `Debug` output or a committed file. The password file was deleted.
+- [ ] `cargo fmt --all -- --check`, `cargo clippy --all-targets --features mysql -- -D warnings` and `cargo test --features mysql` were run in the crate, and the real output was recorded (the MySQL integration tests need a server; see README).

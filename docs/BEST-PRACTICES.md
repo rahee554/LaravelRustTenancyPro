@@ -20,16 +20,16 @@ References are `file:line` and were read for this document. Framework paths are 
   checked-out connections until they return. Leave headroom on the server. D-013, "Consequence".
 - A lease covers only the handler future. Do not use a tenant connection from `tokio::spawn` or from a
   response body read after the handler returns. D-013, "Consequence".
-- Boot refuses bad values: zero per pool, total below one pool, zero active pools. `src/config.rs:70-80`.
+- Boot refuses bad values: zero per pool, total below one pool, zero active pools. `src/config.rs:70-83`.
   `PoolLimits::new` applies the same checks when limits are built by hand (`src/pool/limits.rs:42-52`).
 - Set `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT` (default 10 s) and `TENANCY_PRO_POOL_IDLE_TIMEOUT` (default 300 s)
-  to match your traffic. `src/config.rs:41,45`.
+  to match your traffic. `src/config.rs:42,46`.
 
 ## 2. Keep tenant identification fail-closed
 
 - A request with no tenant context gets `RoutingError::MissingTenant`, which the middleware answers with 404.
   `route` takes the context as an `Option` and has no central-connection branch, so there is nothing to fall
-  back to. `src/middleware/routing.rs:53-58`, status mapping at `:43`.
+  back to. `src/middleware/routing.rs:58`, status mapping at `:43`.
 - A tenant whose status is not servable is refused with 404 as well. `src/middleware/routing.rs:59-61`.
 - `TENANCY_PRO_STRICT_MODE` defaults to true. `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` defaults to false, and
   boot validation refuses `ALLOW_CENTRAL_FALLBACK=true` while strict mode is on. `src/config.rs:17-22`,
@@ -41,7 +41,7 @@ References are `file:line` and were read for this document. Framework paths are 
   in `src/resolver.rs`). Use the header strategy only behind a proxy that strips the header from client
   requests.
 - Unknown hosts are remembered for `TENANCY_PRO_NEGATIVE_CACHE_TTL` (default 60 s) so they do not hit the
-  database on every request. `src/config.rs:52-54`.
+  database on every request. `src/config.rs:53-54`.
 
 ## 3. Wrap credentials in `Secret`
 
@@ -62,7 +62,7 @@ References are `file:line` and were read for this document. Framework paths are 
 - The central set is registered by `register` in `src/migrations.rs:11-13`, from the framework's
   `laravel::db::migrations!` macro (`src/migrations.rs:8`). Add central migrations to that set, not to a
   tenant module.
-- Tenant migrations come from `ModuleMigrations`, exported behind the `laravel` feature. `src/lib.rs:20-21`.
+- Tenant migrations come from `ModuleMigrations`, exported behind the `laravel` feature. `src/lib.rs:19-21`.
 - Disabling a module hides it and leaves its tables. D-003 and the consequence note in `plan/DECISIONS.md`.
 
 ## 5. Respect the `laravel` feature boundary
@@ -70,9 +70,9 @@ References are `file:line` and were read for this document. Framework paths are 
 - The core (domain, modules, tenant, secret, resolver, registry, pool, plan, ops) builds without the framework.
   The crate forbids unsafe code at `src/lib.rs:6`.
 - Framework code sits behind `#[cfg(feature = "laravel")]`: the `laravel` module and `ModuleMigrations`
-  (`src/lib.rs:18-21`), `commands` (`:33-34`), `config`, `migrations`, `provider` and `TenancyServiceProvider`
-  (`:37-44`).
-- `laravel` enables `laravel-rust` with `database-mysql`, and `mysql` implies `laravel`. `Cargo.toml:16-21`.
+  (`src/lib.rs:18-21`), `commands` (`:36-37`), `config`, `migrations`, `provider` and `TenancyServiceProvider`
+  (`:40-47`).
+- `laravel` enables `laravel-rust` with `database-mysql`, and `mysql` implies `laravel`. `Cargo.toml:27-33` (a `redis` feature also exists, for the tests).
 - Put new framework code behind the gate and keep it out of the core. Verify both builds:
   `cargo test` and `cargo test --features mysql`.
 - `PoolLimits::from_config` shows the pattern: the core type stays free of the framework and a gated

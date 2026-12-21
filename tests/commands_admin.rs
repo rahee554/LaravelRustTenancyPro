@@ -165,29 +165,35 @@ async fn migrate_status_is_read_only_and_refuses_unknown_tenant() {
 }
 
 #[laravel::test]
-async fn create_needs_a_password_file_and_never_prints_the_password() {
+async fn create_needs_a_password_file_with_a_username_and_never_prints_the_password() {
     let admin = fake();
     let app = app(Some(admin.clone()));
     let file = std::env::temp_dir().join(format!("af-cmd001-{}.pw", std::process::id()));
     std::fs::write(&file, "s3cret-pw\n").unwrap();
     let f = file.display().to_string().replace('\\', "/");
     let base = "tenant:create acme --domain=ACME.example.com --database=tenant_acme";
-    app.command(base).await.assert_failed();
-    app.command(&format!("{base} --password-file={f}.missing"))
+    app.command(&format!("{base} --username=ops_user"))
         .await
         .assert_failed();
     app.command(&format!(
-        "tenant:create a --domain=z.example.com --database=tenant_z --password-file={f}"
+        "{base} --username=ops_user --password-file={f}.missing"
     ))
     .await
     .assert_failed();
     app.command(&format!(
-        "tenant:create b --domain=z.example.com --database={CENTRAL} --password-file={f}"
+        "tenant:create a --domain=z.example.com --database=tenant_z --username=ops_user --password-file={f}"
+    ))
+    .await
+    .assert_failed();
+    app.command(&format!(
+        "tenant:create b --domain=z.example.com --database={CENTRAL} --username=ops_user --password-file={f}"
     ))
     .await
     .assert_failed();
     assert_eq!(admin.writes(), 0);
-    let out = app.command(&format!("{base} --password-file={f}")).await;
+    let out = app
+        .command(&format!("{base} --username=ops_user --password-file={f}"))
+        .await;
     out.assert_successful()
         .assert_output_contains("Created tenant: acme")
         .assert_output_missing("s3cret-pw");
@@ -196,84 +202,78 @@ async fn create_needs_a_password_file_and_never_prints_the_password() {
 }
 
 #[laravel::test]
-async fn create_failing_after_side_effect_exits_nonzero_without_the_password() {
-    let admin = Arc::new(FakeAdmin::default().failing_create_after_row());
+async fn create_failing_at_a_step_rolls_back_exits_nonzero_and_retries_cleanly() {
+    let admin = Arc::new(FakeAdmin::default().failing_at("migrate"));
     let app = app(Some(admin.clone()));
     let file = std::env::temp_dir().join(format!("af-cmd001-fail-{}.pw", std::process::id()));
     std::fs::write(&file, "s3cret-pw\n").unwrap();
     let f = file.display().to_string().replace('\\', "/");
     let cmd = format!(
-        "tenant:create acme --domain=acme.example.com --database=tenant_acme --password-file={f}"
+        "tenant:create acme --domain=acme.example.com --database=tenant_acme --username=ops_user --password-file={f}"
     );
-    let out = app.command(&cmd).await;
-    out.assert_failed()
-        .assert_error_output_contains("provisioning failed after writing the row")
-        .assert_error_output_contains("tenant:drop acme --confirm=acme")
+    app.command(&cmd)
+        .await
+        .assert_failed()
+        .assert_error_output_contains("failed at step `migrate`")
+        .assert_error_output_contains("rolled back, nothing left")
         .assert_error_output_missing("s3cret-pw")
         .assert_output_missing("s3cret-pw")
         .assert_output_missing("Created tenant");
-    // The side effect happened exactly once and the failure is not reported as success.
-    assert_eq!(*admin.created.lock().unwrap(), vec!["acme"]);
-    assert!(admin.has_record("acme"), "the failed create left its row");
-    let _ = std::fs::remove_file(&file);
-}
-
-#[laravel::test]
-async fn inactive_leftover_of_a_failed_create_blocks_a_duplicate_until_dropped() {
-    let admin = Arc::new(FakeAdmin::default().failing_create_after_row());
-    let app = app(Some(admin.clone()));
-    let file = std::env::temp_dir().join(format!("af-cmd001-left-{}.pw", std::process::id()));
-    std::fs::write(
-        &file,
-        "s3cret-pw
-",
-    )
-    .unwrap();
-    let f = file.display().to_string().replace('\\', "/");
-    let cmd = format!(
-        "tenant:create acme --domain=acme.example.com --database=tenant_acme --password-file={f}"
-    );
-    app.command(&cmd)
-        .await
-        .assert_failed()
-        .assert_error_output_contains("provisioning failed after writing the row")
-        .assert_error_output_contains("stays inactive")
-        .assert_error_output_missing("s3cret-pw")
-        .assert_output_missing("s3cret-pw");
-    // The leftover is an inactive row; a second create with the same id is a duplicate.
-    app.command("tenant:show acme")
-        .await
-        .assert_successful()
-        .assert_output_contains("Status: inactive");
-    let writes = admin.writes();
-    app.command(&cmd)
-        .await
-        .assert_failed()
-        .assert_error_output_contains("tenant `acme` already exists")
-        .assert_error_output_missing("s3cret-pw")
-        .assert_output_missing("s3cret-pw");
-    assert_eq!(
-        admin.writes(),
-        writes,
-        "the duplicate refusal wrote nothing"
-    );
-    // tenant:drop removes the inactive leftover: database first, then record.
-    app.command("tenant:drop acme --confirm=acme")
-        .await
-        .assert_successful()
-        .assert_output_contains("Dropped tenant: acme")
-        .assert_output_missing("s3cret-pw");
     assert!(!admin.has_record("acme"));
-    assert_eq!(
-        *admin.steps.lock().unwrap(),
-        vec!["drop-db:tenant_acme", "drop-record:acme"]
-    );
-    // Once dropped, the same id can be created again.
+    assert!(admin.databases.lock().unwrap().is_empty());
+    // The retry starts from nothing and succeeds.
     app.command(&cmd)
         .await
         .assert_successful()
         .assert_output_contains("Created tenant: acme")
         .assert_output_missing("s3cret-pw");
+    assert!(admin.has_record("acme"));
+    assert!(admin.provisioning_ids.lock().unwrap().is_empty());
+    let _ = std::fs::remove_file(&file);
+}
+
+#[laravel::test]
+async fn incomplete_rollback_is_reported_and_the_same_command_resumes_it() {
+    let admin = Arc::new(
+        FakeAdmin::default()
+            .failing_at("migrate")
+            .failing_at("drop_database"),
+    );
+    let app = app(Some(admin.clone()));
+    let file = std::env::temp_dir().join(format!("af-cmd001-left-{}.pw", std::process::id()));
+    std::fs::write(&file, "s3cret-pw\n").unwrap();
+    let f = file.display().to_string().replace('\\', "/");
+    let cmd = format!(
+        "tenant:create acme --domain=acme.example.com --database=tenant_acme --username=ops_user --password-file={f}"
+    );
+    app.command(&cmd)
+        .await
+        .assert_failed()
+        .assert_error_output_contains("rollback incomplete")
+        .assert_error_output_contains("database tenant_acme")
+        .assert_error_output_contains("tenant:drop acme --confirm=acme")
+        .assert_error_output_missing("s3cret-pw");
+    // The provisioning row is kept; the same command resumes it instead of calling it a duplicate.
+    app.command("tenant:show acme")
+        .await
+        .assert_successful()
+        .assert_output_contains("Status: inactive");
+    app.command(&cmd)
+        .await
+        .assert_successful()
+        .assert_output_contains("Created tenant: acme");
+    assert!(admin.provisioning_ids.lock().unwrap().is_empty());
+    // A finished tenant is a real duplicate now.
+    app.command(&cmd)
+        .await
+        .assert_failed()
+        .assert_error_output_contains("tenant `acme` already exists");
+    // And tenant:drop still removes it: database first, then record.
+    app.command("tenant:drop acme --confirm=acme")
+        .await
+        .assert_successful()
+        .assert_output_contains("Dropped tenant: acme");
+    assert!(!admin.has_record("acme"));
     let _ = std::fs::remove_file(&file);
 }
 
@@ -336,7 +336,7 @@ async fn duplicate_domain_is_refused_case_insensitively_against_stored_domains()
     std::fs::write(&file, "pw-dom\n").unwrap();
     let f = file.display().to_string().replace('\\', "/");
     app.command(&format!(
-        "tenant:create b --domain=shop.example.com --database=tenant_b --password-file={f}"
+        "tenant:create b --domain=shop.example.com --database=tenant_b --username=ops_user --password-file={f}"
     ))
     .await
     .assert_failed()

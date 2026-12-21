@@ -76,9 +76,9 @@ pub fn tenant_disk(
     let tenant = scope.tenant_id().clone();
     let config: DiskConfig = match settings {
         StorageSettings::Local { .. } => {
-            let root = settings
-                .local_root(&scope)
-                .expect("local settings have a root");
+            let root = settings.local_root(&scope).ok_or_else(|| {
+                TenantStorageError::Build(laravel::Error::msg("tenant local root is unavailable"))
+            })?;
             LocalDisk::new(root).into()
         }
         StorageSettings::S3 {

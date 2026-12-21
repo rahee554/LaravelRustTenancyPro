@@ -122,7 +122,13 @@ impl std::error::Error for JobRefusal {}
 ///
 /// `loader` returns `Ok(Some(tenant))`, `Ok(None)` for an unknown tenant, or `Err`. The loaded
 /// tenant must carry the stamped id: a loader that returns another tenant is refused.
-pub async fn restore_tenant<F, Fut, E>(
+///
+/// Trust: this turns a tenant id into a [`TenantContext`] (and so a [`TenantScope`]), and the
+/// loader is its trusted root (see [`crate::scope`]). It is crate-private; applications reach it
+/// through [`run_in_tenant`] or the framework worker, with the application's tenant registry as the
+/// loader. Never pass a closure that builds a [`Tenant`] from request or job input: the crate
+/// checks the id and the status of what the loader returns, not where its database is.
+pub(crate) async fn restore_tenant<F, Fut, E>(
     stamp: &TenantStamp,
     policy: JobPolicy,
     loader: F,

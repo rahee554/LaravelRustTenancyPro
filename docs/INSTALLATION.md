@@ -29,6 +29,10 @@ Feature choices:
 | *(none)* | the framework-independent core only |
 | `laravel` | the framework integration (provider, config, migrations, middleware) |
 | `mysql` | `laravel`, plus the MySQL driver |
+| `redis` | `laravel`, plus the framework Redis cache store. Used by the tests only (`src/cache/tests/redis.rs`) |
+| `postgres` | `laravel`, plus the framework PostgreSQL driver. Written, not yet compiled or tested |
+
+PostgreSQL tenant connections require TLS by default (`SslMode::Require`), so they never fall back to plaintext. For a local server without TLS, call `with_ssl_mode` on `PostgresConnectionSettings` with a mode that does not require TLS (see `src/postgres/connection.rs`).
 
 Check the build:
 
@@ -57,6 +61,16 @@ Set the central database connection with the framework's variables (`DB_CONNECTI
 | `TENANCY_PRO_NEGATIVE_CACHE_TTL` | `60` | seconds an unknown host is remembered |
 | `TENANCY_PRO_CACHE_MAX_ENTRIES` | `10000` | tenant entries the cache may hold |
 
+Three more variables are read by the backup commands directly (`src/commands/backup.rs`), not by `TenancyConfig`, so boot does not validate them:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TENANCY_PRO_BACKUP_DIR` | none | directory for `tenant:backup` and `tenant:restore`; required, the commands fail without it |
+| `TENANCY_PRO_MYSQLDUMP` | `mysqldump` on `PATH` | path of the dump tool |
+| `TENANCY_PRO_MYSQL` | `mysql` on `PATH` | path of the client used by restore |
+
+`TENANCY_PRO_RESOLVER` (`domain`, `path`, `header`) is parsed by `ResolverKind::from_str` and is not part of `TenancyConfig`; your application reads it.
+
 Invalid values stop the application at boot, with every problem listed at once. For example, `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` must be at least `TENANCY_PRO_POOL_MAX_CONNECTIONS`.
 
 These names come from `src/config.rs`, which is the source of truth. A copy-ready `.env.example` is not in the repository yet; creating it is tracked in the project plan.
@@ -84,9 +98,16 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --features mysql -- -D warnings
 cargo test --features mysql
 cargo test
+cargo clippy --all-targets --features redis -- -D warnings
+cargo clippy --all-targets --features postgres -- -D warnings
+cargo test --features postgres
+cargo clippy --all-targets --features sqlite -- -D warnings
+cargo test --features sqlite
 ```
 
-`cargo test` without features runs the core tests. The MySQL integration tests are `#[ignore]`d; start Docker Desktop and run `cargo test --features mysql -- --ignored` to include them.
+CI runs the `postgres` and `sqlite` clippy and test commands too (`.github/workflows/ci.yml`). They have not been run in this documentation review.
+
+`cargo test` without features runs the core tests. Four tests are `#[ignore]`d because they need a live server (MySQL for `tests/concurrency.rs`, `tests/backup_live.rs` and one test in `src/commands.rs`; Redis for `src/cache/tests/redis.rs`, which needs `REDIS_URL` and `--features redis`). Run `cargo test --features mysql -- --ignored` with a server available to include the MySQL ones. They have not been run in this documentation review.
 
 ## 6. Troubleshooting
 
@@ -115,11 +136,15 @@ The script needs `bash`, `curl`, `grep`, `sed` and `sort`. On Windows, run it fr
 
 The network call has a 30 second timeout and 2 retries; a failure exits with `3`.
 
-Exit codes: `0` up to date, `1` a newer stable release exists, `2` the pin could not be read, `3` crates.io could not be queried, `4` the pin is not a plain `x.y.z` version. To upgrade:
+Exit codes: `0` up to date, or the pin is ahead of crates.io; `1` a newer stable release exists; `2` the pin could not be read; `3` crates.io could not be queried or gave no plain `x.y.z` `max_stable_version` (fails closed, no fallback to pre-releases); `4` the pin is not a plain `x.y.z` version. The script prints the pin it reads, so it checks whatever version `Cargo.toml` pins at that moment.
+
+Notes: the Git Bash path above assumes a default Git for Windows install. On Windows checkouts with CRLF line endings, bash fails on the script, so set `.gitattributes` (`*.sh text eol=lf`) or `core.autocrlf` accordingly.
+
+To upgrade:
 
 1. Read the `laravel-rust` changelog and upgrade notes for every version between the pin and the new one.
-2. Change the `version` value of the `laravel-rust` entry in `Cargo.toml` (the table form `{ version = "x.y.z", ... }`), then run `cargo update -p laravel-rust`.
-3. Run `cargo fmt --all -- --check`, `cargo clippy --all-targets --features mysql -- -D warnings` and `cargo test --features mysql`.
+2. Change the `version` values of both `laravel-rust` and `laravel-rust-database` in `Cargo.toml` together (they must match), then run `cargo update -p laravel-rust -p laravel-rust-database`.
+3. Run `cargo fmt --all -- --check`, `cargo clippy --all-targets --features mysql -- -D warnings`, `cargo test --features mysql` and `cargo test` (default build).
 4. Record what changed in `CHANGELOG.md`.
 
 Do not bump the pin without the full test set passing.

@@ -2,7 +2,7 @@
 
 Task SEC-001 (spec section 21). Scope: tenant identification, database identifiers, credentials,
 and the paths that must fail closed. Provisioning (`CREATE DATABASE`, grants) is not implemented
-yet, so it is reviewed as a contract for the code that will add it.
+in this crate (checked 2026-12-20: no DDL outside `identifiers.rs` tests; `tenant:create` and `tenant:drop` call an application-supplied `TenantAdmin`), so it is reviewed as a contract for the code that will add it. Later areas (queues, cache, sessions, storage, backup and restore) are covered by ADR-0004 and their own tests, not by this file.
 
 This file records what the implementing agent found. The independent security-reviewer pass is
 still to be done by the coordinator. It is not claimed here.
@@ -86,8 +86,7 @@ Also still in force: `tenant::tests::database_names_reject_injection`, and the b
 
 PHP shares one credential set across all tenants, and it copies root credentials into the cached
 config. In this crate, `TenantDatabase` already carries per-tenant `username` and a `Secret`
-password. Provisioning code and provisioning credentials do not exist yet, so there is nothing to
-test.
+password. Provisioning code and provisioning credentials are not in the crate (the `TenantAdmin` port is implemented by the application), so there is nothing to test here. `tenant:create` reads the tenant password from `--password-file`, and `tenant:backup` passes it to `mysqldump` through a private option file (`--defaults-file`), never in argv or the environment.
 
 Decision D-SEC-1 (to be recorded by the coordinator). When provisioning is added:
 - It takes `&DatabaseName` and never `&str`.
@@ -202,6 +201,9 @@ own, and the spec requires only the password to be redacted. The crate never log
   `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true` is refused at boot (`provider.rs` `boot` calls
   `TenancyConfig::problems`).
 
+Every resolver's unknown and invalid input, trusted-proxy rule and tests are in the
+[resolver table](ISOLATION.md#resolvers-and-refusals).
+
 Note: with strict mode off and fallback on, no code path serves central data either. The
 middleware has no fallback branch. If one is added, it needs its own test.
 
@@ -236,7 +238,7 @@ Regression tests:
 
 ## Decisions to record
 
-The coordinator still needs to record these through `fl.py`. The implementing agent did not
+The coordinator still needs to record these through `axonloop.py`. The implementing agent did not
 record them.
 
 - **D-SEC-1**: the provisioning contract (F-02), including the database-name denylist (system

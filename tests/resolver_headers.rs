@@ -30,6 +30,7 @@ fn request_with(peer: Option<&str>, headers: &[(&str, &str)]) -> RequestParts {
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect(),
         peer: peer.map(|p| p.parse().expect("valid address")),
+        query: None,
     }
 }
 
@@ -121,9 +122,20 @@ fn a_header_other_than_the_configured_one_is_not_a_tenant_even_from_a_client() {
 }
 
 #[test]
-fn an_ipv4_mapped_peer_does_not_match_the_plain_ipv4_proxy_and_is_refused() {
-    // Fails closed: the peer is compared as given. To trust both forms, list both.
+fn an_ipv4_mapped_peer_is_the_same_peer_as_the_plain_ipv4_proxy() {
+    // Both sides are canonicalised, so `::ffff:10.0.0.1` is the trusted proxy `10.0.0.1`.
     let result = proxy_resolver().resolve(&request(Some("::ffff:10.0.0.1"), Some("acme")));
+    assert_eq!(
+        result,
+        Ok(Some(TenantKey::Id(
+            laravel_rust_tenancy_pro::TenantId::new("acme").unwrap()
+        )))
+    );
+}
+
+#[test]
+fn an_ipv4_mapped_peer_of_an_untrusted_address_is_still_refused() {
+    let result = proxy_resolver().resolve(&request(Some("::ffff:198.51.100.7"), Some("acme")));
     assert_eq!(result, Err(ResolveError::UntrustedHeader));
 }
 

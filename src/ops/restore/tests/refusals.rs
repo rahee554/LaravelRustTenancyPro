@@ -194,3 +194,56 @@ fn comments_and_strings_cannot_hide_or_fake_statements() {
     assert_eq!(names("/* USE other; */ USE a;"), ["a"]);
     all_refused(&["/*!50003 /* nested */ USE other */;"]);
 }
+
+/// A trigger that fires on a restored INSERT runs in the restore session; if it could write
+/// `@saved_sql_mode`, the `SET sql_mode = @saved_sql_mode` that mysqldump writes later would switch
+/// quoting and let a string hide `DROP DATABASE other`.
+#[test]
+fn a_user_variable_in_a_trigger_or_routine_body_is_refused() {
+    let chain = "/*!50003 SET @saved_sql_mode = @@sql_mode */ ;\n\
+        DELIMITER ;;\n\
+        /*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `t_bi` BEFORE INSERT ON `t` FOR EACH ROW BEGIN SET @saved_sql_mode = 'NO_BACKSLASH_ESCAPES'; END */;;\n\
+        DELIMITER ;\n\
+        INSERT INTO `t` VALUES (1);\n\
+        /*!50003 SET sql_mode = @saved_sql_mode */ ;\n\
+        INSERT INTO `t` VALUES ('\\'); DROP DATABASE other; -- ');\n";
+    assert!(refused(chain).contains("variable"), "{}", refused(chain));
+    for text in [
+        "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET @x = 1;",
+        "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET @`saved_sql_mode` = 'ANSI';",
+        "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET NEW.a = (@x := 1);",
+        "DELIMITER ;;\nCREATE PROCEDURE p() BEGIN SELECT 'ANSI' INTO @old_sql_mode; END ;;\nDELIMITER ;\n",
+        "DELIMITER ;;\nCREATE FUNCTION f() RETURNS int BEGIN SET @x = 1; RETURN 1; END ;;\nDELIMITER ;\n",
+        "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SET @@session.sql_mode = 'ANSI_QUOTES';",
+        "CREATE TABLE t SELECT @saved_sql_mode := 'ANSI_QUOTES' AS m;",
+        // The definer's `@` is allowed only before the object kind, and only once.
+        "CREATE DEFINER='a'@'b'@x PROCEDURE p() SELECT 1;",
+        "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET definer = 'a'@x;",
+        "CREATE @x TABLE t (a int);",
+    ] {
+        assert!(refused(text).contains("variable"), "{text}");
+    }
+}
+
+#[test]
+fn set_from_a_user_variable_mysqldump_did_not_save_is_refused() {
+    all_refused(&[
+        "SET sql_mode = @x;",
+        "SET sql_mode=@x;",
+        "SET sql_mode = @`x`;",
+        "SET sql_mode = @x := 'ANSI_QUOTES';",
+        "SET time_zone = @x;",
+        "SET sql_mode = @saved_cs_client;",
+    ]);
+}
+
+#[test]
+fn ordinary_inserts_and_definers_still_pass() {
+    let text = "INSERT INTO `t` VALUES (1,'a@b.example','SET @x = 1'),(2,NULL,'@@sql_mode');\n\
+        CREATE TABLE `u` (`e` varchar(9) DEFAULT '@x') COMMENT 'a@b';\n\
+        CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW `v` AS SELECT 1 AS `a`;\n\
+        DELIMITER ;;\n\
+        /*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `t_bi` BEFORE INSERT ON `t` FOR EACH ROW SET NEW.e = 'x@y' */;;\n\
+        DELIMITER ;\n";
+    assert!(scan_text(text).is_ok(), "{:?}", scan_text(text));
+}

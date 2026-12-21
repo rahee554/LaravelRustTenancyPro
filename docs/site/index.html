@@ -5,9 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TenancyPro docs · for Laravel Rust</title>
   <meta name="description" content="Documentation for tenancypro: database-per-tenant multitenancy for Laravel Rust.">
+  <meta name="theme-color" content="#171B22">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="TenancyPro docs">
+  <meta property="og:description" content="Documentation for TenancyPro: database-per-tenant multitenancy for Laravel Rust.">
   <link rel="icon" type="image/svg+xml" href="favicon/favicon.svg">
-  <link rel="alternate icon" href="favicon/favicon.ico">
+  <link rel="alternate icon" href="favicon/favicon.ico" sizes="48x48">
   <link rel="apple-touch-icon" href="favicon/apple-touch-icon.png">
+  <link rel="manifest" href="favicon/site.webmanifest">
   <style>
     :root {
       --bg: #FFFFFF; --panel: #F7F7F8; --line: #E5E7EB; --text: #171B22; --muted: #5B6470;
@@ -43,11 +48,18 @@
     nav.side a:hover { background: var(--bg); text-decoration: none; }
     nav.side a.active { background: var(--accent-soft); color: var(--link); font-weight: 600; }
     .hidden { display: none !important; }
+    a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+    .skip { position: absolute; left: -999px; top: 8px; background: var(--panel); color: var(--text); padding: 8px 12px; border-radius: 8px; z-index: 5; }
+    .skip:focus { left: 8px; }
+    .logo-dark { display: none; }
+    [data-theme="dark"] .logo-light { display: none; }
+    [data-theme="dark"] .logo-dark { display: inline; }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
     main { padding: 0 48px 96px; max-width: 880px; width: 100%; }
     .topbar { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 0; position: sticky; top: 0; background: var(--bg); z-index: 2; }
     .theme { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 10px; padding: 7px 12px; font: inherit; font-size: .85rem; cursor: pointer; }
-    .status { display: inline-block; font-size: .78rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin-bottom: 10px; }
+    .status { display: inline-block; font-size: .78rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--link); margin-bottom: 10px; }
 
     section.doc { padding-top: 24px; scroll-margin-top: 24px; }
     section.doc + section.doc { border-top: 1px solid var(--line); margin-top: 48px; }
@@ -68,7 +80,7 @@
     .card span { color: var(--muted); font-size: .9rem; }
     .steps { counter-reset: step; list-style: none; padding-left: 0; }
     .steps li { counter-increment: step; position: relative; padding: 0 0 0 44px; margin: 0 0 22px; }
-    .steps li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 30px; height: 30px; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: .9rem; }
+    .steps li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 30px; height: 30px; border-radius: 10px; background: var(--link); color: var(--bg); font-weight: 700; display: grid; place-items: center; font-size: .9rem; }
     .tag { font-size: .74rem; font-weight: 700; padding: 2px 8px; border-radius: 6px; }
     .tag.done { background: #E7F6EE; color: #1F7A4D; }
     .tag.review { background: #FFF4DB; color: #8A5A00; }
@@ -88,11 +100,13 @@
   </style>
 </head>
 <body>
+<a class="skip" href="#overview">Skip to content</a>
 <div class="shell">
 
   <nav class="side" aria-label="Documentation">
     <div class="brand">
-      <img src="../../assets/brand/icon-light-transparent.svg" alt="" width="34" height="34">
+      <img class="logo-light" src="../../assets/brand/icon-light-transparent.svg" alt="" width="34" height="34">
+      <img class="logo-dark" src="../../assets/brand/icon-dark-transparent.svg" alt="" width="34" height="34">
       <div><strong>TenancyPro</strong><span>for Laravel Rust</span></div>
     </div>
     <input class="search" id="search" type="search" placeholder="Search the docs" aria-label="Search the docs">
@@ -100,6 +114,8 @@
     <h4>Start</h4>
     <a href="#overview" data-nav>Overview</a>
     <a href="#installation" data-nav>Installation</a>
+    <a href="../AGENT-SETUP.md">AI agent runbook</a>
+    <a href="../MIGRATE-EXISTING-APP.md">Existing apps</a>
     <a href="#configuration" data-nav>Configuration</a>
     <a href="#quick-start" data-nav>Quick start</a>
 
@@ -121,9 +137,9 @@
     <a href="#faq" data-nav>FAQ</a>
   </nav>
 
-  <main>
+  <main id="content">
     <div class="topbar">
-      <button class="theme" id="theme" type="button" aria-label="Toggle theme">Dark / light</button>
+      <button class="theme" id="theme" type="button">Switch theme</button>
     </div>
 
     <section class="doc" id="overview" data-searchable>
@@ -147,7 +163,7 @@
       <table>
         <tr><th>Need</th><th>Version</th></tr>
         <tr><td>Rust toolchain</td><td>1.99 or later (edition 2024)</td></tr>
-        <tr><td>Laravel Rust framework</td><td><code>laravel-rust</code> 0.3.0 (pulled in by the crate)</td></tr>
+        <tr><td>Laravel Rust framework</td><td><code>laravel-rust</code> 0.4.0 (pulled in by the crate)</td></tr>
         <tr><td>MySQL</td><td>any version your framework supports</td></tr>
         <tr><td>Docker Desktop</td><td>optional, for the MySQL tests only</td></tr>
       </table>
@@ -172,6 +188,7 @@ cargo test</code></pre></li>
         <tr><td><em>none</em></td><td>the framework-independent core only</td></tr>
         <tr><td><code>laravel</code></td><td>the framework integration: provider, configuration, migrations, middleware</td></tr>
         <tr><td><code>mysql</code></td><td><code>laravel</code>, plus the MySQL driver</td></tr>
+        <tr><td><code>redis</code></td><td><code>laravel</code>, plus the framework's Redis cache store (used by the cache tests)</td></tr>
       </table>
     </section>
 
@@ -180,21 +197,23 @@ cargo test</code></pre></li>
       <p class="lede">Settings come from <code>TENANCY_PRO_*</code> variables. The framework reads <code>.env</code> in the working directory; real environment variables take precedence.</p>
       <table>
         <tr><th>Variable</th><th>Default</th><th>Meaning</th></tr>
-        <tr><td><code>TENANCY_PRO_ENABLED</code></td><td><code>true</code></td><td>turn tenancy on or off</td></tr>
+        <tr><td><code>TENANCY_PRO_ENABLED</code></td><td><code>true</code></td><td>defined, but not read by code in this version</td></tr>
         <tr><td><code>TENANCY_PRO_STRICT_MODE</code></td><td><code>true</code></td><td>a request with no tenant fails closed</td></tr>
         <tr><td><code>TENANCY_PRO_ALLOW_CENTRAL_FALLBACK</code></td><td><code>false</code></td><td>refused while strict mode is on</td></tr>
-        <tr><td><code>TENANCY_PRO_DB_PREFIX</code></td><td><code>tenant_</code></td><td>prefix for tenant database names (<code>[A-Za-z0-9_]</code>, max 32)</td></tr>
+        <tr><td><code>TENANCY_PRO_RESOLVER</code></td><td><code>domain</code></td><td>not read at runtime in this version. The resolver is chosen in code with <code>resolver::build</code> (<code>domain</code>, <code>path</code> or <code>header</code>)</td></tr>
+        <tr><td><code>TENANCY_PRO_DB_PREFIX</code></td><td><code>tenant_</code></td><td>validated (<code>[A-Za-z0-9_]</code>, max 32), but not applied to any database name in this version</td></tr>
         <tr><td><code>TENANCY_PRO_POOL_MAX_CONNECTIONS</code></td><td><code>3</code></td><td>connections one tenant pool may open</td></tr>
         <tr><td><code>TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS</code></td><td><code>300</code></td><td>connections all tenant pools may open together</td></tr>
         <tr><td><code>TENANCY_PRO_MAX_ACTIVE_POOLS</code></td><td><code>100</code></td><td>tenant pools open at once</td></tr>
         <tr><td><code>TENANCY_PRO_POOL_IDLE_TIMEOUT</code></td><td><code>300</code></td><td>seconds before an idle pool closes</td></tr>
         <tr><td><code>TENANCY_PRO_POOL_ACQUIRE_TIMEOUT</code></td><td><code>10</code></td><td>seconds a request waits for a connection</td></tr>
-        <tr><td><code>TENANCY_PRO_CACHE_TTL</code></td><td><code>300</code></td><td>seconds a resolved tenant stays cached</td></tr>
-        <tr><td><code>TENANCY_PRO_NEGATIVE_CACHE_TTL</code></td><td><code>60</code></td><td>seconds an unknown host is remembered</td></tr>
-        <tr><td><code>TENANCY_PRO_CACHE_MAX_ENTRIES</code></td><td><code>10000</code></td><td>tenant entries the cache may hold</td></tr>
+        <tr><td><code>TENANCY_PRO_CACHE_TTL</code></td><td><code>300</code></td><td>defined, but not read by the request path in this version</td></tr>
+        <tr><td><code>TENANCY_PRO_NEGATIVE_CACHE_TTL</code></td><td><code>60</code></td><td>defined, but not read by the request path in this version</td></tr>
+        <tr><td><code>TENANCY_PRO_CACHE_MAX_ENTRIES</code></td><td><code>10000</code></td><td>defined, but not read by the request path in this version</td></tr>
       </table>
+      <p>The backup commands also read <code>TENANCY_PRO_BACKUP_DIR</code> (required; without it they fail and touch nothing) and optionally <code>TENANCY_PRO_MYSQLDUMP</code> and <code>TENANCY_PRO_MYSQL</code> to point at the client programs.</p>
       <div class="note warn"><strong>Checked at boot.</strong> Invalid values stop the application before it serves a request, and every problem is listed at once. For example, <code>TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS</code> must be at least <code>TENANCY_PRO_POOL_MAX_CONNECTIONS</code>, and strict mode refuses the central fallback.</div>
-      <p>The names come from <code>src/config.rs</code>, the source of truth. A ready-to-copy <code>.env.example</code> is not in the repository yet.</p>
+      <p>The names come from <code>src/config.rs</code>, the source of truth.</p>
     </section>
 
     <section class="doc" id="quick-start" data-searchable>
@@ -242,6 +261,7 @@ Application::configure()
         <tr><td><code>Path</code></td><td>the first path segment</td></tr>
         <tr><td><code>Header</code></td><td>a configured header, case-insensitive</td></tr>
       </table>
+      <p>The built-in header strategy trusts no proxy: a request that carries the header is refused unless you name trusted proxies with <code>build_trusted</code>.</p>
       <div class="note">Hosts are normalized before matching: lowercased, one port removed, one trailing dot removed, internationalized names converted to ASCII. Userinfo, paths, wildcards, IP literals and injection characters are rejected.</div>
     </section>
 
@@ -285,8 +305,11 @@ Application::configure()
         <tr><th>Command</th><th>Does</th><th>Status</th></tr>
         <tr><td><code>tenant:migrate</code></td><td>runs pending migrations for one tenant, selected by domain</td><td><span class="tag done">first slice</span></td></tr>
         <tr><td><code>tenancy:check</code></td><td>reports pending migrations and seeders for one tenant</td><td><span class="tag done">first slice</span></td></tr>
+        <tr><td><code>tenant:migrate-status</code>, <code>tenant:seed</code></td><td>migration status and seeders for a tenant</td><td><span class="tag review">in source</span></td></tr>
+        <tr><td><code>tenant:create</code>, <code>tenant:list</code>, <code>tenant:show</code>, <code>tenant:drop</code></td><td>tenant administration</td><td><span class="tag review">in source</span></td></tr>
+        <tr><td><code>tenant:backup</code>, <code>tenant:restore</code></td><td>per-tenant backup and restore (needs <code>TENANCY_PRO_BACKUP_DIR</code>)</td><td><span class="tag review">in source</span></td></tr>
       </table>
-      <p>The full PHP command mapping is in <a href="../COMMANDS_PARITY.md">COMMANDS_PARITY.md</a>. Commands not listed as done are planned.</p>
+      <p>"In source" means the command is implemented in <code>src/commands/</code> but not yet listed as done in the <a href="../ROADMAP.md">roadmap</a>. The full PHP command mapping is in <a href="../COMMANDS_PARITY.md">COMMANDS_PARITY.md</a>.</p>
     </section>
 
     <section class="doc" id="troubleshooting" data-searchable>
@@ -296,7 +319,6 @@ Application::configure()
         <tr><td>Application will not start and lists <code>TENANCY_PRO_*</code> problems</td><td>fix the listed values; they are checked at boot</td></tr>
         <tr><td>Every tenant route answers 404</td><td>expected until an HTTP resolver is added with <code>with_http</code></td></tr>
         <tr><td>Docker tests fail: missing <code>dockerDesktopLinuxEngine</code> pipe</td><td>start Docker Desktop, then retry</td></tr>
-        <tr><td>Windows: <code>python</code> reports "Python was not found"</td><td>use <code>py -3</code> (Axonloop tooling only)</td></tr>
       </table>
     </section>
 
@@ -363,7 +385,7 @@ Application::configure()
     </section>
 
     <footer>
-      TenancyPro is MIT licensed. The mark is custom package artwork, not an official Laravel or Rust logo.
+      TenancyPro is MIT licensed. Source: <a href="https://github.com/rahee554/LaravelRustTenancyPro">github.com/rahee554/LaravelRustTenancyPro</a>. The mark is custom package artwork, not an official Laravel or Rust logo.
     </footer>
   </main>
 </div>
@@ -372,13 +394,14 @@ Application::configure()
   // Theme: remember the choice, default to the system setting.
   (function () {
     var root = document.documentElement;
-    var saved = localStorage.getItem('af-theme');
+    var saved = null;
+    try { saved = localStorage.getItem('tenancypro-theme'); } catch (e) {}
     var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
     root.setAttribute('data-theme', saved || (prefersDark ? 'dark' : 'light'));
     document.getElementById('theme').addEventListener('click', function () {
       var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       root.setAttribute('data-theme', next);
-      localStorage.setItem('af-theme', next);
+      try { localStorage.setItem('tenancypro-theme', next); } catch (e) {}
     });
   })();
 

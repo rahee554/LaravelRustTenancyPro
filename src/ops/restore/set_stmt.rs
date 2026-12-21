@@ -6,6 +6,16 @@
 //! (or restored from the two user variables `mysqldump` saves it in, which can only be loaded
 //! from `@@sql_mode`). Anything else, including `SET GLOBAL`, `@@session.x` and user variables
 //! that feed other settings, is refused.
+//!
+//! The same goes for the client character set. A multibyte set whose trail bytes include `\` or a
+//! quote (`gbk`, `sjis`, `cp932`, `big5`, ...) makes the server read a different statement stream
+//! than this scanner, and so does a single-byte set that marks a byte above 0x7F as whitespace
+//! (`latin1` and its relatives treat 0xA0 as a space, so `DO\xA0DROP\xA0DATABASE` is one word to
+//! this scanner and three to the server). `SET NAMES` and `character_set_*` therefore accept only
+//! the charsets in [`CHARSETS`]: `utf8` in its spellings, the set `mysqldump` writes by default,
+//! where every byte above 0x7F is a letter. The variable name is compared without regard to case.
+//! A user variable may only hold the system variable `mysqldump` saves in it, so it cannot smuggle
+//! a value past the list.
 
 use super::head::Cur;
 use super::tok::{Refuse, Tok};
@@ -49,7 +59,29 @@ const SAFE_MODES: [&str; 19] = [
     "TRADITIONAL",
 ];
 
-const SAVED_MODE_VARS: [&str; 2] = ["saved_sql_mode", "old_sql_mode"];
+/// Client character sets whose bytes below 0x80 are always ASCII characters and whose bytes above
+/// 0x7F are never whitespace or punctuation to the server's lexer (MySQL's `ctype_utf8mb3` and
+/// `ctype_utf8mb4` tables). `latin1` is not here: its table marks 0xA0 as a space.
+const CHARSETS: [&str; 3] = ["utf8", "utf8mb3", "utf8mb4"];
+
+/// The user variables `mysqldump` saves a setting in, and the system variable each one may hold.
+const SAVED: [(&str, &str); 15] = [
+    ("saved_sql_mode", "sql_mode"),
+    ("old_sql_mode", "sql_mode"),
+    ("saved_cs_client", "character_set_client"),
+    ("old_character_set_client", "character_set_client"),
+    ("saved_cs_results", "character_set_results"),
+    ("old_character_set_results", "character_set_results"),
+    ("saved_col_connection", "collation_connection"),
+    ("old_collation_connection", "collation_connection"),
+    ("saved_time_zone", "time_zone"),
+    ("save_time_zone", "time_zone"),
+    ("old_time_zone", "time_zone"),
+    ("old_unique_checks", "unique_checks"),
+    ("old_foreign_key_checks", "foreign_key_checks"),
+    ("old_sql_notes", "sql_notes"),
+    ("saved_cs_connection", "character_set_connection"),
+];
 
 enum Value {
     /// `@@name`
@@ -60,7 +92,7 @@ enum Value {
         text: String,
         long: bool,
     },
-    Word,
+    Word(String),
 }
 
 fn value(c: &mut Cur) -> Option<Value> {
@@ -82,9 +114,9 @@ fn value(c: &mut Cur) -> Option<Value> {
             c.skip();
             Some(v)
         }
-        Tok::Word(_) => {
+        Tok::Word(w) => {
             c.skip();
-            Some(Value::Word)
+            Some(Value::Word(w.clone()))
         }
         _ => None,
     }
@@ -104,21 +136,77 @@ fn in_list(list: &[&str], name: &str) -> bool {
     list.iter().any(|v| v.eq_ignore_ascii_case(name))
 }
 
+fn saved_holds(var: &str) -> Option<&'static str> {
+    SAVED
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(var))
+        .map(|(_, system)| *system)
+}
+
+fn charset_ok(name: &str) -> bool {
+    in_list(&CHARSETS, name)
+}
+
+/// A collation name starts with its charset (`utf8mb4_0900_ai_ci`, or just `binary`).
+fn collation_ok(name: &str) -> bool {
+    charset_ok(name.split('_').next().unwrap_or(""))
+}
+
+const CHARSET: Refuse = "a client character set that is not on the ASCII-safe list";
+
+/// Checks the value given to one allowed system variable.
+fn system_value(target: &str, v: &Value) -> Result<(), Refuse> {
+    let text = match v {
+        Value::Str { text, long: false } => Some(text.as_str()),
+        Value::Word(w) => Some(w.as_str()),
+        _ => None,
+    };
+    if let Value::User(n) = v {
+        let holds = saved_holds(n);
+        return holds
+            .is_some_and(|h| h.eq_ignore_ascii_case(target))
+            .then_some(())
+            .ok_or(if target.eq_ignore_ascii_case("sql_mode") {
+                MODE
+            } else {
+                BAD
+            });
+    }
+    // Case-insensitive: `SET CHARACTER_SET_CLIENT = gbk` sets the same variable.
+    let charset_var = target.to_ascii_lowercase().starts_with("character_set_");
+    if target.eq_ignore_ascii_case("sql_mode") {
+        return sql_mode_value(v);
+    }
+    match text {
+        Some(t) if charset_var && !charset_ok(t) => Err(CHARSET),
+        Some(t) if target.eq_ignore_ascii_case("collation_connection") && !collation_ok(t) => {
+            Err(CHARSET)
+        }
+        Some(_) => Ok(()),
+        None => Err(BAD),
+    }
+}
+
 fn sql_mode_value(v: &Value) -> Result<(), Refuse> {
     match v {
         Value::System(n) if n.eq_ignore_ascii_case("sql_mode") => Ok(()),
-        Value::User(n) if in_list(&SAVED_MODE_VARS, n) => Ok(()),
         Value::Str { text, long } if safe_mode_list(text, *long) => Ok(()),
         _ => Err(MODE),
     }
+}
+
+/// `SET NAMES charset [COLLATE collation]`.
+fn names(c: &mut Cur) -> Result<(), Refuse> {
+    c.name().filter(|n| charset_ok(n)).ok_or(CHARSET)?;
+    let collate_ok = !c.kw("collate") || c.name().is_some_and(|n| collation_ok(&n));
+    (collate_ok && c.done()).then_some(()).ok_or(CHARSET)
 }
 
 /// Checks the tokens after `SET`.
 pub(super) fn check(tokens: &[Tok]) -> Result<(), Refuse> {
     let mut c = Cur::new(tokens);
     if c.kw("names") {
-        let ok = c.name().is_some() && (!c.kw("collate") || c.name().is_some());
-        return (ok && c.done()).then_some(()).ok_or(BAD);
+        return names(&mut c);
     }
     loop {
         let user = c.punct(b'@');
@@ -131,15 +219,15 @@ pub(super) fn check(tokens: &[Tok]) -> Result<(), Refuse> {
         }
         let v = value(&mut c).ok_or(BAD)?;
         if user {
-            if in_list(&SAVED_MODE_VARS, &target)
-                && !matches!(&v, Value::System(n) if n.eq_ignore_ascii_case("sql_mode"))
-            {
-                return Err(MODE);
-            }
+            // `SET @saved = @@that_setting`, exactly the pairs `mysqldump` writes.
+            let holds = saved_holds(&target).ok_or(BAD)?;
+            let ok = matches!(&v, Value::System(n) if n.eq_ignore_ascii_case(holds));
+            ok.then_some(())
+                .ok_or(if holds == "sql_mode" { MODE } else { BAD })?;
         } else if !in_list(&VARIABLES, &target) {
             return Err(BAD);
-        } else if target.eq_ignore_ascii_case("sql_mode") {
-            sql_mode_value(&v)?;
+        } else {
+            system_value(&target, &v)?;
         }
         if !c.punct(b',') {
             break;

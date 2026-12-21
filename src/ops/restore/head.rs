@@ -8,7 +8,7 @@
 //! `CREATE DATABASE`.
 
 use super::set_stmt;
-use super::stmt::add_name;
+use super::stmt::Names;
 use super::tok::{Refuse, Tok};
 
 const UNREADABLE: Refuse = "a statement that mysqldump does not write";
@@ -98,7 +98,7 @@ impl<'a> Cur<'a> {
     }
 
     /// `ALGORITHM=x`, `DEFINER=x`, `SQL SECURITY x` and `OR REPLACE` before the object kind.
-    fn modifiers(&mut self) -> bool {
+    pub(super) fn modifiers(&mut self) -> bool {
         loop {
             let ok = if self.kw("or") {
                 self.kw("replace")
@@ -120,11 +120,11 @@ impl<'a> Cur<'a> {
 
 const ROUTINES: [&str; 4] = ["trigger", "procedure", "function", "event"];
 
-fn create(c: &mut Cur, names: &mut Vec<String>) -> Result<(), Refuse> {
+fn create(c: &mut Cur, names: &mut Names) -> Result<(), Refuse> {
     if c.kw("database") || c.kw("schema") {
         c.if_not_exists();
         let name = c.name().ok_or("a database name that cannot be read")?;
-        add_name(names, name);
+        names.switch(name);
         return Ok(()); // the rest is character set and collation options
     }
     if !c.modifiers() {
@@ -184,7 +184,7 @@ pub(super) fn check(
     head: &[Tok],
     overflow: bool,
     in_block: bool,
-    names: &mut Vec<String>,
+    names: &mut Names,
 ) -> Result<(), Refuse> {
     let Some(Tok::Word(first)) = head.first() else {
         return if head.is_empty() {
@@ -208,7 +208,7 @@ pub(super) fn check(
         "set" => set_stmt::check(&head[1..]),
         "use" => {
             let name = c.name().filter(|_| c.done());
-            name.map(|n| add_name(names, n)).ok_or(UNREADABLE)
+            name.map(|n| names.switch(n)).ok_or(UNREADABLE)
         }
         "create" => create(&mut c, names),
         "drop" => drop_stmt(&mut c),

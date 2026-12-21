@@ -26,6 +26,9 @@ pub enum StoragePathError {
     Absolute,
     /// A segment is `.`, `..`, empty, or ends in a dot or space (Windows ignores those).
     Traversal,
+    /// A segment is a Windows device name (`CON`, `NUL`, `COM1`, ... with or without an extension)
+    /// or contains a character Windows refuses in names (`<` `>` `"` `|` `?` `*`).
+    Reserved,
 }
 
 impl fmt::Display for StoragePathError {
@@ -36,6 +39,7 @@ impl fmt::Display for StoragePathError {
             Self::ControlCharacter => "storage path contains a control character",
             Self::Absolute => "storage path is absolute or names a drive",
             Self::Traversal => "storage path contains a traversal or empty segment",
+            Self::Reserved => "storage path contains a reserved or unsafe name",
         })
     }
 }
@@ -63,6 +67,33 @@ pub fn validate_relative_path(path: &str) -> Result<&str, StoragePathError> {
         if segment.is_empty() || segment.ends_with(['.', ' ']) {
             return Err(StoragePathError::Traversal);
         }
+        if segment.contains(['<', '>', '"', '|', '?', '*']) || is_reserved_name(segment) {
+            return Err(StoragePathError::Reserved);
+        }
     }
     Ok(path)
+}
+
+/// Windows device names (`CON`, `NUL`, `COM1`, `COM¹`, ...) with or without an extension. On a
+/// Windows host opening one reaches a device, not a file, so they are refused on every platform.
+pub(crate) fn is_reserved_name(segment: &str) -> bool {
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    ["COM", "LPT"].iter().any(|prefix| {
+        let mut rest = stem.strip_prefix(prefix).into_iter().flat_map(str::chars);
+        matches!(
+            (rest.next(), rest.next()),
+            (Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None)
+        )
+    })
 }

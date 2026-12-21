@@ -14,6 +14,7 @@ use crate::backend::{BackendError, BoxFuture};
 use crate::middleware::{ConnectionSettings, RoutingError, route};
 use crate::pool::{ConnectionSink, PoolBudget, PoolLease};
 use crate::queue::{JobPolicy, JobRefusal, TenantStamp, restore_tenant};
+use crate::scope::TenantScope;
 use crate::tenant::{Tenant, TenantId};
 
 /// Loads a tenant by id from the central registry (the `tenants` table). The worker calls it
@@ -83,6 +84,21 @@ impl TenantJobRuntime {
         self.policy
     }
 
+    /// Loads the stamped tenant and returns its scope, without leasing a pool. For jobs that need
+    /// the tenant's identity but not its database (queued mail). The same refusals as a lease apply.
+    pub async fn scope_for(&self, stamp: &TenantStamp) -> Result<TenantScope, JobRefusal> {
+        let loader = &*self.loader;
+        let context = restore_tenant(
+            stamp,
+            self.policy,
+            |id| async move { loader.load(&id).await },
+        )
+        .await?;
+        TenantScope::of(&context).map_err(|_| {
+            JobRefusal::UnservableTenant(stamp.id().clone(), self.policy.unservable_tenant)
+        })
+    }
+
     /// Loads the stamped tenant, checks it may run work and leases its pool. Must run inside the
     /// application (it reads the database manager).
     pub(super) async fn lease(&self, stamp: &TenantStamp) -> Result<PoolLease, Denied> {
@@ -116,7 +132,7 @@ impl TenantJobRuntime {
 }
 
 /// Registers the tenant connection with the framework's `DatabaseManager` (`add_connection` /
-/// `remove_connection`, `laravel-rust-database-0.3.0/src/db.rs:291`, `:458`). The HTTP layer has
+/// `remove_connection`, `laravel-rust-database-0.4.0/src/db.rs:293`, `:460`). The HTTP layer has
 /// the same sink in `middleware/layer.rs`; it is private there.
 struct ManagerSink<'a> {
     manager: &'a DatabaseManager,

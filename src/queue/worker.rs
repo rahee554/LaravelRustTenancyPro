@@ -1,12 +1,12 @@
 //! Worker side of tenant queues: the [`TenantJob`] job middleware (ADR-0004 section 3).
 //!
-//! Framework facts (laravel-rust 0.3.0, cargo registry source):
+//! Framework facts (laravel-rust 0.4.0, cargo registry source):
 //!
 //! - A dispatch copies the context's logged and hidden values into the payload
-//!   (`laravel-rust-queue-0.3.0/src/queue/payload.rs:89-97`). The worker runs the job inside a
-//!   fresh context with those values restored (`payload.rs:140`, `:334-342`), so inside
+//!   (`laravel-rust-queue-0.4.0/src/queue/payload.rs:108-116`). The worker runs the job inside a
+//!   fresh context with those values restored (`payload.rs:381-387`), so inside
 //!   `Middleware::handle` the marker is readable with `context::get_hidden` and services resolve
-//!   with `laravel::resolve` (`laravel-rust-core-0.3.0/src/container/mod.rs:235-249`).
+//!   with `laravel::resolve` (`laravel-rust-core-0.4.0/src/container/mod.rs:235-249`).
 //! - `Job::middleware(&self)` has no service access (`queue/job.rs:42`), so `TenantJob` carries no
 //!   state. It takes the tenant id from the marker and its loader and pool budget from the
 //!   [`TenantJobRuntime`] service, resolved when the job runs. A job on an application that did
@@ -16,7 +16,7 @@
 //! - A middleware that skips `next` after `Attempt::fail`, `release` or `delete` ends the attempt
 //!   as that outcome (`attempt.rs:122-134`, `payload.rs:236-241`).
 //! - `db::using_connection` scopes the default connection to one future
-//!   (`laravel-rust-database-0.3.0/src/db.rs:359`, `:612`).
+//!   (`laravel-rust-database-0.4.0/src/db.rs:361`, `:630`).
 //!
 //! Add `TenantJob` to a tenant job with `fn middleware(&self) -> impl IntoMiddleware { TenantJob }`.
 

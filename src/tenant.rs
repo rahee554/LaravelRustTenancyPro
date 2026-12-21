@@ -3,12 +3,14 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::database::endpoint::{EndpointError, join_host_port, split_endpoint};
 use crate::secret::Secret;
 
 /// Why a tenant id or database name was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TenantError {
-    /// A tenant id must be `[a-z0-9][a-z0-9_-]{0,63}`.
+    /// A tenant id must be `[a-z0-9][a-z0-9_-]{0,63}` and must not be a Windows device name
+    /// (`con`, `nul`, `com1`, ...): ids name storage directories.
     InvalidId(String),
     /// A status string is not one of the four lifecycle values.
     UnknownStatus(String),
@@ -55,7 +57,9 @@ impl std::error::Error for TenantError {}
 pub struct TenantId(String);
 
 impl TenantId {
-    /// Validates a tenant id.
+    /// Validates a tenant id: `[a-z0-9][a-z0-9_-]{0,63}`, and not a Windows device name such as
+    /// `con`, `nul` or `com1`. The id becomes a storage directory and a backup file name, and on a
+    /// Windows host a device name opens a device instead (same rule as tenant storage paths).
     pub fn new(id: impl Into<String>) -> Result<Self, TenantError> {
         let id = id.into();
         let valid = !id.is_empty()
@@ -63,7 +67,8 @@ impl TenantId {
             && id.as_bytes()[0].is_ascii_alphanumeric()
             && id
                 .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+            && !crate::storage::path::is_reserved_name(&id);
         if valid {
             Ok(Self(id))
         } else {
@@ -154,6 +159,42 @@ pub struct TenantDatabase {
     pub password: Secret,
 }
 
+impl TenantDatabase {
+    /// A tenant database on the default MySQL port.
+    pub fn new(
+        host: impl Into<String>,
+        name: DatabaseName,
+        username: impl Into<String>,
+        password: Secret,
+    ) -> Self {
+        Self {
+            host: host.into(),
+            name,
+            username: username.into(),
+            password,
+        }
+    }
+
+    /// Sets the port. [`host`](Self::host) holds `host[:port]`, so this rewrites it; the default
+    /// port 3306 is written as no port. Fails when `host` already carries a port or is invalid.
+    pub fn with_port(mut self, port: u16) -> Result<Self, EndpointError> {
+        self.host = join_host_port(&self.host, port)?;
+        Ok(self)
+    }
+
+    /// The bare host and the port, split from [`host`](Self::host). The port is 3306 when the host
+    /// text has none. Tools that take `--host` and `--port` separately must use this, never the raw
+    /// `host` field.
+    pub fn endpoint(&self) -> Result<(&str, u16), EndpointError> {
+        split_endpoint(&self.host)
+    }
+
+    /// The port, 3306 when the host text has none. `None` when the host text is invalid.
+    pub fn port(&self) -> Option<u16> {
+        self.endpoint().ok().map(|(_, port)| port)
+    }
+}
+
 /// A tenant as the registry knows it: identity, status, and database location.
 ///
 /// The fields are public so a loader can build the value it returns. A hand-built `Tenant` is not
@@ -191,6 +232,27 @@ mod tests {
             TenantId::new(long.clone()),
             Err(TenantError::InvalidId(long))
         );
+    }
+
+    #[test]
+    fn tenant_ids_refuse_windows_device_names() {
+        for bad in ["con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt0"] {
+            assert_eq!(
+                TenantId::new(bad),
+                Err(TenantError::InvalidId(bad.to_owned()))
+            );
+        }
+        for ok in [
+            "con1",
+            "console",
+            "nul-tenant",
+            "com10",
+            "lpt",
+            "acom1",
+            "com_1",
+        ] {
+            assert!(TenantId::new(ok).is_ok(), "{ok} should be valid");
+        }
     }
 
     #[test]
@@ -265,6 +327,20 @@ mod tests {
         let long = TenantId::new("A".repeat(10_000)).unwrap_err().to_string();
         assert!(long.len() < 120, "message is {} bytes", long.len());
         assert!(long.ends_with("...`"));
+    }
+
+    #[test]
+    fn database_endpoint_splits_host_and_port_with_default_3306() {
+        let db = |host: &str| {
+            TenantDatabase::new(host, DatabaseName::new("t").unwrap(), "u", Secret::new("p"))
+        };
+        assert_eq!(db("h").endpoint(), Ok(("h", 3306)));
+        assert_eq!(db("h:3307").endpoint(), Ok(("h", 3307)));
+        assert_eq!(db("h").with_port(3307).unwrap().host, "h:3307");
+        assert_eq!(db("h").with_port(3306).unwrap().host, "h");
+        assert!(db("h:1").with_port(2).is_err());
+        assert_eq!(db("h:3307").port(), Some(3307));
+        assert_eq!(db("-h").port(), None);
     }
 
     #[test]

@@ -7,18 +7,50 @@ license = "MIT"
 description = "Isolated database-per-tenant multitenancy for the Laravel Rust framework"
 readme = "README.md"
 repository = "https://github.com/rahee554/LaravelRustTenancyPro"
-keywords = ["multitenancy", "tenancy", "laravel", "saas"]
-categories = ["web-programming"]
+homepage = "https://github.com/rahee554/LaravelRustTenancyPro"
+keywords = ["multitenancy", "tenancy", "laravel", "saas", "mysql"]
+categories = ["web-programming", "database"]
+# Local tooling, planning files, the docs site and the brand kit are not part of the published crate.
+exclude = [
+    "/.axonloop/", "/.claude/", "/.cargo/", "/.github/", "/.playwright-mcp/", "/_site/",
+    "/AGENTS.md", "/CLAUDE.md", "/axonloop.cmd", "/.mcp.json",
+    "/plan/", "/plan.md", "/references/", "/scripts/", "/fuzz/", "/examples/",
+    "/LaravelRustTenancyTestApp/",
+    "/docs/site/", "/docs/index.html", "/assets/brand-kit/",
+    "*.png", "!/assets/brand/*.png",
+]
 
 [dependencies]
 idna = "1"
 moka = { version = "0.12", features = ["future"] }
-laravel-rust = { version = "0.3.0", default-features = false, optional = true }
+laravel-rust = { version = "0.4.0", default-features = false, optional = true }
+# The framework facade hides `Migrator` and `MigrationsInternals`. The MySQL backend needs them to read
+# a migration set's names and run it on a tenant connection (src/mysql/migrate.rs). Same version as laravel-rust.
+laravel_database = { package = "laravel-rust-database", version = "0.4.0", default-features = false, features = ["database-mysql"], optional = true }
+# The facade re-exports `str::random` (panics without OS randomness) but not `str::try_random`, which
+# returns an error instead. Impersonation tokens must fail closed, not panic (src/impersonation/token.rs).
+# Already in Cargo.lock through laravel-rust; same version.
+laravel_core = { package = "laravel-rust-core", version = "0.4.0", default-features = false, optional = true }
+# SCRAM-SHA-256 verifiers for per-tenant PostgreSQL roles (src/postgres/scram.rs, ADR-0010): the server
+# is sent a verifier, never the password. All three are already in Cargo.lock through laravel-rust-core
+# 0.4.0 (same versions); no new crate is added.
+hmac = { version = "0.13", optional = true }
+sha2 = { version = "0.11", optional = true }
+base64 = { version = "0.23", optional = true }
 
 [features]
 default = []
-laravel = ["dep:laravel-rust", "laravel-rust/database-mysql"]
-mysql = ["laravel"]
+laravel = ["dep:laravel-rust", "dep:laravel_core", "laravel-rust/database-mysql"]
+mysql = ["laravel", "dep:laravel_database"]
+# PostgreSQL tenant databases (src/postgres/): typed connection options, pool routing and a database
+# manager, and opt-in role per tenant (ADR-0010). Turns on the framework's own PostgreSQL driver, plus
+# hmac, sha2 and base64 for SCRAM verifiers (already in the lock file through the framework).
+postgres = ["laravel", "laravel-rust/database-postgres", "dep:hmac", "dep:sha2", "dep:base64"]
+# SQLite tenant files: path confinement and identifier checks (src/sqlite/), std-only on their own.
+# Together with `laravel` it also turns on the framework's SQLite driver (weak feature: nothing is
+# pulled in without `laravel`), so `TenantConnection::with_sqlite_directory` can register each
+# tenant's `tenant:<id>` connection as a SQLite connection to that tenant's file (ADR-0009).
+sqlite = ["laravel-rust?/database-sqlite"]
 # Lets the tests build the framework's Redis cache store (see src/cache/tests/redis.rs).
 redis = ["laravel", "laravel-rust/redis"]
 

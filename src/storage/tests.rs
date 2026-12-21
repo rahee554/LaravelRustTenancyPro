@@ -107,3 +107,41 @@ fn s3_credentials_never_appear_in_debug() {
         "{text}"
     );
 }
+
+#[test]
+fn windows_device_names_and_invalid_characters_are_refused() {
+    for bad in [
+        "CON",
+        "con.txt",
+        "a/NUL",
+        "a/nul.tar.gz",
+        "COM1",
+        "lpt9.png",
+        "COM\u{b9}",
+        "AUX .txt",
+        "CONIN$",
+        "a/b?c",
+        "a*b",
+        "a<b",
+        "a>b",
+        "a|b",
+        "a\"b",
+    ] {
+        assert_eq!(
+            validate_relative_path(bad),
+            Err(StoragePathError::Reserved),
+            "{bad}"
+        );
+    }
+    // Look-alikes that are ordinary names stay allowed.
+    for ok in [
+        "console.txt",
+        "com10.txt",
+        "COM",
+        "com0x",
+        "lpt",
+        "a/auxiliary",
+    ] {
+        assert_eq!(validate_relative_path(ok), Ok(ok), "{ok}");
+    }
+}

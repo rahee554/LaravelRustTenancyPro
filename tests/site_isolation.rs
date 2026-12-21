@@ -5,7 +5,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::task::{Context, Poll, Waker};
 
-use laravel_rust_tenancy_pro::queue::{JobPolicy, TenantStamp, restore_tenant};
+use laravel_rust_tenancy_pro::queue::{JobPolicy, run_in_tenant};
 use laravel_rust_tenancy_pro::scope::TenantScope;
 use laravel_rust_tenancy_pro::site::{
     AssetError, FileSiteSource, MemorySiteSource, SiteError, SiteProfile, SiteResponse, asset_path,
@@ -41,10 +41,12 @@ fn tenant(id: &str, status: TenantStatus) -> Tenant {
 
 fn context(id: &str, status: TenantStatus) -> Option<TenantContext> {
     let t = tenant(id, status);
-    let stamp = TenantStamp::from_payload(Some(id)).unwrap();
-    block_on(restore_tenant(&stamp, JobPolicy::default(), |_| async {
-        Ok::<_, Infallible>(Some(t))
-    }))
+    block_on(run_in_tenant(
+        Some(id),
+        JobPolicy::default(),
+        |_| async { Ok::<_, Infallible>(Some(t)) },
+        |ctx| async move { ctx },
+    ))
     .ok()
 }
 

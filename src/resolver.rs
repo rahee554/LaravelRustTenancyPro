@@ -21,9 +21,17 @@ pub struct RequestParts {
     pub path: String,
     /// Headers the caller decided to expose to the resolver (for example from a trusted proxy).
     pub headers: Vec<(String, String)>,
-    /// The address the connection came from. The header resolver trusts a header only when this
-    /// address is in its trusted-proxy list.
+    /// The address the connection came from. The header, query and origin resolvers trust their
+    /// value only when this address is in their trusted-proxy list.
     pub peer: Option<IpAddr>,
+    /// The raw query string of the URL, without the `?`, if any. Read only by the query resolver.
+    pub query: Option<String>,
+}
+
+/// Whether the direct peer is one of the trusted proxies. An absent peer is never trusted. Both
+/// lists are canonical, so `::ffff:10.0.0.1` matches `10.0.0.1`.
+pub(crate) fn from_trusted_peer(peer: Option<IpAddr>, trusted_proxies: &[IpAddr]) -> bool {
+    peer.is_some_and(|peer| trusted_proxies.contains(&peer.to_canonical()))
 }
 
 /// The identity a resolver found. The registry turns it into a tenant.
@@ -50,6 +58,18 @@ pub enum ResolveError {
     /// The tenant header appears more than once with different values. Refused, because which one
     /// a proxy and this crate each pick is ambiguous, and an attacker could exploit the gap.
     AmbiguousHeader,
+    /// The tenant query parameter came from an address that is not a trusted proxy. Refused.
+    UntrustedQuery,
+    /// The tenant query parameter has a value that is not a valid tenant id.
+    BadQuery(TenantError),
+    /// The tenant query parameter appears more than once with different values. Refused.
+    AmbiguousQuery,
+    /// The `Origin` header came from an address that is not a trusted proxy. Refused.
+    UntrustedOrigin,
+    /// The `Origin` header is not a serialised `http` or `https` origin with a valid host.
+    BadOrigin,
+    /// The `Origin` header appears more than once with different values. Refused.
+    AmbiguousOrigin,
 }
 
 impl fmt::Display for ResolveError {
@@ -64,6 +84,20 @@ impl fmt::Display for ResolveError {
             Self::AmbiguousHeader => f.write_str(
                 "tenant header refused: it appears more than once with different values",
             ),
+            Self::UntrustedQuery => f.write_str(
+                "tenant query parameter refused: the request is not from a trusted proxy",
+            ),
+            Self::BadQuery(err) => write!(f, "cannot identify tenant from query parameter: {err}"),
+            Self::AmbiguousQuery => f.write_str(
+                "tenant query parameter refused: it appears more than once with different values",
+            ),
+            Self::UntrustedOrigin => {
+                f.write_str("origin refused: the request is not from a trusted proxy")
+            }
+            Self::BadOrigin => f.write_str("cannot identify tenant from origin"),
+            Self::AmbiguousOrigin => {
+                f.write_str("origin refused: it appears more than once with different values")
+            }
         }
     }
 }
@@ -86,6 +120,10 @@ pub enum ResolverKind {
     Path,
     /// Tenant from a header set by a trusted proxy.
     Header,
+    /// Tenant from the `tenant` query parameter, read only from a trusted proxy.
+    Query,
+    /// Tenant from the host of the `Origin` header, read only from a trusted proxy.
+    Origin,
 }
 
 impl FromStr for ResolverKind {
@@ -96,8 +134,10 @@ impl FromStr for ResolverKind {
             "domain" => Ok(Self::Domain),
             "path" => Ok(Self::Path),
             "header" => Ok(Self::Header),
+            "query" => Ok(Self::Query),
+            "origin" => Ok(Self::Origin),
             other => Err(format!(
-                "unknown TENANCY_PRO_RESOLVER `{other}`; use domain, path or header"
+                "unknown TENANCY_PRO_RESOLVER `{other}`; use domain, path, header, query or origin"
             )),
         }
     }
@@ -123,8 +163,10 @@ pub fn build_trusted(
         ResolverKind::Path => Box::new(PathResolver),
         ResolverKind::Header => Box::new(HeaderResolver {
             name: header_name.to_ascii_lowercase(),
-            trusted_proxies: trusted_proxies.to_vec(),
+            trusted_proxies: trusted_proxies.iter().map(IpAddr::to_canonical).collect(),
         }),
+        ResolverKind::Query => Box::new(QueryResolver::new(trusted_proxies)),
+        ResolverKind::Origin => Box::new(OriginResolver::new(trusted_proxies)),
     }
 }
 
@@ -177,11 +219,11 @@ impl TenantResolver for HeaderResolver {
         let Some(value) = values.next() else {
             return Ok(None);
         };
-        // The peer is matched as given: an IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) does not
-        // equal `10.0.0.1`, so it is refused. That fails closed; list both forms to trust both.
+        // Both sides are canonical, so an IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) is the same
+        // peer as `10.0.0.1`. Any other mismatch is refused (fail closed).
         let trusted = request
             .peer
-            .is_some_and(|peer| self.trusted_proxies.contains(&peer));
+            .is_some_and(|peer| self.trusted_proxies.contains(&peer.to_canonical()));
         if !trusted {
             return Err(ResolveError::UntrustedHeader);
         }
@@ -203,6 +245,12 @@ pub fn tenant_response_headers(header_name: &str) -> [(&'static str, String); 2]
         ("Cache-Control", "private, no-cache".to_owned()),
     ]
 }
+
+mod origin;
+mod query;
+
+pub use origin::{ORIGIN_HEADER, OriginResolver};
+pub use query::{DEFAULT_QUERY_PARAMETER, QueryResolver};
 
 #[cfg(test)]
 mod tests;

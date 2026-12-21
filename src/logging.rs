@@ -113,7 +113,9 @@ pub fn render_line(
     render(level, message, fields, tenant_log_id(context), redactor)
 }
 
-fn render(
+/// [`render_line`] with the tenant id given directly, for records whose tenant is not the
+/// request's context (an impersonation audit written on the central side, say).
+pub(crate) fn render(
     level: &str,
     message: &str,
     fields: &[(&str, &dyn fmt::Display)],

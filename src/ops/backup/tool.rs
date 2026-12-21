@@ -14,8 +14,16 @@ pub struct ToolCommand {
     pub program: String,
     /// Arguments, one per element. Never contains a password.
     pub args: Vec<String>,
-    /// Environment variables for the tool. Secrets are redacted in `Debug`.
+    /// Extra environment variables for the tool, redacted in `Debug`. Never a password: the
+    /// runner removes `MYSQL_PWD` (and the other variables that pick a target) after setting
+    /// these, so a password cannot reach the tool through its environment.
     pub env: Vec<(String, Secret)>,
+    /// The MySQL login password, for a MySQL client program. When `Some`, the runner writes it to
+    /// a private option file and passes `--defaults-file=<that file>` as the first argument,
+    /// ahead of `args`, then removes the file once the tool has exited (see the `option_file`
+    /// module). An empty password writes a file with no password line. `None`: no option file,
+    /// for a program that is not a MySQL client.
+    pub client_password: Option<Secret>,
 }
 
 /// The files wired to the tool's streams. They are open handles, never paths: the file the caller
@@ -42,7 +50,9 @@ pub struct ToolOutput {
 /// Runs a [`ToolCommand`]. Real code uses [`super::SystemRunner`]; tests use a fake.
 ///
 /// The call is async so a real runner can wait for the child without blocking an async worker.
-/// A real runner enforces a deadline and kills the child when the call is dropped.
+/// A real runner enforces a deadline and kills the child when the call is dropped. It must honour
+/// [`ToolCommand::client_password`]: the commands this crate builds carry no `--no-defaults`,
+/// because the `--defaults-file` the runner puts first takes its place.
 pub trait ProcessRunner: Send + Sync {
     /// Runs the command to completion.
     fn run<'a>(

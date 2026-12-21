@@ -32,6 +32,62 @@ jobs:
       - run: cargo test --features mysql
       # Compiles the live-Redis test (it stays ignored without a server).
       - run: cargo clippy --all-targets --features redis -- -D warnings
+      # PostgreSQL driver (PG-DRIVER-001): unit tests only, no live server.
+      - run: cargo clippy --all-targets --features postgres -- -D warnings
+      - run: cargo test --features postgres
+      # SQLite driver (SQLITE-DRIVER-001): std only, uses a temporary directory.
+      - run: cargo clippy --all-targets --features sqlite -- -D warnings
+      - run: cargo test --features sqlite
+      - run: cargo clippy --all-targets --features mysql,sqlite -- -D warnings
+      - run: cargo test --features mysql,sqlite
+      # The example is its own package (not a workspace member), so check it from its directory.
+      - run: cargo check
+        working-directory: examples/basic
+      - run: cargo test --manifest-path examples/basic/Cargo.toml
+
+  postgres-canary:
+    # PG-LIVE-001: the live PostgreSQL isolation canary (tests/postgres_canary.rs, ADR-0010)
+    # against a throw-away service container. The password is a literal for this ephemeral
+    # container only; it guards nothing and is not used anywhere else.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: tp_pg_ci_throwaway
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # The service has no TLS, so the canary's tenant connections use sslmode=disable too.
+      TENANCY_PG_URL: postgres://postgres:tp_pg_ci_throwaway@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --features postgres --test postgres_canary -- --ignored --test-threads=1
+
+  framework-version:
+    # COMPAT-001: warns (does not fail) when a newer laravel-rust release exists than the pin.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check pinned laravel-rust version
+        shell: bash
+        run: |
+          set +e
+          bash scripts/check-framework-version.sh
+          code=$?
+          if [ "$code" -eq 1 ]; then
+            echo "::warning title=laravel-rust update available::A newer laravel-rust release exists than the pin in Cargo.toml. See docs/INSTALLATION.md, Upgrading the framework."
+            exit 0
+          fi
+          exit "$code"
 
   supply-chain:
     runs-on: ubuntu-latest
@@ -42,6 +98,7 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+          arguments: --all-features
 
   fuzz:
     # cargo-fuzz needs a nightly toolchain (libFuzzer sanitizer flags), unlike the jobs above.

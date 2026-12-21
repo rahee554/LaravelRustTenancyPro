@@ -1,22 +1,29 @@
 //! A byte-at-a-time SQL lexer for the restore check.
 //!
 //! It turns the dump into tokens and statement ends. It follows the `mysql` client, not the SQL
-//! standard: executable comments (`/*! ... */`, `/*M! ... */`) are code, `--` needs a following
+//! standard: executable comments (`/*! ... */`) are code, `/*M! ... */` and `/*+ ... */` are refused, `--` needs a following
 //! space, and `;` inside an executable comment ends the statement. State carries across read
 //! chunks, so no line length limit applies. Only the shapes `mysqldump` writes are accepted; the
 //! rest is refused with a reason:
 //!
 //! - a backslash outside a string (`\r`, `\T`, `\P`, `\!` and every other client command);
 //! - a `/*` inside an executable comment, a NUL byte, an unterminated string or comment;
+//! - `--` followed by a control byte other than tab and LF (CR only as part of a CRLF line end),
+//!   or by a byte above 0x7F;
 //! - `DELIMITER` with anything but the routine delimiter `;;` to enter and `;` to leave it, or
 //!   with an argument longer than the line buffer.
 
 use super::tok::{Event, Refuse, Tok};
 
+mod tail;
+
 const WORD_CAP: usize = 256;
 const STR_CAP: usize = 256;
 const COMMENT_CAP: usize = 4096;
 const DELIM_CAP: usize = 64;
+const CONTROL: Refuse = "a control byte (vertical tab, form feed, ...) outside a string or comment";
+const DASH_HIGH: Refuse = "a byte above 0x7F right after `--`, which a charset may read as a space";
+const DASH_CR: Refuse = "a carriage return right after `--` that is not part of a CRLF line end";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum St {
@@ -25,6 +32,7 @@ enum St {
     Slash,
     Dash,
     DashDash,
+    DashCr,
     Line,
     BlockOpen,
     BlockM,
@@ -129,50 +137,23 @@ impl Lexer {
                 self.begin();
                 self.st = St::Back;
             }
+            // A `$` that starts a token can open a dollar-quoted string in a current Oracle client
+            // (`$$ ... $$`, `$tag$ ... $tag$`), inside which `;`, comments and `\\` commands are
+            // ignored. The scanner reads `$` as a word byte and would follow a different path, so a
+            // token-leading `$` is refused. A `$` inside a word (`a$b`) is still allowed.
+            b'$' => return Err("a dollar-quoted string ($$ ... $$)"),
             _ if is_word(b) => {
                 self.begin();
                 self.put(b, WORD_CAP);
                 self.st = St::Word;
             }
-            _ if b.is_ascii_whitespace() => {}
+            b' ' | b'\t' | b'\n' | b'\r' => {}
+            // The client and the server disagree about vertical tab, form feed and the other
+            // control bytes, so they are never accepted between tokens.
+            _ if b.is_ascii_control() => return Err(CONTROL),
             _ => self.tok(out, Tok::Punct(b)),
         }
         Ok(false)
-    }
-
-    fn end_word(&mut self, out: &mut Vec<Event>) -> Result<(), Refuse> {
-        let word = self.text();
-        self.st = St::Normal;
-        if self.at_start && word.eq_ignore_ascii_case("delimiter") {
-            if self.exec {
-                return Err("DELIMITER inside a comment");
-            }
-            self.begin();
-            self.st = St::DelimLine;
-            return Ok(());
-        }
-        self.tok(out, Tok::Word(word));
-        Ok(())
-    }
-
-    fn delimiter(&mut self, out: &mut Vec<Event>) -> Result<(), Refuse> {
-        if self.long {
-            return Err("DELIMITER longer than the scan buffer");
-        }
-        let arg = self.text();
-        self.at_start = true;
-        match (arg.trim(), self.double) {
-            (";;", false) => {
-                self.double = true;
-                out.push(Event::Block(true));
-            }
-            (";", true) => {
-                self.double = false;
-                out.push(Event::Block(false));
-            }
-            _ => return Err("DELIMITER other than ';;' around a routine and ';' after it"),
-        }
-        Ok(())
     }
 
     fn start_exec(&mut self) {
@@ -202,11 +183,30 @@ impl Lexer {
                 self.tok(out, Tok::Punct(b'-'));
                 return Ok(true);
             }
-            St::DashDash if b.is_ascii_whitespace() => {
+            St::DashDash if matches!(b, b' ' | b'\t' | b'\n') => {
                 self.begin();
                 self.st = St::Line;
                 return Ok(true);
             }
+            // `--` then CR: the client and the server would both start a comment here, but only the
+            // CRLF line end `mysqldump` writes on Windows (`--\r\n`) is accepted; any other byte
+            // after the CR (`--\r'`) is refused rather than relied on.
+            St::DashDash if b == b'\r' => self.st = St::DashCr,
+            St::DashCr if b == b'\n' => {
+                self.begin();
+                self.st = St::Line;
+                return Ok(true);
+            }
+            St::DashCr => return Err(DASH_CR),
+            // The client starts a `--` comment for every byte its charset calls whitespace
+            // (`my_isspace`: vertical tab and form feed too, 0xA0 in `latin1`), the server also
+            // for any control byte. Treating one as `- -` would let a quote after it open a string
+            // here that hides the next lines (`--\x0B '` then `DROP DATABASE other;`), so every
+            // control byte but tab, LF and the CR of a CRLF, and every byte above 0x7F, is refused
+            // rather than guessed at. Printable ASCII is never whitespace, so `--x` stays two
+            // minus signs.
+            St::DashDash if b.is_ascii_control() => return Err(CONTROL),
+            St::DashDash if !b.is_ascii() => return Err(DASH_HIGH),
             St::DashDash => {
                 self.st = St::Normal;
                 self.tok(out, Tok::Punct(b'-'));
@@ -218,9 +218,16 @@ impl Lexer {
                 out.push(Event::Comment(self.text()));
             }
             St::Line => self.put(b, COMMENT_CAP),
+            // `/*+ ... */` is an optimizer hint: the mysql client still runs backslash commands
+            // inside it (`\u db`, `\C charset`, `\! cmd`), unlike a plain comment. mysqldump
+            // never writes hints, so a dump with one is refused rather than scanned as a comment.
+            St::BlockOpen if b == b'+' => return Err("an optimizer hint comment (/*+ ... */)"),
             St::BlockOpen if b == b'!' => self.start_exec(),
             St::BlockOpen if b == b'M' => self.st = St::BlockM,
-            St::BlockM if b == b'!' => self.start_exec(),
+            // `/*M! ... */` is MariaDB-only executable code. The Oracle mysql client reads it as a plain
+            // comment that ends at the first `*/` even inside a quote, so the scanner and the client
+            // would disagree about where a statement ends. Refused rather than scanned.
+            St::BlockM if b == b'!' => return Err("a MariaDB executable comment (/*M! ... */)"),
             St::BlockOpen | St::BlockM => {
                 self.st = St::Block;
                 return Ok(true);
@@ -282,34 +289,5 @@ impl Lexer {
             St::DelimLine => self.put(b, DELIM_CAP),
         }
         Ok(false)
-    }
-
-    /// Ends the input; refuses an unterminated string, comment or routine block.
-    pub(super) fn finish(&mut self, out: &mut Vec<Event>) -> Result<(), Refuse> {
-        match self.st {
-            St::Normal => {}
-            St::Word => self.end_word(out)?,
-            St::Slash => self.tok(out, Tok::Punct(b'/')),
-            St::Dash => self.tok(out, Tok::Punct(b'-')),
-            St::DashDash => {
-                self.tok(out, Tok::Punct(b'-'));
-                self.tok(out, Tok::Punct(b'-'));
-            }
-            St::Line => out.push(Event::Comment(self.text())),
-            St::BackQ => {
-                let name = self.text();
-                self.tok(out, Tok::Quoted(name));
-            }
-            St::DelimLine => self.delimiter(out)?,
-            _ => return Err("an unterminated string or comment"),
-        }
-        if self.exec {
-            return Err("an unterminated executable comment");
-        }
-        if self.semi {
-            self.semi = false;
-            self.tok(out, Tok::Punct(b';'));
-        }
-        Ok(())
     }
 }

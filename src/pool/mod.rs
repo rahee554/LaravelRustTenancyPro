@@ -39,6 +39,7 @@ mod lease;
 mod limits;
 
 pub use budget::{PoolBudget, PoolError, PoolStats};
+#[cfg(feature = "laravel")]
 pub(crate) use connection::connection_name_of;
 pub use connection::{ConnectionSink, tenant_connection_name};
 pub use lease::PoolLease;

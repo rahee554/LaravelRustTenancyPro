@@ -41,7 +41,24 @@ fn restore_refuses_another_tenants_dump_unless_forced() {
         "no path in argv"
     );
 
-    assert!(restore("b", "a.sql", true).unwrap().forced);
+    // --force cannot move the target: the dump's own `USE tenant_a` would leave tenant b's database.
+    assert!(matches!(
+        restore("b", "a.sql", true),
+        Err(BackupError::ForeignSwitch { .. })
+    ));
+    assert_eq!(
+        runner.calls().len(),
+        1,
+        "the client never ran for the forced attempt"
+    );
+    // A dump without USE or CREATE DATABASE (mysqldump without --databases) can be forced in.
+    let loose = format!("-- Host: x    Database: tenant_a\nINSERT INTO t VALUES (1);\n{TRAILER}");
+    std::fs::write(d.join("loose.sql"), &loose).unwrap();
+    assert!(matches!(
+        restore("b", "loose.sql", false),
+        Err(BackupError::DatabaseMismatch { .. })
+    ));
+    assert!(restore("b", "loose.sql", true).unwrap().forced);
     assert!(
         runner.calls()[1]
             .args

@@ -17,7 +17,10 @@ mkdir -p "$out"
 
 cp -r "$root/docs" "$out/docs"
 cp -r "$root/assets" "$out/assets"
-cp "$root/CONTRIBUTING.md" "$root/SECURITY.md" "$out/"
+cp "$root/CONTRIBUTING.md" "$root/SECURITY.md" "$root/llms.txt" "$out/"
+
+# The site's favicon folder is a copy of the brand kit's, so regenerated icons are never stale.
+cp "$root/assets/brand-kit/favicon/"* "$out/docs/site/favicon/"
 
 # Pages runs Jekyll by default, which would skip files starting with an underscore
 # and rewrite paths. The site is plain static HTML, so turn it off.
@@ -39,11 +42,26 @@ cat > "$out/index.html" <<'EOF'
 </html>
 EOF
 
+# Every in-page #anchor on the docs site must have a matching id.
+site_page="$out/docs/site/index.html"
+while IFS= read -r anchor; do
+  if ! grep -q "id=\"$anchor\"" "$site_page"; then
+    echo "broken anchor in docs/site/index.html: #$anchor" >&2
+    exit 1
+  fi
+done < <(grep -oE 'href="#[^"]+' "$site_page" | sed 's/^href="#//' | sort -u)
+
+# Manifest icons must resolve too.
+for icon in $(grep -oE '"src": *"[^"]+' "$out/docs/site/favicon/site.webmanifest" | sed -E 's/.*"//'); do
+  [ -e "$out/docs/site/favicon/$icon" ] || { echo "manifest icon missing: $icon" >&2; exit 1; }
+done
+
 # Fail the build if any local link or asset does not resolve inside _site.
 missing=0
 while IFS= read -r page; do
   dir="$(dirname "$page")"
-  grep -ohE '(href|src)="[^"#?]+' "$page" | sed -E 's/^(href|src)="//' | sort -u | while IFS= read -r ref; do
+  # A page with no href or src makes grep exit 1, which pipefail would treat as a broken link.
+  { grep -ohE '(href|src)="[^"#?]+' "$page" || true; } | sed -E 's/^(href|src)="//' | sort -u | while IFS= read -r ref; do
     case "$ref" in http*|mailto*|//*) continue ;; esac
     if [ ! -e "$dir/$ref" ]; then
       echo "broken link in ${page#"$out"/}: $ref" >&2

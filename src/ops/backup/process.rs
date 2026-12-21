@@ -2,6 +2,10 @@
 //!
 //! The child is waited for on a dedicated OS thread, and the async caller awaits a hand-off, so
 //! an async worker is never blocked while `mysqldump` or `mysql` runs. This needs no runtime.
+//!
+//! A MySQL client gets its password in a private option file ([`OptionFile`]) passed as the first
+//! argument, never in the environment: `MYSQL_PWD` is removed from what the child inherits. The
+//! file is created just before the child starts and removed after it has exited, on every path.
 
 use std::fs::{File, OpenOptions};
 use std::future::Future;
@@ -16,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use crate::backend::BoxFuture;
 
+use super::option_file::OptionFile;
 use super::{BackupError, ProcessRunner, ToolCommand, ToolIo, ToolOutput};
 
 const MAX_STDERR: usize = 500;
@@ -25,7 +30,8 @@ const POLL: Duration = Duration::from_millis(25);
 /// How long a dump or restore may run before the child is killed.
 pub const TOOL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
-/// Variables a tool would read for its target; the command sets what it needs and nothing else.
+/// Variables a tool would read for its password or target. Removed after the command's own
+/// variables are set, so neither the parent's environment nor the command can supply them.
 const CLEARED_ENV: [&str; 4] = [
     "MYSQL_PWD",
     "MYSQL_HOST",
@@ -55,7 +61,12 @@ pub(crate) fn claim_file(path: &Path) -> Result<File, BackupError> {
 
 pub(crate) fn scrub(raw: &[u8], command: &ToolCommand) -> String {
     let mut text = String::from_utf8_lossy(raw).into_owned();
-    for (_, secret) in &command.env {
+    for secret in command
+        .env
+        .iter()
+        .map(|(_, s)| s)
+        .chain(&command.client_password)
+    {
         if !secret.expose().is_empty() {
             text = text.replace(secret.expose(), "[redacted]");
         }
@@ -83,6 +94,23 @@ fn drain_stderr(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle
     })
 }
 
+/// The child process: the option file's `--defaults-file` first (MySQL reads it only there), then
+/// the command's arguments; the password and target variables are removed from its environment.
+pub(crate) fn build_process(command: &ToolCommand, option_file: Option<&OptionFile>) -> Command {
+    let mut process = Command::new(&command.program);
+    if let Some(file) = option_file {
+        process.arg(file.argument());
+    }
+    process.args(&command.args);
+    for (key, value) in &command.env {
+        process.env(key, value.expose());
+    }
+    for key in CLEARED_ENV {
+        process.env_remove(key);
+    }
+    process
+}
+
 /// Blocking: starts the child with `io` as its streams and polls it until it exits. Past
 /// `timeout`, or once `cancel` is set, the child is killed and reaped.
 pub(crate) fn run_blocking(
@@ -91,14 +119,23 @@ pub(crate) fn run_blocking(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<ToolOutput, BackupError> {
-    let mut process = Command::new(&command.program);
-    process.args(&command.args);
-    for key in CLEARED_ENV {
-        process.env_remove(key);
-    }
-    for (key, value) in &command.env {
-        process.env(key, value.expose());
-    }
+    run_blocking_in(&std::env::temp_dir(), command, io, timeout, cancel)
+}
+
+/// [`run_blocking`] with the option file's directory made under `base`. The file outlives the
+/// child: it is dropped when this returns, after every path below has waited for the child.
+pub(crate) fn run_blocking_in(
+    base: &Path,
+    command: &ToolCommand,
+    io: ToolIo,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<ToolOutput, BackupError> {
+    let option_file = match &command.client_password {
+        Some(password) => Some(OptionFile::create_in(base, password)?),
+        None => None,
+    };
+    let mut process = build_process(command, option_file.as_ref());
     process.stdout(io.stdout.map_or_else(Stdio::null, Stdio::from));
     process.stdin(io.stdin.map_or_else(Stdio::null, Stdio::from));
     process.stderr(Stdio::piped());
