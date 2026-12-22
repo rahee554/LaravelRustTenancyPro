@@ -146,6 +146,31 @@ docker rm -f tp-mysql-canary
 
 For PostgreSQL use the command in the PostgreSQL section against a `postgres:16` container.
 
+## Live run notes and recorded status
+
+- Point `TENANCY_PRO_TEST_MYSQL_URL` only at a dedicated, disposable test database. Never use a shared server or one that holds real data; the suites create and drop tables and databases.
+- Run one live binary at a time, with `--ignored`:
+
+```sh
+cargo test --features mysql --test <name> -- --ignored --test-threads=1
+```
+
+- PostgreSQL: start a throw-away `postgres:16` container and set `TENANCY_PG_URL` as in the PostgreSQL section above. Remove the container afterwards.
+- Do not write URLs or passwords with credentials into this file, a log or a commit.
+
+Recorded status (last local runs):
+
+| Suite | Server | Result |
+|---|---|---|
+| `mysql_integration` | MariaDB 11, 127.0.0.1:3306 test database | passing |
+| `central_migrations_live` | MariaDB 11, 127.0.0.1:3306 test database | passing |
+| `concurrency` | MariaDB 11, 127.0.0.1:3306 test database | passing |
+| `backup_live` | MariaDB 11, 127.0.0.1:3306 test database | passing |
+| `tenant_user` | MariaDB 11, 127.0.0.1:3306 test database | fails closed by design on MariaDB |
+| `postgres_canary` | `postgres:16` container | passing |
+
+A failing suite is not a pass. On MariaDB, `tenant_user` asserts the refusal (`per-tenant DB users need MySQL 8.0.18+`, with no database, row or account left); that is not the per-tenant user canary. The canary itself runs only on MySQL 8.0.18+ and must be re-run there before it counts as verified.
+
 ## Status
 
 - The compose file and the live-test gating are in place.

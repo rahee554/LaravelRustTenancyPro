@@ -17,6 +17,10 @@ struct Recorder {
 }
 
 impl AccountAdmin for Recorder {
+    async fn is_mariadb(&self) -> BackendResult<bool> {
+        unreachable!("tenant:drop never creates an account, so it never probes the server")
+    }
+
     async fn user_exists(&self, _: &DbUser) -> BackendResult<bool> {
         unreachable!("tenant:drop never checks for an account")
     }

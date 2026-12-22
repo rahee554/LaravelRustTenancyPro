@@ -2168,6 +2168,7 @@ dependencies = [
  "laravel-rust-core",
  "laravel-rust-database",
  "moka",
+ "tracing",
 ]
 
 [[package]]

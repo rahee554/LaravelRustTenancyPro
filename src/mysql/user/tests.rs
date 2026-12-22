@@ -17,6 +17,10 @@ struct Recorder {
     password: Option<&'static str>,
     grant_fails: bool,
     drop_fails: bool,
+    /// What the version probe reports: `true` for MariaDB.
+    mariadb: bool,
+    /// How many version probes ran (they are reads, so they are not in `sent`).
+    probes: RefCell<u32>,
     sent: RefCell<Vec<String>>,
 }
 
@@ -34,6 +38,11 @@ impl Recorder {
 }
 
 impl AccountAdmin for Recorder {
+    async fn is_mariadb(&self) -> BackendResult<bool> {
+        *self.probes.borrow_mut() += 1;
+        Ok(self.mariadb)
+    }
+
     async fn user_exists(&self, user: &DbUser) -> BackendResult<bool> {
         self.sent
             .borrow_mut()
@@ -119,6 +128,25 @@ fn provisioned_user_debug_never_shows_the_password() {
     assert!(!debug.contains(PASSWORD), "{debug}");
     assert!(debug.contains("[redacted]"));
     assert_eq!(format!("{}", made.password), "[redacted]");
+}
+
+/// MariaDB has no `CREATE USER ... IDENTIFIED BY RANDOM PASSWORD`. The refusal comes before any
+/// statement: only the version probe runs, and nothing is created, granted or dropped.
+#[test]
+fn mariadb_is_refused_and_nothing_is_sent() {
+    let admin = Recorder {
+        mariadb: true,
+        ..Recorder::ok()
+    };
+    let err = create(&admin).unwrap_err().to_string();
+    assert_eq!(err, MARIADB_REFUSAL);
+    assert_eq!(err, "per-tenant DB users need MySQL 8.0.18+");
+    assert_eq!(*admin.probes.borrow(), 1, "one version probe");
+    assert!(
+        admin.sent().is_empty(),
+        "nothing sent after the probe: {:?}",
+        admin.sent()
+    );
 }
 
 #[test]

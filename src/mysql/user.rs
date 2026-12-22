@@ -5,7 +5,7 @@
 //! the error says whether that worked. A failed `CREATE USER` makes nothing (MySQL 8 account
 //! statements are atomic).
 
-use laravel::db::{self, AssertSqlSafe, Connection};
+use laravel::db::{self, AssertSqlSafe, Connection, Driver};
 
 use crate::backend::{BackendError, BackendResult};
 use crate::secret::Secret;
@@ -19,6 +19,11 @@ use super::sql;
 /// The shortest server-generated password accepted: MySQL's default
 /// `generated_random_password_length`. A server configured lower is refused.
 pub(super) const MIN_GENERATED_PASSWORD: usize = 20;
+
+/// The fixed refusal on MariaDB, which has no `CREATE USER ... IDENTIFIED BY RANDOM PASSWORD`. It
+/// is returned before any statement reaches the server (owner decision: option C). It carries no
+/// secret and no SQL text.
+pub(super) const MARIADB_REFUSAL: &str = "per-tenant DB users need MySQL 8.0.18+";
 
 /// A user created for one tenant database. The password is a [`Secret`], redacted in `Debug`.
 #[derive(Debug, Clone)]
@@ -39,6 +44,8 @@ pub(super) const USER_EXISTS_SQL: &str = "SELECT 1 FROM mysql.user WHERE User = 
 /// [`Connection`] implements it; the unit tests use a recorder, so the statements and the rollback
 /// order are tested without a server.
 pub(super) trait AccountAdmin {
+    /// Whether the server is MariaDB. Runs a read-only probe, never a statement that changes data.
+    async fn is_mariadb(&self) -> BackendResult<bool>;
     /// Whether an account with this user name exists on any host.
     async fn user_exists(&self, user: &DbUser) -> BackendResult<bool>;
     /// Runs a `CREATE USER ... IDENTIFIED BY RANDOM PASSWORD`. `Err`: the statement failed and
@@ -49,6 +56,21 @@ pub(super) trait AccountAdmin {
 }
 
 impl AccountAdmin for Connection {
+    /// The driver says MariaDB, or the server reports it. A MySQL driver can reach a MariaDB server,
+    /// so the version text is checked as well. A failed probe is an error, never a guess.
+    async fn is_mariadb(&self) -> BackendResult<bool> {
+        if self.driver() == Driver::MariaDb {
+            return Ok(true);
+        }
+        let version = self
+            .query("SELECT VERSION()")
+            .use_write_connection()
+            .scalar::<String>()
+            .await
+            .map_err(|e| fail("checking the database server version failed", e))?;
+        Ok(version.is_some_and(|v| v.contains("MariaDB")))
+    }
+
     /// Needs `SELECT` on `mysql.user` for the admin connection (security review M2).
     async fn user_exists(&self, user: &DbUser) -> BackendResult<bool> {
         self.query(USER_EXISTS_SQL)
@@ -111,6 +133,9 @@ pub(super) async fn create_limited_user(
     database: &DatabaseName,
     settings: &DbUserSettings,
 ) -> BackendResult<ProvisionedUser> {
+    if admin.is_mariadb().await? {
+        return Err(BackendError::new(MARIADB_REFUSAL));
+    }
     let user = tenant_user_name(database);
     let host = settings.host.clone();
     if admin.user_exists(&user).await? {

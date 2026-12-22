@@ -27,6 +27,7 @@ Framework check: the cited behaviours were re-checked against `laravel-rust` 0.4
 | L10 | Low | Two host parsers disagree (`src/middleware/settings.rs` vs `src/database/endpoint.rs`). | One parser. |
 | L11 | Low | Separate HTTP/queue `PoolBudget`s can evict each other. | One budget from the container. |
 | L12 | Low | `deny.toml` advisory DB not refreshed; `mysql`/all-features tree unchecked. | `cargo deny check --all-features` online as a release gate. |
+| R1 | Low | **Accepted residual risk, documented.** An untrusted local reverse proxy that sets none of the forwarding headers can make remote clients look like loopback. In practice only `X-Real-IP` lets the check catch a local proxy. The boundary is the `APP_ENV` allowlist (`local` or `testing`) plus strict-mode refusal. | No code fix. Keep the central console on the allowlisted environments only, and do not expose a local proxy that forwards to it without setting the forwarding headers. |
 
 Verified safe: DDL quoting and identifier allow-lists, header resolution trust, domain normalization, fail-closed routing, pool leasing, secrets redaction, session guard, cache keys, storage and site serving, backup/restore process handling, log escaping, `unsafe` forbidden, no panics in non-test code.
 

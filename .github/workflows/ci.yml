@@ -45,6 +45,17 @@ jobs:
         working-directory: examples/basic
       - run: cargo test --manifest-path examples/basic/Cargo.toml
 
+  central-console:
+    # Package-owned central console (feature `central-console`): lint and unit tests, no live server.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy --all-targets --features mysql,central-console -- -D warnings
+      - run: cargo test --features mysql,central-console --lib central_console
+
   postgres-canary:
     # PG-LIVE-001: the live PostgreSQL isolation canary (tests/postgres_canary.rs, ADR-0010)
     # against a throw-away service container. The password is a literal for this ephemeral

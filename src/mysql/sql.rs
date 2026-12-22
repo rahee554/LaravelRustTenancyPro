@@ -30,8 +30,8 @@ fn account(user: &DbUser, host: &DbHost) -> String {
     format!("'{}'@'{}'", user.as_str(), host.as_str())
 }
 
-/// `CREATE USER ... IDENTIFIED BY RANDOM PASSWORD` (MySQL 8.0.18 or later; MariaDB lacks it and
-/// the statement then fails, which is the safe outcome). The server returns the generated
+/// `CREATE USER ... IDENTIFIED BY RANDOM PASSWORD` (MySQL 8.0.18 or later). MariaDB lacks it, so
+/// `create_limited_user` refuses MariaDB before this statement is ever sent. The server returns the generated
 /// password in a result set. `max_user_connections` caps the account's simultaneous connections.
 pub fn create_user_random_password(
     user: &DbUser,

@@ -28,8 +28,11 @@ laravel::db::migrations!(fn tenant_migrations = "tests/fixtures/tenant_migration
 
 const USER_SQL: &str = "SELECT COUNT(*) FROM mysql.user WHERE User = ?";
 
-/// The central schema, then tenants `tpa` and `tpb` through `tenant:create`, loaded back.
-async fn create_two(admin: &MysqlTenantAdmin, setup: &Connection) -> Result<Vec<Tenant>, String> {
+/// The MariaDB refusal from `create_limited_user` (`src/mysql/user.rs`), as `tenant:create` returns it.
+const MARIADB_REFUSAL: &str = "per-tenant DB users need MySQL 8.0.18+";
+
+/// The central database with its schema.
+async fn central_db(setup: &Connection) -> Result<(), String> {
     run(setup, format!("CREATE DATABASE `{CENTRAL}`")).await?;
     let central = laravel::db::connection(CENTRAL).map_err(err("central"))?;
     let schema = central_schema();
@@ -40,7 +43,13 @@ async fn create_two(admin: &MysqlTenantAdmin, setup: &Connection) -> Result<Vec<
     migrator
         .migrate(|_| {})
         .await
-        .map_err(err("central migrations"))?;
+        .map(|_| ())
+        .map_err(err("central migrations"))
+}
+
+/// The central schema, then tenants `tpa` and `tpb` through `tenant:create`, loaded back.
+async fn create_two(admin: &MysqlTenantAdmin, setup: &Connection) -> Result<Vec<Tenant>, String> {
+    central_db(setup).await?;
     for (id, db) in [("tpa", "tp_dbuser_a"), ("tpb", "tp_dbuser_b")] {
         let domain = format!("{id}.example.test");
         create_tenant(admin, id, &domain, db, None, None, Secret::new(""))
@@ -182,6 +191,41 @@ async fn drop_and_orphan(admin: &MysqlTenantAdmin, setup: &Connection) -> Result
     )
 }
 
+/// MariaDB has no `CREATE USER ... IDENTIFIED BY RANDOM PASSWORD`, so `tenant:create` fails closed
+/// before any `CREATE USER`. The refusal rolls the tenant back: no database, no row, no account.
+async fn refused_on_mariadb(admin: &MysqlTenantAdmin, setup: &Connection) -> Result<(), String> {
+    central_db(setup).await?;
+    let made = create_tenant(
+        admin,
+        "tpa",
+        "tpa.example.test",
+        "tp_dbuser_a",
+        None,
+        None,
+        Secret::new(""),
+    )
+    .await;
+    let text = made
+        .err()
+        .map(|e| e.to_string())
+        .ok_or("MariaDB created a tenant with a per-tenant user")?;
+    check(text.contains(MARIADB_REFUSAL), &text)?;
+    let schema = "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?";
+    check(
+        count(setup, schema, "tp_dbuser_a").await? == 0,
+        "no tenant database was left",
+    )?;
+    let row = "SELECT COUNT(*) FROM tp_dbuser_central.tenants WHERE id = ?";
+    check(
+        count(setup, row, "tpa").await? == 0,
+        "no tenant row was left",
+    )?;
+    check(
+        count(setup, USER_SQL, "u_tp_dbuser_a").await? == 0,
+        "no database account was created",
+    )
+}
+
 async fn scenario() -> Result<(), String> {
     let setup = laravel::db::connection("tp_dbuser_setup").map_err(err("setup"))?;
     let settings = settings();
@@ -190,6 +234,13 @@ async fn scenario() -> Result<(), String> {
     let seeders = Arc::new(ModuleSeeders::new());
     let backend = MysqlBackend::new(settings.clone(), catalog, modules, seeders);
     let admin = MysqlTenantAdmin::new(settings, Arc::new(backend));
+    let version = setup
+        .server_version()
+        .await
+        .map_err(err("server version"))?;
+    if version.contains("MariaDB") {
+        return refused_on_mariadb(&admin, &setup).await;
+    }
     let tenants = create_two(&admin, &setup).await?;
     canary(&tenants[0], &tenants[1]).await?;
     drop_and_orphan(&admin, &setup).await
