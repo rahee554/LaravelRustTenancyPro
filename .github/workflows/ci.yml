@@ -86,6 +86,11 @@ jobs:
         shell: bash
         run: |
           test -n "$TENANCY_PG_URL" || { echo "TENANCY_PG_URL is unset: the canary would skip"; exit 1; }
+      # The canary's admin connection targets tp_pg_admin; the image does not create it.
+      - name: Create the canary admin database
+        env:
+          PGPASSWORD: tp_pg_ci_throwaway
+        run: psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE tp_pg_admin;"
       - run: cargo test --features postgres --test postgres_canary -- --ignored --test-threads=1
 
   mysql-canary:

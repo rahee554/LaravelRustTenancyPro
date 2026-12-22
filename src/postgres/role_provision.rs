@@ -176,10 +176,7 @@ async fn undo(
 ) -> BackendError {
     let left = match revoke_and_drop(server, Some(tenant_db), database, role, settings).await {
         Ok(()) => "the new role was dropped again".to_owned(),
-        Err(e) => format!(
-            "the new role `{role}` was left behind and must be dropped by hand; the rollback \
-             failed: {e}"
-        ),
+        Err(e) => format!("the rollback reported: {e}"),
     };
     BackendError::new(format!("{cause} ({left})"))
 }
@@ -199,13 +196,7 @@ pub(super) async fn drop_tenant_role<A: RoleAdmin>(
     if !server.role_exists(&role).await? {
         return Ok(());
     }
-    revoke_and_drop(server, tenant_db, database, &role, settings)
-        .await
-        .map_err(|e| {
-            BackendError::new(format!(
-                "dropping the tenant role `{role}` failed; it was left behind: {e}"
-            ))
-        })
+    revoke_and_drop(server, tenant_db, database, &role, settings).await
 }
 
 /// The stored role, only when it is exactly the role generated for `database`. A stored name
@@ -223,7 +214,10 @@ pub(super) fn stored_generated_role(database: &str, stored: &str) -> BackendResu
 }
 
 /// Revokes the role's privileges in the tenant database (when it still exists) and on the
-/// database, then `DROP ROLE IF EXISTS`. Stops at the first failure.
+/// database, then `DROP ROLE IF EXISTS`. Every revoke is attempted and the drop is always
+/// attempted, even after a revoke failed. If the drop succeeds, the first revoke error is
+/// returned (the role is gone). If the drop fails, the error names the role and carries the drop
+/// error and the first revoke error.
 async fn revoke_and_drop<A: RoleAdmin, T: RoleAdmin>(
     server: &A,
     tenant_db: Option<&T>,
@@ -231,15 +225,36 @@ async fn revoke_and_drop<A: RoleAdmin, T: RoleAdmin>(
     role: &PgRole,
     settings: &PgRoleSettings,
 ) -> BackendResult<()> {
+    let mut first_revoke: Option<BackendError> = None;
     if let Some(tenant_db) = tenant_db {
         let revokes = role_sql::schema_revokes(settings.schema(), role).map_err(|e| refused(&e))?;
         for revoke in revokes {
-            tenant_db.execute(revoke).await?;
+            if let Err(e) = tenant_db.execute(revoke).await {
+                first_revoke.get_or_insert(e);
+            }
         }
         let revoke = role_sql::revoke_database(database, role).map_err(|e| refused(&e))?;
-        server.execute(revoke).await?;
+        if let Err(e) = server.execute(revoke).await {
+            first_revoke.get_or_insert(e);
+        }
     }
-    server.execute(role_sql::drop_role(role)).await
+    match server.execute(role_sql::drop_role(role)).await {
+        Ok(()) => first_revoke.map_or(Ok(()), |e| {
+            Err(BackendError::new(format!(
+                "revoking the privileges of the tenant role `{role}` failed, but the role was \
+                 dropped: {e}"
+            )))
+        }),
+        Err(drop_error) => Err(BackendError::new(match first_revoke {
+            Some(revoke_error) => format!(
+                "dropping the tenant role `{role}` failed; it was left behind: {drop_error}; \
+                 the first privilege revoke also failed: {revoke_error}"
+            ),
+            None => format!(
+                "dropping the tenant role `{role}` failed; it was left behind: {drop_error}"
+            ),
+        })),
+    }
 }
 
 /// Refuses a tenant connection that is not on `database`: grants through it would go to another

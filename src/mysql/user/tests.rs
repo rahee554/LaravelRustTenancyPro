@@ -19,6 +19,8 @@ struct Recorder {
     drop_fails: bool,
     /// What the version probe reports: `true` for MariaDB.
     mariadb: bool,
+    /// `true`: the version probe fails (the server cannot be asked). Nothing is decided then.
+    probe_fails: bool,
     /// How many version probes ran (they are reads, so they are not in `sent`).
     probes: RefCell<u32>,
     sent: RefCell<Vec<String>>,
@@ -40,6 +42,11 @@ impl Recorder {
 impl AccountAdmin for Recorder {
     async fn is_mariadb(&self) -> BackendResult<bool> {
         *self.probes.borrow_mut() += 1;
+        if self.probe_fails {
+            return Err(BackendError::new(
+                "checking the database server version failed",
+            ));
+        }
         Ok(self.mariadb)
     }
 
@@ -147,6 +154,41 @@ fn mariadb_is_refused_and_nothing_is_sent() {
         "nothing sent after the probe: {:?}",
         admin.sent()
     );
+}
+
+/// Tenant create runs `refuse_mariadb` in `reserve`, before any write. On MariaDB it refuses with
+/// the fixed text, and the gate sends no statement.
+#[test]
+fn tenant_create_refuses_mariadb_before_any_write() {
+    let admin = Recorder {
+        mariadb: true,
+        ..Recorder::ok()
+    };
+    let err = block_on(refuse_mariadb(&admin)).unwrap_err().to_string();
+    assert_eq!(err, "per-tenant DB users need MySQL 8.0.18+");
+    assert_eq!(*admin.probes.borrow(), 1);
+    assert!(admin.sent().is_empty(), "{:?}", admin.sent());
+}
+
+#[test]
+fn the_gate_passes_mysql_and_sends_nothing() {
+    let admin = Recorder::ok();
+    block_on(refuse_mariadb(&admin)).unwrap();
+    assert_eq!(*admin.probes.borrow(), 1);
+    assert!(admin.sent().is_empty());
+}
+
+/// A probe that fails is an error, never a guess: no account is created and nothing is sent.
+#[test]
+fn a_failed_probe_refuses_and_sends_nothing() {
+    let admin = Recorder {
+        probe_fails: true,
+        ..Recorder::ok()
+    };
+    assert!(create(&admin).is_err());
+    assert!(admin.sent().is_empty(), "{:?}", admin.sent());
+    assert!(block_on(refuse_mariadb(&admin)).is_err());
+    assert!(admin.sent().is_empty());
 }
 
 #[test]

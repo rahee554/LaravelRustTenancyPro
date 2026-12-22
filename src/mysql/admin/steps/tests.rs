@@ -15,7 +15,7 @@ use laravel::config::database::ConnectionConfig;
 
 use super::*;
 use crate::domain::Domain;
-use crate::mysql::settings::test_settings;
+use crate::mysql::settings::{DbUserSettings, test_settings};
 use crate::secret::Secret;
 
 /// The admin (and central) server of this app. Nothing listens there.
@@ -88,6 +88,26 @@ async fn create_with_a_default_server_off_the_admin_server_is_refused() {
         err.contains("not supported yet") && err.contains("`tenant-db-b`"),
         "{err}"
     );
+}
+
+/// With the per-tenant user wanted, `reserve` probes the server before its first write. Nothing
+/// listens here, so the probe fails and the error is the probe's, not the `INSERT`'s: the row is
+/// never written. (The MariaDB refusal itself is tested on a recorder in `mysql::user::tests`.)
+#[laravel::test(app = app)]
+async fn a_wanted_user_probes_the_server_before_the_row_is_written() {
+    let s = settings().with_db_users(DbUserSettings {
+        enabled: true,
+        ..Default::default()
+    });
+    let err = reserve(&s, &new_tenant(None))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.starts_with("checking the database server version failed"),
+        "{err}"
+    );
+    assert!(!err.contains("registering the tenant failed"), "{err}");
 }
 
 /// Control: on the admin server the step passes the check and tries the central `INSERT`, which

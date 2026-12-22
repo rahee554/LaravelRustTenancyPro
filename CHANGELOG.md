@@ -32,7 +32,7 @@ First development series, working towards 0.1.0 (`Cargo.toml` already declares `
 - Maintenance for one tenant, every tenant or the central application, separate from `TenantStatus` (an active tenant stays active). `MaintenanceScope` (`Tenant`, `AllTenants`, `Central`), `MaintenanceState` (message, `Retry-After`, start time; message checked: at most 500 characters, not blank, no control characters), `MaintenanceStore` port with `SqlMaintenanceStore` (feature `laravel`, central `tenancy_maintenance` table, now created by the `create_tenants_table` migration) and `MemoryMaintenanceStore`, and `MaintenanceCache` (one snapshot per 30 s TTL, single-flight loads, `invalidate()`, the registry's epoch rule). `InitializeTenancy::with_maintenance` answers a resolved tenant in maintenance with a 503 (`no-store`, `Retry-After`, the message or a fixed default) before the pool is touched; unknown and suspended tenants keep the 404; an unreadable table is the lookup-failure 503 (fail closed). `CentralMaintenance` middleware and `MaintenanceCache::is_central_in_maintenance` (fails closed to `true`) for the landlord app. Command `tenant:maintenance on|off|status` with `<id>`, `--all` or `--central`; `on` needs `--confirm=<id>|all|central` (exact, checked before any I/O) and an existing tenant (`TenantAdmin::find`). Sends `TenantMaintenanceStarted`/`TenantMaintenanceEnded` for a tenant scope on real changes only; `--all` and `--central` send none. Code: `src/maintenance.rs`, `src/maintenance/`, `src/middleware/maintenance.rs`, `src/ops/maintenance.rs`, `src/commands/tenant_maintenance.rs`; tests: `src/maintenance/tests.rs`, `src/middleware/resolution/maintenance_tests.rs`, `src/ops/maintenance/tests.rs`, `src/commands/tenant_maintenance/tests.rs` (SQLite central table), render test in `src/database/migrations/2026_01_01_000001_create_tenants_table.rs`.
 
 **Central console**
-- Package-owned central console, registered by `TenancyConsoleProvider`. Off by default; it runs only when enabled and `APP_ENV` is `local` or `testing`, and it accepts requests only from a loopback address (loopback guard).
+- Package-owned central console, registered by `TenancyConsoleProvider`. Off by default; it runs only when enabled and `APP_ENV` is `local` or `testing`, and it accepts requests only from a loopback address (loopback guard). The guard also requires a same-origin fetch (`Sec-Fetch-Site` absent, `none` or `same-origin`), no proxy forwarding header, and the configured host.
 
 **Core**
 - Tenant domain normalization and exact central-domain check: `src/domain/`, tests `src/domain/tests.rs`, `tests/prop_host.rs`.
@@ -47,7 +47,7 @@ First development series, working towards 0.1.0 (`Cargo.toml` already declares `
 - Central schema as framework migrations: `src/database/migrations/`; modules, route visibility and seeders: `src/modules.rs`, `src/assignments.rs`, `src/seeding.rs`.
 - Per-tenant connection routing with a bounded pool budget (idle and LRU eviction; leased pools never evicted): `src/pool/`, tests `src/pool/tests.rs`, `src/pool/concurrency_tests.rs`.
 - Database mode, central by default with an optional dedicated database per tenant: `src/database_mode.rs`, tests `tests/database_mode.rs`.
-- Per-tenant MySQL users (ADR-0005; host defaults to `localhost`): `src/mysql/user.rs`, `src/mysql/account.rs`, tests `src/mysql/user/tests.rs`, `tests/tenant_user.rs`. The live canary passed on MySQL 8.4.
+- Per-tenant MySQL users (ADR-0005; host defaults to `localhost`): `src/mysql/user.rs`, `src/mysql/account.rs`, tests `src/mysql/user/tests.rs`, `tests/tenant_user.rs`. The live `mysql_integration` and `concurrency` tests passed against a MariaDB test database; the `tenant_user` canary is refused on MariaDB by design and has not been run on MySQL 8.
 - SEC-M2 account host: stored in `tenants.db_user_host`; `tenant:drop` drops exactly that `user@host` and refuses an invalid stored host before any `DROP`; `tenant:create` refuses when `u_<db>` exists at any host: `src/mysql/admin/remove.rs`, tests `src/mysql/admin/remove/account_tests.rs`.
 - Postgres role per tenant (ADR-0010, feature `postgres`, opt in): deterministic `tr_<db>` login role (63-byte limit, hashed when longer), `CONNECT` plus `SELECT/INSERT/UPDATE/DELETE` and sequence use in one schema, no `TEMPORARY`, `CREATE` or grant option; password generated in Rust, server receives only the SCRAM-SHA-256 verifier, returned once as a `Secret`; failure after `CREATE ROLE` revokes and drops; `drop_tenant_role` refuses a non-generated stored name. Modules `src/postgres/role*.rs`, `src/postgres/scram.rs`, tests `src/postgres/tests_roles.rs`, `src/postgres/tests_roles_drop.rs`. New optional dependencies `hmac`, `sha2`, `base64` (already in `Cargo.lock`).
 - SQLite tenant connections (ADR-0009): `src/sqlite/`, tests `src/sqlite/tests.rs`, `tests/sqlite_isolation.rs`. Windows device names (CON, nul, COM1) are refused as file names.
@@ -60,7 +60,7 @@ First development series, working towards 0.1.0 (`Cargo.toml` already declares `
 
 **Isolation** (ADR-0004, `docs/ISOLATION.md`)
 - Queues `src/queue.rs`, cache `src/cache.rs` (Redis behind the `redis` feature), sessions `src/session.rs`, storage with path-traversal prevention `src/storage.rs`, logging `src/logging.rs`, broadcasting `src/broadcasting.rs`, mail `src/mail.rs`.
-- Isolation suite `tests/isolation.rs` with `tests/isolation/` (72 tests passing).
+- Isolation suite `tests/isolation.rs` with `tests/isolation/`. No pass count is recorded for it in Verification status, so none is claimed here.
 
 **Commands**
 - `tenant:migrate`, `tenant:migrate-status`, `tenant:seed` (`src/commands/tenant_seed.rs`), `tenancy:check`; lifecycle `tenant:create`, `tenant:list`, `tenant:show`, `tenant:drop` (`src/commands/tenant_admin.rs`, `src/commands/tenant_delete.rs`; tests `tests/commands_admin.rs`, `tests/admin_ops.rs`).
@@ -73,11 +73,10 @@ First development series, working towards 0.1.0 (`Cargo.toml` already declares `
 
 **Examples and live test suites**
 - Example application `examples/basic` (test `examples/basic/tests/run.rs`).
-- Live suites, which need a real database and are ignored or gated by default: `tests/central_migrations_live.rs`, `tests/mysql_integration.rs`, `tests/concurrency.rs`, `tests/tenant_user.rs`, `tests/backup_live.rs`, `tests/postgres_canary.rs` (run live against `postgres:16`).
-- Live MySQL and PostgreSQL canary tests run against real servers, not mocks, so tenant provisioning and isolation are checked end to end on both engines.
+- Live suites, which need a real database and are ignored or gated by default: `tests/central_migrations_live.rs`, `tests/mysql_integration.rs`, `tests/concurrency.rs`, `tests/tenant_user.rs`, `tests/backup_live.rs`, `tests/postgres_canary.rs`. Which of them ran, and against what, is recorded under Verification status.
 
 **Quality gates and docs**
-- MSRV 1.99, `cargo-deny` policy, GitHub Actions CI (fmt, clippy, tests, Redis build, supply chain, fuzzing, PostgreSQL and SQLite clippy and tests), property tests and a host-normalization fuzz target.
+- MSRV 1.99, `cargo-deny` policy, and a GitHub Actions CI workflow (fmt, clippy, tests, Redis build, supply chain, fuzzing, PostgreSQL and SQLite clippy and tests) are configured; CI has not run. Property tests and a host-normalization fuzz target are included.
 - Guides, brand kit and a GitHub Pages docs site; `docs/GUIDE.md` and `docs/LOGIC.md` aligned with the `examples/basic` run (DOC-003); command parity table in `docs/COMMANDS_PARITY.md`.
 
 ### Changed
@@ -105,13 +104,13 @@ First development series, working towards 0.1.0 (`Cargo.toml` already declares `
 - PostgreSQL tenant roles, security verification of PG-LIVE-001 (ADR-0010 "Verification fixes"). D1 (high): `create_tenant_role` now reads the catalog back after the grants, one privilege per lookup (`has_schema_privilege` `CREATE` on the schema and on `public`, `has_database_privilege` `TEMPORARY` and `CREATE` on the tenant database, values bound); if any is held it revokes and drops the new role and fails closed with a fixed error. Before, a non-superuser admin on PostgreSQL 14 and older got a silent no-op from `REVOKE CREATE ON SCHEMA public FROM PUBLIC` (warning `01006`) and the role could create objects in `public`. D2 (high on 14 and older): with `with_schema("app")` `PUBLIC`'s `CREATE` on `public` is revoked too (when `public` exists) and checked. D3 (medium): the role keeps `PUBLIC`'s `CONNECT`/`TEMPORARY` on `postgres` and the central database; the wrong "only way in" comment is corrected and ADR-0010 tells operators to revoke them there or refuse tenant roles in `pg_hba.conf`. D4 (medium): `create_tenant_role` refuses a manager configured `with_connect_role`. D5 (low): tenant databases are created `TEMPLATE template0`, so nothing added to `template1` is copied into them. Modules `src/postgres/role_sql.rs`, `role_provision.rs`, `role_admin.rs`, `manager.rs`, `sql.rs`; tests `src/postgres/tests_roles_verify.rs`, `src/postgres/tests_roles.rs`.
 
 ### Verification status (2026-12-21)
-- Real runs: `cargo fmt --all -- --check` clean; clippy `-D warnings` clean with `mysql`, `postgres`, `sqlite`; `--features mysql --lib` 558 passed, 2 ignored (live MySQL); the impersonation (37) and handoff (10) integration tests pass under `mysql`; `postgres --lib postgres::` 60 passed; live backup (2) and live Postgres canary (1) pass; not every integration file under `tests/` was run, and some are feature-gated or live; the Laravel Rust 0.4 test app passes `cargo check`.
+- Live runs recorded: PostgreSQL 16 live canary (`tests/postgres_canary.rs`) passed on 2026-12-21, 1 test passed. MySQL live tests `mysql_integration`, `central_migrations_live`, `concurrency` and `backup_live` passed against a MariaDB test database. `tenant_user` refuses on MariaDB by design, so it was not run on MySQL 8. PostgreSQL 13 and 14 were not run. CI has not run.
 - Run tests in pieces with `scripts/test-pieces.sh`: a full `cargo test` stalled linking 24 binaries.
 - In review: SEC-H1-ADMIN-HOST, SEC-H2-SEED-TENANT-CONN, SEC-M5-REQUEST-CACHE, SEC-LOW-HOSTS, CMD-001, SQLITE-DRIVER-001. Owner decisions are in `docs/OWNER-DECISIONS.md`.
 
 ### Known limits and not yet built
 - Coverage percentages have not been measured.
-- Postgres live canary (`tests/postgres_canary.rs`) passed against a throw-away `postgres:16` (16.16) container on 2026-12-21, after the verification fixes; it now also runs as a non-superuser `CREATEDB CREATEROLE` admin. PostgreSQL 13 and 14 (where the D1 fail-closed path is the default, not a rebuilt state) have not been run.
+- Postgres live canary (`tests/postgres_canary.rs`) passed on PostgreSQL 16 on 2026-12-21 (1 test passed). PostgreSQL 13 and 14 have not been run.
 - `mysqldump` live round trip not run (tools missing).
 - BACKUP-001 is not accepted: blocked on an owner question.
 - API-token isolation is not built.
@@ -120,4 +119,4 @@ First development series, working towards 0.1.0 (`Cargo.toml` already declares `
 - HTTP resolver middleware wiring (RESOLVER-002-F1) and uniform 404 for unknown host, suspended and unprofiled tenant are not verified end to end.
 - Per-tenant log isolation is an open owner question (ADR-0004 currently tags logs).
 - Pool stress tests need a Docker daemon.
-- Known gap: tenant user creation fails on MariaDB (the `RANDOM PASSWORD` statement is rejected); it is not yet supported there.
+- Known gap: per-tenant DB users are not supported on MariaDB. Tenant create refuses there before any write (no tenant row, database or migration is made) with `per-tenant DB users need MySQL 8.0.18+`.

@@ -11,7 +11,7 @@ cargo test
 
 CI also runs clippy and tests for `--features postgres` and `--features sqlite` (`.github/workflows/ci.yml`).
 
-The central test console (feature `central-console`, ADR-0011) is not in the CI matrix yet. Planned matrix entry, run locally until `ci.yml` adds it:
+The central test console (feature `central-console`, ADR-0011) runs in the central-console CI job (`.github/workflows/ci.yml`). To run the same checks locally:
 
 ```sh
 cargo clippy --lib --tests --features mysql,central-console -- -D warnings
@@ -109,12 +109,14 @@ Run it against a throw-away container only, with a password generated in the she
 PW=$(python -c "import secrets;print(secrets.token_hex(16))")
 docker run -d --name tp-pg-fix --memory 512m -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD="$PW" postgres:16
 # wait until `docker exec tp-pg-fix pg_isready -U postgres -h 127.0.0.1` succeeds
+# the canary's admin connection targets tp_pg_admin, which the image does not create
+docker exec -e PGPASSWORD="$PW" tp-pg-fix psql -h 127.0.0.1 -U postgres -c "CREATE DATABASE tp_pg_admin;"
 TENANCY_PG_URL="postgres://postgres:$PW@127.0.0.1:55432/postgres?sslmode=disable" \
   cargo test --features postgres --test postgres_canary -- --ignored --test-threads=1 --nocapture
 docker rm -f tp-pg-fix; unset PW
 ```
 
-Last live run (2026-12-21, PostgreSQL 16.16 in `postgres:16`, after the security verification fixes D1 to D5): 1 passed. It printed: A holds `CONNECT` on the URL's own database (`postgres`, the default); A on the closed central test database refused with `42501` (the `CONNECT` privilege check); the non-superuser admin's provisioning succeeded and the role is confined; with the rebuilt PostgreSQL 14 state the create failed closed. PostgreSQL 13 and 14 have not been run.
+Last live run (2026-12-21, PostgreSQL 16.16 in `postgres:16`, after the security verification fixes D1 to D5): 1 passed. It printed: A holds `CONNECT` on the URL's own database (`postgres`, the default); A on the closed central test database refused with `42501` (the `CONNECT` privilege check); the non-superuser admin's provisioning succeeded and the role is confined; with the rebuilt PostgreSQL 14 state the create failed closed. PostgreSQL 13 and 14 have not been run. Re-run on 2026-12-23 with the post-F1 undo fix (`revoke_and_drop` always attempts the drop): 1 passed against `postgres:16`.
 
 Without `TENANCY_PG_URL` the live test writes a `SKIPPED ...` line to stderr and returns. libtest still counts it as passed, so a skipped run is not evidence. `cargo test --features postgres --test postgres_canary` with no flags runs only the offline URL-handling test, which prints the same skip line.
 
@@ -178,5 +180,5 @@ A failing suite is not a pass. On MariaDB, `tenant_user` asserts the refusal (`p
   `tp_f3_central`), `tests/mysql_integration.rs` (TEST-001; `tp_t001_*` databases), `tests/concurrency.rs`
   (TEST-002) and `tests/tenant_user/live.rs` (ISO-DBUSER-001; `tp_dbuser_*` objects). Each is `#[ignore]`
   without `TENANCY_PRO_TEST_MYSQL_URL`. The URL needs a database name, for example `/mysql`.
-- The PostgreSQL canary `tests/postgres_canary.rs` (PG-LIVE-001; `tp_pg_*` objects) passed live against a throw-away `postgres:16` container (see the PostgreSQL section). It has not run in CI yet, nor on PostgreSQL 13 or 14.
+- The PostgreSQL canary `tests/postgres_canary.rs` (PG-LIVE-001; `tp_pg_*` objects) passed live against a throw-away `postgres:16` container (see the PostgreSQL section). CI runs it in the `postgres-canary` job (`.github/workflows/ci.yml`). The live pass recorded here is separate evidence from that CI run. It has not been recorded on PostgreSQL 13 or 14.
 - A run that could not start MySQL or compile is not a pass. Record it as blocked, not as passed.

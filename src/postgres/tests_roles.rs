@@ -28,6 +28,8 @@ pub(super) struct Recorder<'a> {
     pub(super) fail_on: Option<&'static str>,
     /// The privilege lookup (`<KIND> <object>`, as logged) that answers "held".
     pub(super) held: Option<&'static str>,
+    /// Every statement containing `REVOKE ALL` fails (the undo's revokes).
+    pub(super) fail_revokes: bool,
 }
 
 impl<'a> Recorder<'a> {
@@ -40,6 +42,7 @@ impl<'a> Recorder<'a> {
             create_fails: false,
             fail_on: None,
             held: None,
+            fail_revokes: false,
         }
     }
 
@@ -71,6 +74,9 @@ impl RoleAdmin for Recorder<'_> {
 
     async fn execute(&self, sql: String) -> BackendResult<()> {
         self.push(&sql);
+        if self.fail_revokes && sql.contains("REVOKE ALL") {
+            return Err(BackendError::new("a tenant role revoke failed: 42501"));
+        }
         if self.fail_on.is_some_and(|start| sql.starts_with(start)) {
             return Err(BackendError::new("a tenant role statement failed: 42501"));
         }
@@ -250,14 +256,47 @@ fn a_failed_schema_grant_revokes_and_drops_the_new_role() {
 }
 
 #[test]
-fn a_failed_rollback_names_the_role_left_behind() {
+fn a_failed_rollback_revoke_still_attempts_the_drop() {
     let log = RefCell::new(Vec::new());
     let mut server = Recorder::new("server", &log);
     server.fail_on = Some("GRANT CONNECT");
     let mut tenant = Recorder::new("tenant", &log);
     tenant.fail_on = Some("ALTER DEFAULT PRIVILEGES IN SCHEMA \"public\" REVOKE");
     let error = create(&server, &tenant).unwrap_err().to_string();
-    assert!(error.contains("`tr_tenant_a` was left behind"), "{error}");
+    assert!(
+        error.contains("the role was dropped"),
+        "the drop succeeded, so the error must not say the role was left behind: {error}"
+    );
+    assert!(!error.contains("left behind"), "{error}");
+    let log = log.into_inner();
+    assert_eq!(
+        log.last().map(String::as_str),
+        Some("server: DROP ROLE IF EXISTS \"tr_tenant_a\""),
+        "every revoke is attempted and the drop is the last statement"
+    );
+}
+
+#[test]
+fn a_failed_schema_grant_and_failed_revokes_still_revoke_on_database_and_drop() {
+    let log = RefCell::new(Vec::new());
+    let server = Recorder::new("server", &log);
+    let mut tenant = Recorder::new("tenant", &log);
+    tenant.fail_on = Some("GRANT SELECT, INSERT");
+    tenant.fail_revokes = true;
+    let error = create(&server, &tenant).unwrap_err().to_string();
+    assert!(error.contains("schema privileges"), "{error}");
+    assert!(error.contains("the role was dropped"), "{error}");
+    let log = log.into_inner();
+    assert!(
+        log.contains(
+            &"server: REVOKE ALL ON DATABASE \"tenant_a\" FROM \"tr_tenant_a\"".to_owned()
+        ),
+        "{log:?}"
+    );
+    assert!(
+        log.contains(&"server: DROP ROLE IF EXISTS \"tr_tenant_a\"".to_owned()),
+        "{log:?}"
+    );
 }
 
 #[test]

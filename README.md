@@ -100,7 +100,7 @@ Until step 3 is done, the tenant routes answer 404 and the tenancy commands fail
 - **Pools:** per-tenant connection pools under a global budget (`TENANCY_PRO_POOL_*`, `TENANCY_PRO_MAX_ACTIVE_POOLS`).
 - **Context:** the request runs inside the framework's scoped default connection, so the tenant's queries go to the tenant's database.
 
-The tenant registry (a bounded cache) exists in `src/registry/`, but the request path does not use it in this version. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full picture.
+The tenant registry (a bounded cache, `src/registry/`) sits in front of the central lookup in `InitializeTenancy`, so a request that resolves a tenant reads the central tables only on a cache miss. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full picture.
 
 ## Features
 
@@ -112,6 +112,7 @@ The tenant registry (a bounded cache) exists in `src/registry/`, but the request
 | `sqlite` | one SQLite file per tenant (ADR-0009) | `laravel-rust/database-sqlite` |
 | `postgres` | per-tenant PostgreSQL role (ADR-0010) | `laravel` and `laravel-rust/database-postgres` |
 | `redis` | the Redis cache store used by the crate's tests only | `laravel` and `laravel-rust/redis` |
+| `central-console` | the package-owned central test console (ADR-0011), off unless enabled at runtime | `laravel` |
 
 ## Commands
 
@@ -122,23 +123,29 @@ Registered by `TenancyServiceProvider` (`src/commands.rs`, `src/commands/`). Run
 | `tenant:migrate` | `--domain=<host> [--dry-run]` | run pending tenant migrations for one tenant |
 | `tenancy:check` | `[--domain=<host>]` | report pending migrations and seeders. Read only |
 | `tenant:seed` | `--domain=<host> --module=<key>` | run a module's seeders once per tenant |
-| `tenant:create` | `<id> --domain=<host> --database=<name> [--username=<user> --password-file=<file>] [--host=]` | register a tenant (inactive) and provision its database. `--password-file` is optional; with `--username` it is required |
+| `tenant:create` | `<id> --domain=<host> --database=<name> [--username=<user> --password-file=<file>] [--host=<host>]` | register a tenant (inactive) and provision its database. `--password-file` is optional; with `--username` it is required, and without `--username` it is refused |
 | `tenant:list` | none | list tenants |
 | `tenant:show` | `<id>` | show one tenant |
 | `tenant:drop` | `<id> --confirm=<id>` | drop a tenant that is not active |
-| `tenant:migrate-status` | `[<id>]` | migration status per tenant |
-| `tenant:schedule-drop` | `<id> [--confirm=<id>] [--days=N] [--cancel]` | schedule a deletion after a grace period |
-| `tenant:purge-due` | `[--execute] [--no-backup]` | drop tenants whose grace period ended |
+| `tenant:migrate-status` | `[<id>]` | migration status per tenant, every tenant without an id |
+| `tenant:activate` | `<id> [--connection=<name>]` | switch a tenant on. Partial: no recorded run |
+| `tenant:suspend` | `<id> [--connection=<name>]` | switch a tenant off. Partial: no recorded run |
+| `tenant:maintenance` | `on`, `off` or `status` with `<id>`, `--all` or `--central`; `on` needs `--confirm` | maintenance (503) for one tenant, all tenants or the central app. Partial: no recorded run |
+| `tenant:schedule-drop` | `<id> --confirm=<id> [--days=N] [--cancel]` | schedule a deletion after a grace period (`--days` defaults to 30). `--confirm` is required unless `--cancel`. Partial: no recorded run |
+| `tenant:purge-due` | `[--execute] [--no-backup]` | list tenants whose grace period ended. A dry run unless `--execute`; `--execute` backs each up first unless `--no-backup`. Partial: no recorded run |
 | `tenant:backup` | `<id>` | dump a tenant database to `TENANCY_PRO_BACKUP_DIR` |
-| `tenant:restore` | `<id> <file> [--force] [--allow-routines]` | restore a tenant database from a dump |
+| `tenant:restore` | `<id> <file> --confirm=<id> [--force] [--allow-routines] [--live] [--no-backup]` | restore a tenant database from a dump. `--confirm` must repeat the tenant id. An active tenant needs `--live`, and `--no-backup` is refused with `--live` |
+| `tenancy:server-list` | none | list database servers, one line each, without credentials |
+| `tenancy:server-show` | `<host[:port]>` | show one server, its roles and its tenants |
+| `tenancy:server-status` | none | check the servers. Exits 1 when a check fails |
 
-The commands need the ports registered by the application. Without them they fail and write nothing. `tenant:activate`, `tenant:suspend`, `tenant:schedule-drop` and `tenant:purge-due` are partial: written with tests, no recorded run. Enabling a module has no command in this version (see [AGENT-SETUP](docs/AGENT-SETUP.md) step 8 and 9). Each command's test is named in [COMMANDS_PARITY](docs/COMMANDS_PARITY.md).
+The commands need the ports registered by the application. Without them they fail and write nothing. Enabling a module has no command in this version (see [AGENT-SETUP](docs/AGENT-SETUP.md) step 8 and 9). Each command's test is named in [COMMANDS_PARITY](docs/COMMANDS_PARITY.md).
 
 ## Isolation options
 
 - **Per-tenant database user** (ISO-DBUSER-001, ADR-0005): opt in. A tenant connects as its own MySQL user, with grants limited to its database. The access-denied canary passed against MySQL 8.4 (live part `#[ignore]`d).
 - **SQLite tenants** (ADR-0009): feature `sqlite`; each tenant routes to its own file. Proven by `examples/basic` and `tests/sqlite_isolation.rs`.
-- **PostgreSQL role** (ADR-0010): feature `postgres`, opt in. Unit tested only. **The live canary has not been run.**
+- **PostgreSQL role** (ADR-0010): feature `postgres`, opt in. Unit tested, and the live canary passed against `postgres:16` (16.16) on 2026-12-21 as recorded in `CHANGELOG.md`. PostgreSQL 13 and 14 have not been run.
 
 ## Environment
 
@@ -146,22 +153,25 @@ Read by code (`src/config.rs` and the modules named):
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `TENANCY_PRO_ENABLED` | `true` | defined; not read by code in this version |
+| `TENANCY_PRO_ENABLED` | `true` | read by `InitializeTenancy::from_config`; when `false` the tenancy middleware answers every request with 404 |
 | `TENANCY_PRO_STRICT_MODE` | `true` | strict mode: refuses unsafe session settings and fallback |
-| `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` | `false` | validated; refused while strict mode is on; not implemented |
+| `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` | `false` | validated at boot; strict mode refuses `true`. Only with strict mode off does `true` keep the default connection on the central database (`src/provider.rs`). Leave it `false` |
 | `TENANCY_PRO_DB_PREFIX` | `tenant_` | validated; not applied to any name |
 | `TENANCY_PRO_POOL_MAX_CONNECTIONS` | `3` | connections one tenant pool may open |
 | `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` | `300` | connections all tenant pools may open |
 | `TENANCY_PRO_MAX_ACTIVE_POOLS` | `100` | tenant pools open at once |
 | `TENANCY_PRO_POOL_IDLE_TIMEOUT` | `300` (seconds) | idle time before a tenant pool closes |
 | `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT` | `10` (seconds) | wait for a connection from a tenant pool |
-| `TENANCY_PRO_CACHE_TTL` | `300` (seconds) | defined; not read by the request path |
-| `TENANCY_PRO_NEGATIVE_CACHE_TTL` | `60` (seconds) | defined; not read by the request path |
-| `TENANCY_PRO_CACHE_MAX_ENTRIES` | `10000` | defined; not read by the request path |
-| `TENANCY_PRO_BACKUP_DIR` | none (required for backups) | directory for `tenant:backup` and `tenant:restore` |
-| `TENANCY_PRO_MYSQLDUMP` | `mysqldump` | override for the dump program |
+| `TENANCY_PRO_CACHE_TTL` | `300` (seconds) | read by `InitializeTenancy::from_config`: how long a found tenant stays in the request-path registry |
+| `TENANCY_PRO_NEGATIVE_CACHE_TTL` | `60` (seconds) | read by `InitializeTenancy::from_config`: the same for a lookup that found no tenant |
+| `TENANCY_PRO_CACHE_MAX_ENTRIES` | `10000` | read by `InitializeTenancy::from_config`: entries the registry may hold |
+| `TENANCY_PRO_BACKUP_DIR` | none (required for backups) | directory for `tenant:backup` and `tenant:restore`; the commands fail without it |
+| `TENANCY_PRO_BACKUP_ROUTINES` | `false` | `true` or `1` makes `tenant:backup` dump stored routines, triggers and events; any other value except `false`, `0` or empty is refused |
+| `TENANCY_PRO_MYSQLDUMP` | `mysqldump` | override for the dump program (`src/commands/backup.rs`) |
 | `TENANCY_PRO_MYSQL` | `mysql` | override for the mysql client program (`src/commands/backup.rs`) |
-| `TENANCY_PRO_RESOLVER` | none | parsed by `ResolverKind::from_str` only; **not read at runtime** |
+| `TENANCY_PRO_CONSOLE` | `false` | enables the central test console (`central-console` feature). Also needs `APP_ENV` exactly `local` or `testing`, and strict mode off |
+| `TENANCY_PRO_CONSOLE_HOST` | `127.0.0.1` | host for the central test console; a host name or IP without a port |
+| `TENANCY_PRO_RESOLVER` | none | parsed by `ResolverKind::from_str` only; **no code reads it from the environment** |
 
 The framework reads its own variables, including `DB_CONNECTION` (the central connection name), `DATABASE_URL`, and `SESSION_DRIVER` (must be `database` in strict mode). See [AGENT-SETUP](docs/AGENT-SETUP.md) step 3 for the full example.
 
@@ -198,7 +208,7 @@ The full install steps, including the environment file, are in [docs/INSTALLATIO
 
 ### Runnable example
 
-`examples/basic` uses the crate by path (`laravel-rust-tenancy-pro = { path = "../..", features = ["mysql", "sqlite"] }`) with SQLite only, so it needs no database server:
+`examples/basic` uses the crate by path (`laravel-rust-tenancy-pro = { path = "../..", features = ["mysql", "sqlite"] }`). Its tenants are SQLite files, so it needs no database server; the `mysql` feature is enabled but no MySQL connection is made:
 
 ```shell
 cd examples/basic

@@ -17,7 +17,7 @@ use crate::mysql::backend::MysqlBackend;
 use crate::mysql::central::{connection, fail, fetch_row};
 use crate::mysql::settings::MysqlSettings;
 use crate::mysql::sql;
-use crate::mysql::user::{create_limited_user, detached, drop_user};
+use crate::mysql::user::{create_limited_user, detached, drop_user, refuse_mariadb};
 
 use super::endpoint::admin_endpoint;
 use super::guard::{
@@ -57,6 +57,11 @@ pub(super) async fn reserve(settings: &MysqlSettings, new: &NewTenant) -> Backen
         None
     };
     let plan = plan_create(settings, new, admin.as_ref())?;
+    // MariaDB cannot make the per-tenant user (ADR-0005 amendment). Refused here, before the row,
+    // the database or any migration is written, so a refused create leaves nothing behind.
+    if wants_user(settings, plan.mode, plan.username.as_deref()) {
+        with_admin(settings, async |admin| refuse_mariadb(admin).await).await?;
+    }
     let database = (plan.mode == DatabaseMode::Dedicated).then(|| new.database.as_str().to_owned());
     let password = plan.password.as_ref().map(|p| p.expose().to_owned());
     let conn = connection(&settings.central_connection)?;

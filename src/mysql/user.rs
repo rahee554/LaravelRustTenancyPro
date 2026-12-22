@@ -21,8 +21,9 @@ use super::sql;
 pub(super) const MIN_GENERATED_PASSWORD: usize = 20;
 
 /// The fixed refusal on MariaDB, which has no `CREATE USER ... IDENTIFIED BY RANDOM PASSWORD`. It
-/// is returned before any statement reaches the server (owner decision: option C). It carries no
-/// secret and no SQL text.
+/// is returned before any write in tenant create: `reserve` checks it before the tenant row, the
+/// database or any migration; `create_limited_user` checks it again as a backstop (owner decision:
+/// option C). It carries no secret and no SQL text.
 pub(super) const MARIADB_REFUSAL: &str = "per-tenant DB users need MySQL 8.0.18+";
 
 /// A user created for one tenant database. The password is a [`Secret`], redacted in `Debug`.
@@ -68,7 +69,10 @@ impl AccountAdmin for Connection {
             .scalar::<String>()
             .await
             .map_err(|e| fail("checking the database server version failed", e))?;
-        Ok(version.is_some_and(|v| v.contains("MariaDB")))
+        // An empty result is not MySQL: the server did not say, so the answer is an error.
+        let version = version
+            .ok_or_else(|| BackendError::new("the database server did not report its version"))?;
+        Ok(version.contains("MariaDB"))
     }
 
     /// Needs `SELECT` on `mysql.user` for the admin connection (security review M2).
@@ -133,9 +137,7 @@ pub(super) async fn create_limited_user(
     database: &DatabaseName,
     settings: &DbUserSettings,
 ) -> BackendResult<ProvisionedUser> {
-    if admin.is_mariadb().await? {
-        return Err(BackendError::new(MARIADB_REFUSAL));
-    }
+    refuse_mariadb(admin).await?;
     let user = tenant_user_name(database);
     let host = settings.host.clone();
     if admin.user_exists(&user).await? {
@@ -170,6 +172,15 @@ pub(super) async fn create_limited_user(
         host,
         password,
     })
+}
+
+/// The MariaDB refusal (ADR-0005 amendment). A failed probe is an error, so the refusal never
+/// depends on a guess. Called by `reserve` before any write and by `create_limited_user` too.
+pub(super) async fn refuse_mariadb(admin: &impl AccountAdmin) -> BackendResult<()> {
+    if admin.is_mariadb().await? {
+        return Err(BackendError::new(MARIADB_REFUSAL));
+    }
+    Ok(())
 }
 
 /// Drops the account just made and reports `cause` with the outcome of that drop.
