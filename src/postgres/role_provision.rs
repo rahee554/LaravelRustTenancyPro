@@ -63,7 +63,9 @@ impl PostgresDatabaseManager {
     /// # Errors
     ///
     /// [`BackendError`] when the stored name is not the generated role, `tenant_db` is on another
-    /// database, or a statement fails (the error names the role left behind).
+    /// database, or a statement fails (the error names the role left behind). It also returns an
+    /// error when a revoke failed although the role was dropped; the error then says so, and the
+    /// role is gone.
     pub async fn drop_tenant_role(
         &self,
         database: &str,

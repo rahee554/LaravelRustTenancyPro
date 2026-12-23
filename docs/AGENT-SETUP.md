@@ -22,9 +22,10 @@ Does the app already have a database with data?
 
 Where does each tenant's data live?
 ├── Its own database (default)           -> dedicated mode. Steps below use this.
-└── One shared database, rows per tenant -> default mode. Read MIGRATE-EXISTING-APP.md
-                                            section 5. Every tenant query must filter
-                                            by tenant id (TenantScope gives no SQL).
+└── One shared database, rows per tenant -> default mode. NOT AVAILABLE with the MySQL
+                                            backend: its loader refuses default-mode
+                                            tenants (ADR-0006). Use dedicated mode and
+                                            copy the data (MIGRATE-EXISTING-APP.md).
 ```
 
 ## 1. Prerequisites
@@ -110,7 +111,7 @@ Rules:
 - `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true` is refused while `TENANCY_PRO_STRICT_MODE=true`. Boot fails.
 - `TENANCY_PRO_DB_PREFIX` is validated but no code applies it to a name. Do not rely on it.
 - `TENANCY_PRO_RESOLVER` is not read at runtime. The resolver is chosen in code (step 6). Do not set it.
-- The cache variables `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL` and `TENANCY_PRO_CACHE_MAX_ENTRIES` configure the request-path `TenantRegistry` (`src/config.rs:75-82`, `src/middleware/resolution.rs:186`). A TTL of 0 turns that cache off.
+- The cache variables `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL` and `TENANCY_PRO_CACHE_MAX_ENTRIES` configure the request-path `TenantRegistry` (`src/config.rs:75-82`, `src/middleware/resolution.rs:186`). A TTL of 0 turns that cache off. These and `TENANCY_PRO_ENABLED` apply only when the middleware is built with `InitializeTenancy::from_config` (step 6 does); `InitializeTenancy::new` uses the defaults.
 - `TENANCY_PRO_ENABLED=false` makes the tenancy middleware answer every request with 404 (`src/middleware/resolution.rs:200,237`).
 
 Check (boot fails with a message when a value is invalid):
@@ -144,7 +145,7 @@ This is the same shape as `examples/basic/src/main.rs`. `TenancyServiceProvider:
 
 What the provider does (verified in `src/provider.rs`):
 - `config` discovers the `TenancyConfig` section from `TENANCY_PRO_*`.
-- `register` adds central migrations, the commands (`tenant:migrate`, `tenancy:check`, `tenant:seed`, and the admin, backup and delete commands), and the `web`/`api` middleware groups.
+- `register` adds central migrations, the commands (`tenant:migrate`, `tenancy:check`, `tenant:seed`, and the admin, status, module, maintenance, server, backup and delete commands), and the `web`/`api` middleware groups.
 - `boot` refuses to start on invalid configuration, and refuses session settings that are unsafe in strict mode.
 
 ## 5. Central and tenant migrations are separate
@@ -169,26 +170,19 @@ Migration folders the app must create, one per module:
 ```rust
 // src/tenancy.rs
 use std::error::Error;
-use std::sync::Arc;
 
 use laravel::config::Env;
 use laravel::container::Registrar;
 use laravel::routing::Router;
 use laravel_rust_tenancy_pro::config::TenancyConfig;
 use laravel_rust_tenancy_pro::middleware::InitializeTenancy;
-use laravel_rust_tenancy_pro::mysql::{
-    MysqlBackend, MysqlSeedLedger, MysqlSettings, MysqlTenantAdmin, MysqlTenantConnections,
-    MysqlTenantLoader, ServerDefaults,
-};
-use laravel_rust_tenancy_pro::ops::admin::TenantAdmin;
-use laravel_rust_tenancy_pro::ops::backup::TenantConnections;
-use laravel_rust_tenancy_pro::queue::TenantLoader;
+use laravel_rust_tenancy_pro::mysql::{MysqlSettings, MysqlTenancy, ServerDefaults};
 use laravel_rust_tenancy_pro::resolver::{ResolverKind, build};
 use laravel_rust_tenancy_pro::routes::{central_only, tenant_only};
-use laravel_rust_tenancy_pro::seeding::{ModuleSeeders, SeedLedger};
+use laravel_rust_tenancy_pro::seeding::ModuleSeeders;
 use laravel_rust_tenancy_pro::{
     CORE, CentralDomains, ConnectionSettings, ModuleCatalog, ModuleMigrations, ModuleSpec, Secret,
-    TenancyBackend, TenancyServiceProvider, TenantConnection,
+    TenancyServiceProvider, TenantConnection,
 };
 
 laravel::db::migrations!(pub fn core_migrations = "src/tenant_migrations/core");
@@ -198,12 +192,8 @@ const TENANT_HEADER: &str = "X-Tenant";
 
 #[derive(Clone)]
 pub struct Wiring {
-    backend: Arc<MysqlBackend>,
-    loader: Arc<MysqlTenantLoader>,
-    admin: Arc<MysqlTenantAdmin>,
-    connections: Arc<MysqlTenantConnections>,
-    ledger: Arc<MysqlSeedLedger>,
-    seeders: ModuleSeeders,
+    stack: MysqlTenancy,
+    config: TenancyConfig,
     tenancy: TenantConnection,
     central_domains: Vec<String>,
 }
@@ -227,36 +217,22 @@ impl Wiring {
             username: env.get::<String>("TENANT_DB_USERNAME").ok_or("TENANT_DB_USERNAME is not set")?,
             password: Secret::new(env.get::<String>("TENANT_DB_PASSWORD").ok_or("TENANT_DB_PASSWORD is not set")?),
         };
-        let settings = Arc::new(MysqlSettings::new(
+        let settings = MysqlSettings::new(
             central_connection,
             central_database,
             server,
             ConnectionSettings::from_config(&config),
-        )?);
+        )?;
 
-        let catalog = Arc::new(ModuleCatalog::new([ModuleSpec::new("inventory")?])?);
-        let modules = Arc::new(
-            ModuleMigrations::new()
-                .register(CORE, core_migrations)
-                .register("inventory", inventory_migrations),
-        );
-        let seeders = ModuleSeeders::new();
-
-        let backend = Arc::new(MysqlBackend::new(
-            settings.clone(),
-            catalog,
-            modules,
-            Arc::new(seeders.clone()),
-        ));
+        let catalog = ModuleCatalog::new([ModuleSpec::new("inventory")?])?;
+        let modules = ModuleMigrations::new()
+            .register(CORE, core_migrations)
+            .register("inventory", inventory_migrations);
 
         Ok(Self {
-            admin: Arc::new(MysqlTenantAdmin::new(settings.clone(), backend.clone())),
-            loader: Arc::new(MysqlTenantLoader::new(settings.clone())),
-            connections: Arc::new(MysqlTenantConnections::new(settings.clone())),
-            ledger: Arc::new(MysqlSeedLedger::new(settings)),
-            backend,
-            seeders,
+            stack: MysqlTenancy::new(settings, catalog, modules, ModuleSeeders::new()),
             tenancy: TenantConnection::from_config(&config)?,
+            config,
             central_domains: env.get::<String>("CENTRAL_DOMAIN").into_iter().collect(),
         })
     }
@@ -264,24 +240,19 @@ impl Wiring {
     /// The provider with HTTP tenancy. The resolver is `domain` (host based).
     pub fn provider(&self) -> TenancyServiceProvider {
         let kind: ResolverKind = "domain".parse().expect("domain is a valid resolver");
-        let resolver = InitializeTenancy::new(
+        let resolver = InitializeTenancy::from_config(
             build(kind, TENANT_HEADER),
-            self.backend.clone(),
-            self.loader.clone(),
+            self.stack.backend(),
+            self.stack.loader(),
             TENANT_HEADER,
+            &self.config,
         );
         TenancyServiceProvider::new().with_http(resolver, self.tenancy.clone())
     }
 
     /// Ports the commands and the request path read from the container.
     pub fn register(&self, app: &mut Registrar) {
-        app.instance_as::<dyn TenancyBackend>(self.backend.clone());
-        app.instance_as::<dyn TenantAdmin>(self.admin.clone());
-        app.instance_as::<dyn TenantConnections>(self.connections.clone());
-        app.instance_as::<dyn SeedLedger>(self.ledger.clone());
-        // `tenant:seed` loads the tenant (status, database) through the same loader as requests.
-        app.instance_as::<dyn TenantLoader>(self.loader.clone());
-        app.instance(self.seeders.clone());
+        self.stack.register(app);
     }
 
     fn central(domains: &[String]) -> CentralDomains {
@@ -391,22 +362,25 @@ Flags (verified in `src/commands/tenant_admin.rs`):
 
 Expected: exit 0. The tenant row is created with status `inactive`, and its database is created (ADR-0008 order). The crate leaves the tenant `inactive` (`src/ops/admin.rs`, `reserve` and `finish` steps).
 
-The tenant is not servable until it is `active`. There is no command to activate it. Run this SQL on the central database:
+The tenant is not servable until it is `active`:
 
-```sql
-UPDATE tenants SET status = 'active' WHERE id = 'acme';
+```shell
+cargo run -- tenant:activate acme
 ```
+
+`tenant:suspend acme` switches it off again (`src/commands/tenant_status.rs`).
 
 The enum values are `active`, `inactive`, `suspended`, `blocked` (`src/database/migrations/2026_01_01_000001_create_tenants_table.rs`). Only `active` is servable (`src/tenant.rs`, `is_servable`).
 
 ## 9. Enable modules, seed, migrate
 
-Modules are stored in `tenant_modules`. Core is implicit and is never stored. **There is no command or API that writes this table** (verified: only reads in `src/mysql/targets.rs`). Insert the rows with SQL on the central database:
+Modules are stored in `tenant_modules`. Core is implicit and is never stored. Enable one with:
 
-```sql
-INSERT INTO tenant_modules (tenant_id, module_key, enabled_at, enabled_by)
-VALUES ('acme', 'inventory', NOW(), 'setup');
+```shell
+cargo run -- tenant:module:enable acme inventory
 ```
+
+It also enables the modules the module requires. `tenant:module:disable acme inventory` removes it; it is refused while another enabled module requires it, and module data is kept. Neither command migrates or seeds. **NOT VERIFIED** against a live database.
 
 Migrate the tenant, first as a dry run:
 
@@ -451,15 +425,19 @@ Expected:
 
 ## 11. Ports the app must provide, or the crate's MySQL backend
 
-The MySQL backend (feature `mysql`) implements all of these. Step 6 registers them:
+The MySQL backend (feature `mysql`) implements all of these. Step 6 registers them with `MysqlTenancy::register`:
 
 | Port | Trait | Implementation | Used by |
 |---|---|---|---|
 | `TenancyBackend` | `src/backend.rs` | `MysqlBackend` | `tenant:migrate`, `tenancy:check`, request resolution |
 | `TenantLoader` | `src/queue/worker/runtime.rs` | `MysqlTenantLoader` | request resolution, queue jobs, `tenant:seed` |
-| `TenantAdmin` | `src/ops/admin.rs` | `MysqlTenantAdmin` | `tenant:create`, `tenant:list`, `tenant:show`, `tenant:drop` |
+| `TenantAdmin` | `src/ops/admin.rs` | `MysqlTenantAdmin` | `tenant:create`, `tenant:list`, `tenant:show`, `tenant:drop`, `tenant:activate`, `tenant:suspend`, `tenant:maintenance` |
+| `ServerDirectory` | `src/commands/server_admin/directory.rs` | `MysqlTenantAdmin` | `tenancy:server-list`, `-show`, `-status` |
+| `TenantModuleStore` | `src/commands/tenant_module.rs` | `MysqlBackend` | `tenant:module:enable`, `tenant:module:disable` |
 | `TenantConnections` | `src/ops/backup.rs` | `MysqlTenantConnections` | `tenant:backup`, `tenant:restore` |
 | `SeedLedger` | `src/seeding.rs` | `MysqlSeedLedger` | `tenant:seed` |
+
+`tenant:schedule-drop` and `tenant:purge-due` also need a `DeletionSchedule` (`src/ops/delete.rs`). The MySQL backend has none, so these two commands fail until the app registers its own.
 
 If you do not use the MySQL backend, implement `TenancyBackend` (six methods, `src/backend.rs`). Its `apply_migrations` must take a per-target lock and skip names already recorded. Register it with `app.instance_as::<dyn TenancyBackend>(...)`.
 
@@ -494,7 +472,7 @@ Never register a tenant route outside `tenant_only` or a `HostSplit` universal g
 | Boot fails: `SESSION_CONNECTION is set` / `SESSION_DOMAIN is set` / `SESSION_TABLE names a schema` | `src/session/check.rs` | Unset that variable, or use an unqualified table name. |
 | Every tenant route returns 404 | Provider has no `with_http` (step 4), or the host is not a tenant, or the tenant is not `active` | Use step 6. Check `tenants.domain` and `tenants.status`. |
 | Setting `TENANCY_PRO_RESOLVER` changes nothing | Not read at runtime (`src/resolver.rs`) | Choose the resolver in code with `resolver::build`. |
-| A suspended tenant is still served for a while | Request-path cache keeps the entry until `TENANCY_PRO_CACHE_TTL` ends | Lower the TTL (0 turns the cache off); admin commands invalidate the entry. |
+| A suspended tenant is still served for a while | Request-path cache keeps the entry until `TENANCY_PRO_CACHE_TTL` ends | Lower the TTL (0 turns the cache off). A console command cannot clear a running server's cache; the application calls `registry().invalidate_tenant`. |
 | Setting `TENANCY_PRO_ENABLED=false` makes every tenant route answer 404 | Read by the tenancy middleware (`src/middleware/resolution.rs:237`) | Set it to `true` (the default). |
 | `tenant:create` refuses: `refusing: the database host is invalid` | `--host` is not `host[:port]` | Fix the host. |
 | `tenant:create` refuses: `--username needs --password-file` or `--password-file is only used with --username` | `--username` without `--password-file`, or the reverse | Pass both or neither. |
@@ -502,7 +480,7 @@ Never register a tenant route outside `tenant_only` or a `HostSplit` universal g
 | A command fails with the container's error and writes nothing | `TenancyBackend` or `TenantAdmin` not registered | Complete step 6 `register`. |
 | `module X is enabled but has no migrations registered` | Module key in `tenant_modules` has no `ModuleMigrations` entry | Register the module in `ModuleMigrations` (step 6). |
 | `tenant:seed`: `no tenant owns the domain` | Domain not in `domains` | Insert the domain row, or use the correct host. |
-| `tenant:drop` refuses: `tenant ... is active; suspend, block or deactivate it first` | Drop needs a non-active tenant | `UPDATE tenants SET status = 'suspended' WHERE id = '...'`, then drop. |
+| `tenant:drop` refuses: `tenant ... is active; suspend, block or deactivate it first` | Drop needs a non-active tenant | Run `tenant:suspend <id>`, then drop. |
 | `tenant:backup` fails: `TENANCY_PRO_BACKUP_DIR is not set` | Missing variable | Set it (step 3). |
 | Migration stops partway | A migration failed. Earlier names stay applied | Fix the migration, run `tenant:migrate` again. |
 | Tenant requests refused under load | The pool budget is exhausted (`src/middleware/layer.rs` refuses the request). Limits: `TENANCY_PRO_MAX_ACTIVE_POOLS`, `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS`, `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT` | Raise the limits within the server's connection capacity; see `src/pool/limits.rs`. |
@@ -518,7 +496,7 @@ Never register a tenant route outside `tenant_only` or a `HostSplit` universal g
 - [ ] `TenancyServiceProvider::new().with_http(...)` is registered (step 6).
 - [ ] No tenant migration is in `app.migrations()`.
 - [ ] `tenancy:check` exits 0.
-- [ ] One tenant is created, `active`, with its modules inserted and migrated.
+- [ ] One tenant is created, `active`, with its modules enabled and migrated.
 - [ ] A request with that tenant's host returns 200 and an unknown host returns 404.
 - [ ] No password appears in logs, `Debug` output or a committed file. The password file was deleted.
 - [ ] `cargo fmt --all -- --check`, `cargo clippy --all-targets --features mysql -- -D warnings` and `cargo test --features mysql` were run in the crate, and the real output was recorded (the MySQL integration tests need a server; see README).

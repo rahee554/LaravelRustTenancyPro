@@ -131,6 +131,8 @@ Registered by `TenancyServiceProvider` (`src/commands.rs`, `src/commands/`). Run
 | `tenant:activate` | `<id> [--connection=<name>]` | switch a tenant on. Partial: no recorded run |
 | `tenant:suspend` | `<id> [--connection=<name>]` | switch a tenant off. Partial: no recorded run |
 | `tenant:maintenance` | `on`, `off` or `status` with `<id>`, `--all` or `--central`; `on` needs `--confirm` | maintenance (503) for one tenant, all tenants or the central app. Partial: no recorded run |
+| `tenant:module:enable` | `<id> <module> [--by=<actor>]` | enable a module and what it requires. Does not migrate or seed. Partial: no recorded live run |
+| `tenant:module:disable` | `<id> <module>` | disable a module; refused while another enabled module requires it. Keeps data. Partial: no recorded live run |
 | `tenant:schedule-drop` | `<id> --confirm=<id> [--days=N] [--cancel]` | schedule a deletion after a grace period (`--days` defaults to 30). `--confirm` is required unless `--cancel`. Partial: no recorded run |
 | `tenant:purge-due` | `[--execute] [--no-backup]` | list tenants whose grace period ended. A dry run unless `--execute`; `--execute` backs each up first unless `--no-backup`. Partial: no recorded run |
 | `tenant:backup` | `<id>` | dump a tenant database to `TENANCY_PRO_BACKUP_DIR` |
@@ -139,7 +141,7 @@ Registered by `TenancyServiceProvider` (`src/commands.rs`, `src/commands/`). Run
 | `tenancy:server-show` | `<host[:port]>` | show one server, its roles and its tenants |
 | `tenancy:server-status` | none | check the servers. Exits 1 when a check fails |
 
-The commands need the ports registered by the application. Without them they fail and write nothing. Enabling a module has no command in this version (see [AGENT-SETUP](docs/AGENT-SETUP.md) step 8 and 9). Each command's test is named in [COMMANDS_PARITY](docs/COMMANDS_PARITY.md).
+The commands need the ports registered by the application. Without them they fail and write nothing. Each command's test is named in [COMMANDS_PARITY](docs/COMMANDS_PARITY.md).
 
 ## Isolation options
 

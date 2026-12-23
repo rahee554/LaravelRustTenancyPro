@@ -51,7 +51,7 @@ Set the central database connection with the framework's variables (`DB_CONNECTI
 | `TENANCY_PRO_ENABLED` | `true` | turn tenancy on or off |
 | `TENANCY_PRO_STRICT_MODE` | `true` | a request with no tenant fails closed |
 | `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` | `false` | refused while strict mode is on |
-| `TENANCY_PRO_DB_PREFIX` | `tenant_` | prefix for tenant database names (`[A-Za-z0-9_]`, at most 32 characters) |
+| `TENANCY_PRO_DB_PREFIX` | `tenant_` | validated (`[A-Za-z0-9_]`, at most 32 characters) but not applied to any name |
 | `TENANCY_PRO_POOL_MAX_CONNECTIONS` | `3` | connections one tenant pool may open |
 | `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` | `300` | connections all tenant pools may open together |
 | `TENANCY_PRO_MAX_ACTIVE_POOLS` | `100` | tenant pools open at once |

@@ -18,10 +18,12 @@ mod server_admin;
 mod tenant_admin;
 mod tenant_delete;
 mod tenant_maintenance;
+mod tenant_module;
 mod tenant_seed;
 mod tenant_status;
 
 pub use server_admin::{ServerDirectory, TenantPlacement};
+pub use tenant_module::TenantModuleStore;
 
 fn failure(err: ops::OpsError) -> laravel::Error {
     laravel::Error::msg(err.to_string())
@@ -94,6 +96,7 @@ pub fn register(app: &mut Registrar) {
     tenant_delete::register(app);
     tenant_status::register(app);
     tenant_maintenance::register(app);
+    tenant_module::register(app);
     server_admin::register(app);
 }
 

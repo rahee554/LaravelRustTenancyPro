@@ -297,6 +297,11 @@ fn a_failed_schema_grant_and_failed_revokes_still_revoke_on_database_and_drop() 
         log.contains(&"server: DROP ROLE IF EXISTS \"tr_tenant_a\"".to_owned()),
         "{log:?}"
     );
+    assert_eq!(
+        log[7..],
+        UNDO,
+        "every undo statement runs in order even though each revoke failed; a stop at the first error fails here"
+    );
 }
 
 #[test]

@@ -104,3 +104,21 @@ fn a_failed_drop_names_the_role_left_behind() {
         "{error}"
     );
 }
+
+#[test]
+fn a_failed_drop_after_a_failed_revoke_names_both() {
+    let log = RefCell::new(Vec::new());
+    let mut server = Recorder::new("server", &log);
+    server.exists = true;
+    server.fail_on = Some("DROP ROLE");
+    let mut tenant = Recorder::new("tenant", &log);
+    tenant.fail_revokes = true;
+    let error = drop_role(&server, Some(&tenant), ROLE)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("left behind"), "{error}");
+    assert!(
+        error.contains("the first privilege revoke also failed"),
+        "{error}"
+    );
+}

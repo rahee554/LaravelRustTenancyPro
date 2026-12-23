@@ -245,7 +245,7 @@ All settings are environment variables. Each one has a default, so you only set 
 | `TENANCY_PRO_ENABLED` | Turns tenancy on. When off, every request through the tenancy middleware is refused with 404 before any lookup | `true` | `false` |
 | `TENANCY_PRO_STRICT_MODE` | A request with no tenant is refused. The central DB is never used silently | `true` | `true` |
 | `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` | Lets tenant-less requests use the central DB. Refused while strict mode is on | `false` | `false` |
-| `TENANCY_PRO_DB_PREFIX` | Prefix for tenant database names. Letters, digits and `_`, at most 32 characters | `tenant_` | `tenant_` |
+| `TENANCY_PRO_DB_PREFIX` | Validated (letters, digits and `_`, at most 32 characters) but not applied to any name | `tenant_` | `tenant_` |
 | `TENANCY_PRO_POOL_MAX_CONNECTIONS` | Connections one tenant may open. At least 1 | `3` | `3` |
 | `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` | Connections all tenants may open together. Not less than the per-tenant value | `300` | `300` |
 | `TENANCY_PRO_MAX_ACTIVE_POOLS` | Tenant pools open at once. The idle pool used least recently closes first. At least 1 | `100` | `100` |

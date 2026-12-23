@@ -113,17 +113,11 @@ Freeze writes for the migration window. Then:
 
 ## 5. Enable modules, activate, verify
 
-Modules are not written by any command. Insert them with SQL on the central database (**NOT VERIFIED** beyond the table definition, `src/database/migrations/2026_01_01_000004_create_tenant_modules_table.rs`):
+Enable each module, then activate the tenant (**NOT VERIFIED** against a live database):
 
-```sql
-INSERT INTO tenant_modules (tenant_id, module_key, enabled_at, enabled_by)
-VALUES ('acme', 'shop', NOW(), 'migration');
-```
-
-Activate the tenant (no command exists):
-
-```sql
-UPDATE tenants SET status = 'active' WHERE id = 'acme';
+```shell
+cargo run -- tenant:module:enable acme shop --by=migration
+cargo run -- tenant:activate acme
 ```
 
 Verify the data:
@@ -188,13 +182,11 @@ mysql -h TENANT_HOST -u TENANT_USER -p tenant_acme < /abs/shop.sql
 cargo run -- tenancy:check --domain=acme.example.test
 ```
 
-**SQL:**
+**Commands:**
 
-```sql
--- central database
-INSERT INTO tenant_modules (tenant_id, module_key, enabled_at, enabled_by)
-VALUES ('acme', 'shop', NOW(), 'migration');
-UPDATE tenants SET status = 'active' WHERE id = 'acme';
+```shell
+cargo run -- tenant:module:enable acme shop --by=migration
+cargo run -- tenant:activate acme
 ```
 
 **Verify:**

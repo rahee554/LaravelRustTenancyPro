@@ -87,8 +87,8 @@ Confirm any name in `src/lib.rs` before you use it. If a name is not there, it d
 
 - **Serve tenant requests:** AGENT-SETUP steps 4 and 6. Build `InitializeTenancy` and call `with_http(resolver, tenant_connection)`.
 - **Create a tenant:** `tenant:create <id> --domain=<host> --database=<name> [--username=<user> --password-file=<file>]`. The tenant starts `inactive`.
-- **Activate a tenant:** no command. `UPDATE tenants SET status = 'active' WHERE id = '<id>';` on the central database.
-- **Enable a module for a tenant:** no command. Insert a row into `tenant_modules` on the central database (core is implicit). See AGENT-SETUP step 9.
+- **Activate or suspend a tenant:** `tenant:activate <id>`, `tenant:suspend <id>`.
+- **Enable or disable a module for a tenant:** `tenant:module:enable <id> <module>`, `tenant:module:disable <id> <module>` (core is implicit). Neither migrates or seeds. See AGENT-SETUP step 9.
 - **Migrate a tenant:** `tenant:migrate --domain=<host> [--dry-run]`.
 - **Seed a tenant:** `tenant:seed --domain=<host> --module=<key>`. Runs once per tenant (ledger).
 - **Check a tenant:** `tenancy:check [--domain=<host>]`. Read only.
