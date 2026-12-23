@@ -109,8 +109,6 @@ Run it against a throw-away container only, with a password generated in the she
 PW=$(python -c "import secrets;print(secrets.token_hex(16))")
 docker run -d --name tp-pg-fix --memory 512m -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD="$PW" postgres:16
 # wait until `docker exec tp-pg-fix pg_isready -U postgres -h 127.0.0.1` succeeds
-# the canary's admin connection targets tp_pg_admin, which the image does not create
-docker exec -e PGPASSWORD="$PW" tp-pg-fix psql -h 127.0.0.1 -U postgres -c "CREATE DATABASE tp_pg_admin;"
 TENANCY_PG_URL="postgres://postgres:$PW@127.0.0.1:55432/postgres?sslmode=disable" \
   cargo test --features postgres --test postgres_canary -- --ignored --test-threads=1 --nocapture
 docker rm -f tp-pg-fix; unset PW
