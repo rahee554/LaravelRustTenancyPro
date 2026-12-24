@@ -74,3 +74,41 @@ fn force_still_relaxes_the_header_comparison() {
     assert_eq!(runner.calls().len(), 1, "the client ran once");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// `NEW`/`OLD` name a row only in an expression of a trigger body. Where a table belongs they are a
+/// database, refused with `--allow-routines`, `--force` or not.
+#[test]
+fn a_database_called_new_or_old_in_a_trigger_body_is_refused_even_when_forced() {
+    let d = dir("m4-row-alias");
+    let mut settings = BackupSettings::new(&d);
+    settings.routines = true;
+    let runner = FakeRunner::new("");
+    let dump = |body: &str| {
+        let trigger = format!("CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW {body};\n");
+        DUMP_A.replace("INSERT INTO t VALUES (1);\n", &trigger)
+    };
+    for body in [
+        "INSERT INTO new.audit VALUES (1)",
+        "INSERT INTO b SELECT a FROM old.t",
+        "UPDATE new.t SET a = 1",
+        "DELETE FROM old.t",
+        "INSERT INTO b SELECT 1 FROM a, new.t",
+    ] {
+        std::fs::write(d.join("n.sql"), dump(body)).unwrap();
+        let plain = restore(&settings, &runner, "n.sql", false);
+        assert!(
+            matches!(plain, Err(BackupError::DatabaseMismatch { .. })),
+            "{body}: {plain:?}"
+        );
+        let forced = restore(&settings, &runner, "n.sql", true);
+        assert!(
+            matches!(forced, Err(BackupError::ForeignReference { .. })),
+            "{body} --force: {forced:?}"
+        );
+    }
+    assert!(runner.calls().is_empty(), "the client never ran");
+    std::fs::write(d.join("n.sql"), dump("SET NEW.a = OLD.a")).unwrap();
+    restore(&settings, &runner, "n.sql", false).expect("row references are accepted");
+    assert_eq!(runner.calls().len(), 1, "the client ran once");
+    let _ = std::fs::remove_dir_all(&d);
+}

@@ -5,7 +5,9 @@
 //! `mysqldump` and `mysql` on `PATH`, and run
 //! `TENANCY_PRO_TEST_MYSQL_URL=mysql://user:password@host/database cargo test --features mysql --test backup_live -- --ignored`.
 //! The URL has no port (the tools are called with `--host` only). Never point it at real data:
-//! the test drops and recreates the tables `af_round_trip` and `af_hostile` in that database.
+//! the tests drop and recreate the tables `af_round_trip`, `af_hostile` and `af_routines` in that
+//! database, and the routine test also a trigger, a procedure, a function and an event. That test
+//! needs TRIGGER, CREATE ROUTINE, ALTER ROUTINE and EVENT as well.
 //!
 //! The login needs, on that database: SELECT, INSERT, CREATE, DROP, ALTER, INDEX, LOCK TABLES and
 //! SHOW VIEW (what `mysqldump --single-transaction --skip-routines --skip-triggers --skip-events`
@@ -218,5 +220,69 @@ fn a_refused_dump_changes_nothing_in_the_database() {
         "the table survived every refused restore: {rows}"
     );
     query(&db, &settings, &dir, "DROP TABLE `af_hostile`;");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// With the routine opt-in on both sides, what the real `mysqldump` writes for a trigger, a
+/// procedure, a function and an event passes the scanner and the client recreates all four.
+#[test]
+#[ignore = "needs live MySQL"]
+fn a_backup_with_routines_round_trips() {
+    let Ok(url) = std::env::var("TENANCY_PRO_TEST_MYSQL_URL") else {
+        panic!(
+            "set TENANCY_PRO_TEST_MYSQL_URL=mysql://user:password@host/database to run this test"
+        );
+    };
+    let db = parse(&url);
+    let name = db.name.as_str().to_owned();
+    let dir = dir("live-routines");
+    let mut settings = BackupSettings::new(&dir);
+    settings.routines = true;
+    let backend = Backend(vec!["live"]);
+    let connections = Connections(BTreeMap::from([("live", db.clone())]));
+    let admin = Admin::with(&[("live", &name, TenantStatus::Suspended)]);
+    let drop = "DROP TABLE IF EXISTS `af_routines`; DROP PROCEDURE IF EXISTS af_p; \
+                DROP FUNCTION IF EXISTS af_f; DROP EVENT IF EXISTS af_e;\n";
+    let create = "CREATE TABLE `af_routines` (`id` int, `label` varchar(32));\n\
+        DELIMITER ;;\n\
+        CREATE TRIGGER af_t BEFORE INSERT ON af_routines FOR EACH ROW BEGIN SET NEW.label = 'from-trigger'; END ;;\n\
+        CREATE PROCEDURE af_p() BEGIN SELECT 'from-procedure'; SELECT 2; END ;;\n\
+        CREATE FUNCTION af_f(x int) RETURNS int DETERMINISTIC RETURN x + 41 ;;\n\
+        CREATE EVENT af_e ON SCHEDULE EVERY 1 YEAR DISABLE DO DELETE FROM af_routines WHERE id < 0 ;;\n\
+        DELIMITER ;\n";
+    query(&db, &settings, &dir, &format!("{drop}{create}"));
+    let report = block_on(backup_tenant(
+        &backend,
+        &connections,
+        &SystemRunner,
+        &settings,
+        "live",
+        1,
+    ))
+    .expect("backup");
+    let dump = std::fs::read_to_string(&report.file).unwrap();
+    assert!(dump.contains("af_t") && dump.contains("af_p") && dump.contains("af_e"));
+    query(&db, &settings, &dir, drop);
+    let file = report.file.file_name().unwrap().to_str().unwrap();
+    block_on(restore_tenant(
+        &backend,
+        &connections,
+        &admin,
+        &SystemRunner,
+        &settings,
+        &request("live", file),
+    ))
+    .expect("restoring a real mysqldump file with routines must pass the scanner");
+    let got = query(
+        &db,
+        &settings,
+        &dir,
+        "INSERT INTO af_routines (id) VALUES (1); SELECT label FROM af_routines; CALL af_p(); \
+         SELECT af_f(1); SELECT event_name FROM information_schema.events WHERE event_schema = DATABASE();",
+    );
+    for want in ["from-trigger", "from-procedure", "42", "af_e"] {
+        assert!(got.contains(want), "{want}: {got}");
+    }
+    query(&db, &settings, &dir, drop);
     let _ = std::fs::remove_dir_all(&dir);
 }

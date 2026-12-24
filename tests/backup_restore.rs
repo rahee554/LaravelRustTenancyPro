@@ -118,7 +118,7 @@ fn restore_refuses_comment_disguised_and_second_statement_dumps() {
     let hostile = [
         (
             "c.sql",
-            "/* x */ USE tenant_b;
+            "/*! */ USE tenant_b;
 ",
         ),
         (
