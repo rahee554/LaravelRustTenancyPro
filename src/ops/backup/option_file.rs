@@ -21,7 +21,7 @@
 //!   run or fails, the run fails closed and no password is written. A test reads the file's ACL
 //!   back with `icacls` and checks it has one entry.
 //! - The value is double-quoted with `\` and `"` escaped, the escapes MySQL's option-file reader
-//!   undoes. A password with a line break or NUL cannot be one option value and is refused, as is
+//!   undoes. A password with a line break, NUL or 0x1A cannot be one option value and is refused, as is
 //!   one too long for the reader's 4096-byte line buffer.
 //! - [`OptionFile`] removes the file and its directory when dropped. The runner holds it until the
 //!   child process has exited, on success and on every error path.
@@ -50,9 +50,10 @@ pub(crate) fn check_password(password: &Secret) -> Result<(), BackupError> {
 /// The password as an option-file value: `"..."` with `\` and `"` escaped.
 fn quoted(password: &Secret) -> Result<String, BackupError> {
     let raw = password.expose();
-    if raw.contains(['\n', '\r', '\0']) {
+    // On Windows the tools read the file as text, where 0x1A ends it.
+    if raw.contains(['\n', '\r', '\0', '\x1A']) {
         return Err(BackupError::InvalidConnection(
-            "password contains a line break or NUL, which an option file cannot hold",
+            "password contains a line break, NUL or 0x1A, which an option file cannot hold",
         ));
     }
     let mut out = String::with_capacity(raw.len() + 2);
@@ -188,7 +189,8 @@ fn restrict(dir: &Path) -> Result<(), BackupError> {
     use std::process::{Command, Stdio};
     let failed = |why: &str| BackupError::Io(format!("option file: {why}"));
     let sid = current_user_sid().ok_or_else(|| failed("could not read the current user's SID"))?;
-    let status = Command::new(system_tool("icacls.exe"))
+    let icacls = system_tool("icacls.exe").ok_or_else(|| failed("SystemRoot is not set"))?;
+    let status = Command::new(icacls)
         .arg(dir)
         .args(["/inheritance:r", "/grant:r"])
         .arg(format!("*{sid}:(OI)(CI)F"))
@@ -208,7 +210,7 @@ fn restrict(dir: &Path) -> Result<(), BackupError> {
 #[cfg(windows)]
 pub(crate) fn current_user_sid() -> Option<String> {
     use std::process::{Command, Stdio};
-    let out = Command::new(system_tool("whoami.exe"))
+    let out = Command::new(system_tool("whoami.exe")?)
         .args(["/user", "/fo", "csv", "/nh"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -224,12 +226,11 @@ pub(crate) fn current_user_sid() -> Option<String> {
 }
 
 /// A Windows tool by its full path in `System32`, so no other program of that name is run.
+/// `None` without `SystemRoot`: a bare name would be looked up in the working directory too.
 #[cfg(windows)]
-pub(crate) fn system_tool(name: &str) -> PathBuf {
-    match std::env::var_os("SystemRoot") {
-        Some(root) => Path::new(&root).join("System32").join(name),
-        None => PathBuf::from(name),
-    }
+pub(crate) fn system_tool(name: &str) -> Option<PathBuf> {
+    let root = std::env::var_os("SystemRoot").filter(|root| Path::new(root).is_absolute())?;
+    Some(Path::new(&root).join("System32").join(name))
 }
 
 /// No private file can be made here, so the run fails closed.

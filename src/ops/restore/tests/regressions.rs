@@ -152,9 +152,6 @@ fn an_optimizer_hint_comment_is_refused() {
             "{dump:?}"
         );
     }
-    // A plain block comment is still read as a comment.
-    let scan = scan_text("/* plain */\nUSE tenant_a;\n-- Dump completed\n").unwrap();
-    assert_eq!(scan.names, ["tenant_a"]);
 }
 
 /// The Oracle `mysql` client reads `/*M! ... */` as a plain comment that ends at the first `*/`,
@@ -193,14 +190,13 @@ fn a_dollar_outside_strings_comments_and_backticks_is_refused() {
         b"INSERT INTO t VALUES (1);\n$x$ ' $x$ \\u other\n",
         b"CREATE TABLE a$$ ' $$ (x int);\n",
         b"CREATE TABLE a$b (x int);\n",
-        b"CREATE TABLE t (x int) \xC0$$ ' $$;\n",
         b"INSERT INTO `t` VALUES (1)$$;\n",
         b"/*!50003$$ */;\n",
     ] {
         assert_eq!(reason(dump), DOLLAR, "{dump:?}");
     }
     // `$` in a string, a backtick name or a comment is text, as for the client.
-    let text = "-- $$ '\n/* $$ ' */\nCREATE TABLE `a$b` (`c$$` varchar(9) DEFAULT '$$');\n\
+    let text = "-- $$ '\nCREATE TABLE `a$b` (`c$$` varchar(9) DEFAULT '$$');\n\
         INSERT INTO `a$b` VALUES ('$tag$ x'),(\"$$\");\nUSE tenant_a;\n-- Dump completed\n";
     let scan = scan_text(text).unwrap();
     assert_eq!(scan.names, ["tenant_a"]);

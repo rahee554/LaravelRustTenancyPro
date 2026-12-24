@@ -120,7 +120,7 @@ impl<'a> Cur<'a> {
     }
 }
 
-const ROUTINES: [&str; 4] = ["trigger", "procedure", "function", "event"];
+pub(super) const ROUTINES: [&str; 4] = ["trigger", "procedure", "function", "event"];
 
 /// Why a routine, trigger or event is refused when the restore did not opt in.
 pub(super) const ROUTINE: Refuse =
@@ -154,11 +154,16 @@ fn create(c: &mut Cur, routines: bool, names: &mut Names) -> Result<(), Refuse> 
     Err(UNREADABLE)
 }
 
+/// Between `DELIMITER ;;` and `DELIMITER ;`: the `CREATE`, and around that of an event the `SET`
+/// statements that `mysqldump` writes there.
 fn routine_only(c: &mut Cur, routines: bool) -> Result<(), Refuse> {
     routine_allowed(routines)?;
+    if c.kw("set") {
+        return set_stmt::check(&c.t[c.i..]);
+    }
     let ok = c.kw("create") && c.modifiers() && ROUTINES.iter().any(|k| c.kw(k));
     ok.then_some(())
-        .ok_or("a statement in a routine block that is not CREATE of a routine")
+        .ok_or("a statement in a routine block that is not CREATE of a routine or SET")
 }
 
 fn drop_stmt(c: &mut Cur, routines: bool) -> Result<(), Refuse> {

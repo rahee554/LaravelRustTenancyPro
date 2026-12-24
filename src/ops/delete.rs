@@ -4,16 +4,25 @@
 //! what is due and, only when told to execute, runs a before-drop hook (a backup) and then the
 //! same [`TenantAdmin::drop_tenant`] that `tenant:drop` uses. Every purge re-reads the tenant
 //! first: an active tenant is never dropped (its schedule is cancelled), a tenant whose database is
-//! the central one is never touched, and a failed hook means that tenant is not dropped.
+//! the central one is never touched, and a failed hook means that tenant is not dropped. The
+//! schedule is read again right before the drop, so a cancel during a long backup still counts.
+//!
+//! A drop that fails half way may have removed the database already. The backup of a rerun then
+//! fails, so that tenant stays until `tenant:drop <id> --confirm=<id>` finishes it; the purge does
+//! not guess that a missing backup is fine.
 
 mod backup_hook;
 mod error;
+#[cfg(feature = "laravel")]
+mod sql;
 
 pub use backup_hook::{BackupBeforeDrop, NoBackup};
 pub use error::DeleteError;
+#[cfg(feature = "laravel")]
+pub use sql::{DELETIONS_TABLE, SqlDeletionSchedule};
 
 use crate::backend::{BackendError, BoxFuture};
-use crate::ops::admin::{AdminError, TenantAdmin};
+use crate::ops::admin::{AdminError, TenantAdmin, TenantSummary};
 use crate::tenant::{DatabaseName, TenantId};
 
 /// Seconds in a day.
@@ -32,8 +41,11 @@ pub struct ScheduledDeletion {
     pub purge_after: u64,
 }
 
-/// Where scheduled deletions are kept. Implemented by the application, next to its central
-/// `tenants` table. Scheduling must never touch a tenant database.
+/// Where scheduled deletions are kept, next to the central `tenants` table: `SqlDeletionSchedule`
+/// (feature `laravel`), or the application's own. Scheduling must never touch a tenant database, and
+/// a schedule must not outlive its tenant's record: a new tenant under the same id would be due.
+/// Activating a tenant must also end its schedule, or a later suspension could be purged with no
+/// grace: `ops::admin::set_status` does that for the package's table only.
 pub trait DeletionSchedule: Send + Sync {
     /// Records (or moves) the purge time of `id`.
     fn schedule<'a>(
@@ -66,15 +78,17 @@ pub enum PurgeOutcome {
     WouldPurge,
     /// Dropped. The note is the hook's, if any.
     Purged(Option<String>),
-    /// It is active again: not dropped, schedule cancelled.
+    /// It is active again: not dropped. An execute run also cancels its schedule.
     SkippedActive,
-    /// The tenant no longer exists: schedule cleared.
+    /// The tenant no longer exists. An execute run also clears its schedule.
     SkippedMissing,
     /// Its database is the central one: never touched.
     SkippedCentral,
+    /// Its schedule was cancelled or moved while the purge ran: not dropped.
+    SkippedUnscheduled,
     /// The before-drop hook failed: not dropped, still scheduled.
     HookFailed(String),
-    /// The drop failed: rerun to finish it.
+    /// The drop, or a check before it, failed: still scheduled.
     DropFailed(String),
 }
 
@@ -105,10 +119,16 @@ impl PurgeEntry {
             PurgeOutcome::WouldPurge => format!("Would purge: {id}"),
             PurgeOutcome::Purged(None) => format!("Purged: {id}"),
             PurgeOutcome::Purged(Some(n)) => format!("Purged: {id} ({n})"),
-            PurgeOutcome::SkippedActive => format!("Skipped: {id} is active; schedule cancelled"),
+            PurgeOutcome::SkippedActive => format!("Skipped: {id} is active"),
             PurgeOutcome::SkippedMissing => format!("Skipped: {id} no longer exists"),
             PurgeOutcome::SkippedCentral => format!("Skipped: {id} uses the central database"),
-            PurgeOutcome::HookFailed(e) => format!("Failed: {id} not dropped, hook failed: {e}"),
+            PurgeOutcome::SkippedUnscheduled => {
+                format!("Skipped: {id} is no longer scheduled for now")
+            }
+            PurgeOutcome::HookFailed(e) => format!(
+                "Failed: {id} not dropped, hook failed: {e}. If an earlier drop already removed \
+                 its database, finish with `tenant:drop {id} --confirm={id}`"
+            ),
             PurgeOutcome::DropFailed(e) => format!("Failed: {id} drop failed: {e}"),
         }
     }
@@ -149,6 +169,12 @@ pub async fn schedule_deletion(
     }
     let purge_after = now.saturating_add(u64::from(days) * SECS_PER_DAY);
     schedule.schedule(&id, purge_after).await?;
+    // An activation between the check and the save did not see this schedule: take it back.
+    let now = admin.find(&id).await.map_err(AdminError::from)?;
+    if now.is_some_and(|tenant| tenant.status.is_servable()) {
+        schedule.cancel(&id).await?;
+        return Err(AdminError::Active(id.to_string()).into());
+    }
     Ok(purge_after)
 }
 
@@ -167,9 +193,9 @@ pub async fn cancel_deletion(
     Ok(())
 }
 
-/// `tenant:purge-due [--execute]`: reports what is due. Without `execute` nothing is written.
-/// With it, each due tenant is re-read, checked, passed through `hook`, and dropped; one tenant's
-/// failure does not stop the others. Output is sorted by tenant id.
+/// `tenant:purge-due [--execute]`: reports what is due. Without `execute` each due tenant is only
+/// read and nothing is written. With it, each is re-read, checked, passed through `hook`, checked
+/// again and dropped; one tenant's failure does not stop the others. Output is sorted by tenant id.
 ///
 /// Each tenant actually dropped sends [`TenantDropped`](crate::lifecycle::TenantDropped) (id and
 /// its status when dropped) through `lifecycle::fire` (`laravel` feature only). The request cache
@@ -188,9 +214,12 @@ pub async fn purge_due(
     let mut out = Vec::new();
     for item in due {
         let outcome = if execute {
-            purge_one(admin, schedule, hook, &item.id).await
+            purge_one(admin, schedule, hook, &item.id, now).await
         } else {
-            PurgeOutcome::WouldPurge
+            match check(admin, &item.id).await {
+                Ok(_) => PurgeOutcome::WouldPurge,
+                Err(skipped) => skipped,
+            }
         };
         out.push(PurgeEntry {
             id: item.id,
@@ -201,31 +230,64 @@ pub async fn purge_due(
     Ok(out)
 }
 
+/// The tenant, or why it is not dropped. Writes nothing.
+async fn check(admin: &dyn TenantAdmin, id: &TenantId) -> Result<TenantSummary, PurgeOutcome> {
+    let tenant = match admin.find(id).await {
+        Ok(Some(tenant)) => tenant,
+        Ok(None) => return Err(PurgeOutcome::SkippedMissing),
+        Err(e) => return Err(PurgeOutcome::DropFailed(e.to_string())),
+    };
+    if tenant.status.is_servable() {
+        return Err(PurgeOutcome::SkippedActive);
+    }
+    if is_central(admin, &tenant.database) {
+        return Err(PurgeOutcome::SkippedCentral);
+    }
+    Ok(tenant)
+}
+
+/// Reads the schedule again: the due list may be hours old when many tenants are backed up.
+async fn still_due(
+    schedule: &dyn DeletionSchedule,
+    id: &TenantId,
+    now: u64,
+) -> Result<(), PurgeOutcome> {
+    match schedule.due(now).await {
+        Ok(due) if due.iter().any(|item| item.id == *id) => Ok(()),
+        Ok(_) => Err(PurgeOutcome::SkippedUnscheduled),
+        Err(e) => Err(PurgeOutcome::DropFailed(e.to_string())),
+    }
+}
+
 async fn purge_one(
     admin: &dyn TenantAdmin,
     schedule: &dyn DeletionSchedule,
     hook: &dyn BeforeDrop,
     id: &TenantId,
+    now: u64,
 ) -> PurgeOutcome {
-    let tenant = match admin.find(id).await {
-        Ok(Some(t)) => t,
-        Ok(None) => {
-            let _ = schedule.cancel(id).await;
-            return PurgeOutcome::SkippedMissing;
+    if let Err(outcome) = still_due(schedule, id, now).await {
+        return outcome;
+    }
+    let tenant = match check(admin, id).await {
+        Ok(tenant) => tenant,
+        Err(skipped @ (PurgeOutcome::SkippedActive | PurgeOutcome::SkippedMissing)) => {
+            return match schedule.cancel(id).await {
+                Ok(()) => skipped,
+                Err(e) => PurgeOutcome::DropFailed(format!(
+                    "not dropped (active or gone), but its schedule could not be removed: {e}"
+                )),
+            };
         }
-        Err(e) => return PurgeOutcome::DropFailed(e.to_string()),
+        Err(outcome) => return outcome,
     };
-    if tenant.status.is_servable() {
-        let _ = schedule.cancel(id).await;
-        return PurgeOutcome::SkippedActive;
-    }
-    if is_central(admin, &tenant.database) {
-        return PurgeOutcome::SkippedCentral;
-    }
     let note = match hook.before_drop(id, &tenant.database).await {
         Ok(note) => note,
         Err(e) => return PurgeOutcome::HookFailed(e.to_string()),
     };
+    if let Err(outcome) = still_due(schedule, id, now).await {
+        return outcome;
+    }
     if let Err(e) = admin.drop_tenant(id, &tenant.database).await {
         return PurgeOutcome::DropFailed(e.to_string());
     }

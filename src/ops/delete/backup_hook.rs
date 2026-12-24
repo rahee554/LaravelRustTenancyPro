@@ -23,7 +23,7 @@ impl BeforeDrop for BackupBeforeDrop<'_> {
     fn before_drop<'a>(
         &'a self,
         id: &'a TenantId,
-        _database: &'a DatabaseName,
+        database: &'a DatabaseName,
     ) -> BoxFuture<'a, Result<Option<String>, BackendError>> {
         Box::pin(async move {
             let report = backup_tenant(
@@ -36,6 +36,11 @@ impl BeforeDrop for BackupBeforeDrop<'_> {
             )
             .await
             .map_err(|e| BackendError::new(e.to_string()))?;
+            if !report.database.eq_ignore_ascii_case(database.as_str()) {
+                return Err(BackendError::new(
+                    "the backup is of another database than the tenant record names",
+                ));
+            }
             Ok(Some(format!("backup {}", report.file.display())))
         })
     }

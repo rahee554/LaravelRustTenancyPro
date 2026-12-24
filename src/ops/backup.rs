@@ -82,7 +82,7 @@ fn plain(value: &str, allowed_extra: &str) -> bool {
 /// - No `--no-defaults`: the runner puts `--defaults-file=<private option file>` first, which
 ///   reads only that file, so a local `my.cnf` cannot change the target either. MySQL ignores
 ///   `--defaults-file` after `--no-defaults`, so the two cannot be combined.
-/// - A password the option file cannot hold (a line break or NUL) is refused here, before any
+/// - A password the option file cannot hold (a line break, NUL or 0x1A) is refused here, before any
 ///   file or process exists.
 /// - The host text is split by [`TenantDatabase::endpoint`] (the crate's one endpoint parser), so
 ///   `--host` gets the bare host (an IPv6 literal without brackets) and `--port` the port, 3306

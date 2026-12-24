@@ -28,7 +28,7 @@ fn failure(err: BackupError) -> laravel::Error {
     laravel::Error::msg(err.to_string())
 }
 
-pub(super) fn settings() -> laravel::Result<BackupSettings> {
+fn settings() -> laravel::Result<BackupSettings> {
     let dir = std::env::var("TENANCY_PRO_BACKUP_DIR")
         .ok()
         .filter(|dir| !dir.trim().is_empty())
@@ -55,6 +55,13 @@ fn backup_routines(value: Option<String>) -> laravel::Result<bool> {
     }
 }
 
+/// The settings of a dump: [`settings`] with `TENANCY_PRO_BACKUP_ROUTINES`.
+pub(super) fn backup_settings() -> laravel::Result<BackupSettings> {
+    let mut settings = settings()?;
+    settings.routines = backup_routines(std::env::var("TENANCY_PRO_BACKUP_ROUTINES").ok())?;
+    Ok(settings)
+}
+
 /// Dump one tenant's database into the backup directory.
 #[derive(clap::Parser)]
 #[command(name = "tenant:backup")]
@@ -75,8 +82,7 @@ impl TenantBackup {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let mut settings = settings()?;
-        settings.routines = backup_routines(std::env::var("TENANCY_PRO_BACKUP_ROUTINES").ok())?;
+        let settings = backup_settings()?;
         let report = backup_tenant(&*backend, &*connections, &*runner, &settings, &self.id, now)
             .await
             .map_err(failure)?;

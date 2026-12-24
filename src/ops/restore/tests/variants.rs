@@ -33,7 +33,6 @@ fn control_bytes_the_client_and_server_read_differently_are_refused() {
     }
     // Inside a comment or a string a control byte is just text.
     scan("-- a\x0B b\nUSE a;\n");
-    scan("/* a\x0B */ USE a;\n");
     scan("INSERT INTO t VALUES ('a\x0Bb');\n");
 }
 

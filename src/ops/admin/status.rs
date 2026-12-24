@@ -117,7 +117,8 @@ fn refusal(message: String) -> AdminError {
 
 /// Sets the status of tenant `id` to `new_status` on the central connection and returns the status
 /// it had before. Idempotent: the current status is returned unchanged and nothing is written or
-/// sent. See the module documentation for the refusals, the events, and the cache invalidation the
+/// sent. Activating also removes the tenant's row in `tenant_deletions`, in the same transaction, so
+/// a later suspension does not meet an old purge time (OPS-002). See the module documentation for the refusals, the events, and the cache invalidation the
 /// caller owes.
 ///
 /// # Errors
@@ -145,12 +146,20 @@ pub async fn set_status(
         sql::DEACTIVATE
     };
     let changed = conn
-        .query(statement)
-        .bind(super::status_name(new_status))
-        .bind(id.as_str())
-        .bind(super::status_name(from))
-        .bind(central.database)
-        .update()
+        .transaction(async |tx| {
+            let changed = tx
+                .query(statement)
+                .bind(super::status_name(new_status))
+                .bind(id.as_str())
+                .bind(super::status_name(from))
+                .bind(central.database)
+                .update()
+                .await?;
+            if changed == 1 && new_status.is_servable() {
+                tx.query(sql::UNSCHEDULE).bind(id.as_str()).delete().await?;
+            }
+            Ok(changed)
+        })
         .await
         .map_err(|e| failed("saving the tenant status failed", e))?;
     if changed != 1 {
@@ -191,6 +200,8 @@ mod sql {
     pub(super) const ACTIVATE: &str = "UPDATE tenants SET status = ?, updated_at = \
         CURRENT_TIMESTAMP WHERE id = ? AND status = ? AND (`database` IS NULL OR `database` <> ?) \
         AND provisioning = 0";
+    /// Binds: id.
+    pub(super) const UNSCHEDULE: &str = "DELETE FROM tenant_deletions WHERE tenant_id = ?";
     /// Same binds as [`ACTIVATE`], for a status that serves nothing.
     pub(super) const DEACTIVATE: &str = "UPDATE tenants SET status = ?, updated_at = \
         CURRENT_TIMESTAMP WHERE id = ? AND status = ? AND (`database` IS NULL OR `database` <> ?)";

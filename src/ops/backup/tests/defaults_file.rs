@@ -50,6 +50,9 @@ fn every_tool_invocation_gets_the_option_file_first_and_no_mysql_pwd() {
             .get_envs()
             .filter(|(k, _)| k.eq_ignore_ascii_case("MYSQL_PWD"))
             .collect();
+        for name in ["MYSQL_TEST_LOGIN_FILE", "LIBMYSQL_ENABLE_CLEARTEXT_PLUGIN"] {
+            assert!(process.get_envs().any(|(k, v)| k == name && v.is_none()));
+        }
         assert_eq!(
             pwd,
             [(OsStr::new("MYSQL_PWD"), None)],
@@ -83,7 +86,13 @@ fn values_are_escaped_and_an_empty_password_writes_no_password_line() {
 #[test]
 fn a_password_with_a_line_break_or_nul_is_refused_without_echoing_it() {
     let long = format!("s3cret{}", "x".repeat(5000));
-    for bad in ["s3cret\nhost=evil", "s3cret\r", "s3cret\0", long.as_str()] {
+    for bad in [
+        "s3cret\nhost=evil",
+        "s3cret\r",
+        "s3cret\0",
+        "s3cret\x1A",
+        long.as_str(),
+    ] {
         for result in tool_commands(bad) {
             let err = result.unwrap_err();
             assert!(matches!(err, BackupError::InvalidConnection(_)), "{err}");
@@ -158,7 +167,7 @@ fn the_option_file_grants_only_the_current_user() {
     assert!(current_user_sid().is_some_and(|sid| sid.starts_with("S-1-")));
     let base = scratch("acl");
     let file = OptionFile::create_in(&base, &Secret::new(PW)).unwrap();
-    let out = std::process::Command::new(system_tool("icacls.exe"))
+    let out = std::process::Command::new(system_tool("icacls.exe").unwrap())
         .arg(file.path())
         .output()
         .unwrap();

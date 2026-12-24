@@ -9,6 +9,7 @@ use laravel::config::Section;
 use laravel::time::ExactDuration;
 
 use crate::registry::RegistryConfig;
+use crate::resolver::ResolverKind;
 
 /// Longest accepted `TENANCY_PRO_CACHE_TTL` and `TENANCY_PRO_NEGATIVE_CACHE_TTL`, in seconds (one
 /// day). The positive TTL bounds how long another process can serve a tenant after it was
@@ -33,9 +34,10 @@ pub struct TenancyConfig {
     #[env("TENANCY_PRO_ALLOW_CENTRAL_FALLBACK", default = false)]
     pub allow_central_fallback: bool,
 
-    /// Prefix for tenant database names.
-    #[env("TENANCY_PRO_DB_PREFIX", default = "tenant_")]
-    pub db_prefix: String,
+    /// How a request names its tenant: `domain`, `path`, `header`, `query` or `origin`. Pass
+    /// [`resolver_kind`](Self::resolver_kind) to [`resolver::build`](crate::resolver::build).
+    #[env("TENANCY_PRO_RESOLVER", default = "domain")]
+    pub resolver: String,
 
     /// Connections one tenant pool may open.
     #[env("TENANCY_PRO_POOL_MAX_CONNECTIONS", default = 3)]
@@ -83,6 +85,12 @@ impl TenancyConfig {
         }
     }
 
+    /// The strategy named by `TENANCY_PRO_RESOLVER`. An unknown name is an error, never a
+    /// fallback to another strategy.
+    pub fn resolver_kind(&self) -> Result<ResolverKind, String> {
+        self.resolver.parse()
+    }
+
     /// Checks the values that the framework's types cannot. Returns every problem found.
     pub fn problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
@@ -112,15 +120,8 @@ impl TenancyConfig {
                 "TENANCY_PRO_CACHE_TTL and TENANCY_PRO_NEGATIVE_CACHE_TTL must be at most {MAX_CACHE_TTL_SECS} seconds"
             ));
         }
-        // The prefix becomes part of a database name, so it passes the same identifier rule
-        // (SEC-001). It may be empty; the full name is validated again by `DatabaseName`.
-        if self.db_prefix.len() > 32
-            || (!self.db_prefix.is_empty()
-                && crate::identifiers::validate_identifier(&self.db_prefix).is_err())
-        {
-            problems.push(
-                "TENANCY_PRO_DB_PREFIX must be at most 32 characters of [A-Za-z0-9_] and must not name a MySQL system schema".to_owned(),
-            );
+        if let Err(problem) = self.resolver_kind() {
+            problems.push(problem);
         }
         problems
     }
@@ -130,28 +131,8 @@ impl TenancyConfig {
 mod tests {
     use super::*;
 
-    const PREFIX_PROBLEM: &str = "TENANCY_PRO_DB_PREFIX must be at most 32 characters of [A-Za-z0-9_] and must not name a MySQL system schema";
     const FALLBACK_PROBLEM: &str =
         "TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true is refused while TENANCY_PRO_STRICT_MODE=true";
-
-    /// The `Section` derive generates `Default` from the `#[env(..., default = ...)]` values.
-    fn with_prefix(prefix: &str) -> TenancyConfig {
-        TenancyConfig {
-            db_prefix: prefix.to_owned(),
-            ..TenancyConfig::default()
-        }
-    }
-
-    #[test]
-    fn db_prefix_rejects_system_schemas_and_long_values() {
-        for bad in ["mysql".to_owned(), "Sys".to_owned(), "a".repeat(33)] {
-            assert_eq!(
-                with_prefix(&bad).problems(),
-                vec![PREFIX_PROBLEM.to_owned()],
-                "{bad}"
-            );
-        }
-    }
 
     #[test]
     fn central_fallback_is_refused_in_strict_mode_and_drives_fail_closed() {
@@ -215,9 +196,25 @@ mod tests {
     }
 
     #[test]
-    fn db_prefix_accepts_default_and_empty() {
-        assert!(with_prefix("tenant_").problems().is_empty());
-        assert!(with_prefix("").problems().is_empty());
-        assert!(TenancyConfig::default().problems().is_empty());
+    fn resolver_defaults_to_domain_and_an_unknown_name_is_refused() {
+        assert_eq!(
+            TenancyConfig::default().resolver_kind(),
+            Ok(ResolverKind::Domain)
+        );
+        let header = TenancyConfig {
+            resolver: "header".to_owned(),
+            ..TenancyConfig::default()
+        };
+        assert!(header.problems().is_empty());
+        assert_eq!(header.resolver_kind(), Ok(ResolverKind::Header));
+        for bad in ["", "Domain", "subdomain"] {
+            let config = TenancyConfig {
+                resolver: bad.to_owned(),
+                ..TenancyConfig::default()
+            };
+            let problems = config.problems();
+            assert_eq!(problems.len(), 1, "{bad:?}");
+            assert!(problems[0].contains("TENANCY_PRO_RESOLVER"), "{bad:?}");
+        }
     }
 }

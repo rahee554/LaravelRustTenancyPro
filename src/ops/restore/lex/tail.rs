@@ -8,10 +8,7 @@ impl Lexer {
     pub(super) fn end_word(&mut self, out: &mut Vec<Event>) -> Result<(), Refuse> {
         let word = self.text();
         self.st = St::Normal;
-        if self.at_start && word.eq_ignore_ascii_case("delimiter") {
-            if self.exec {
-                return Err("DELIMITER inside a comment");
-            }
+        if self.delimiter_word(&word)? {
             self.begin();
             self.st = St::DelimLine;
             return Ok(());
@@ -26,12 +23,19 @@ impl Lexer {
         }
         let arg = self.text();
         self.at_start = true;
-        match (arg.trim(), self.double) {
-            (";;", false) => {
+        self.commented = false;
+        // Exactly one space and nothing after the delimiter. `mysqldump` on Windows ends lines with
+        // CRLF and the client there drops the CR; elsewhere it would become part of the delimiter.
+        let arg = arg
+            .strip_suffix('\r')
+            .filter(|_| cfg!(windows))
+            .unwrap_or(&arg);
+        match (arg, self.double) {
+            (" ;;", false) => {
                 self.double = true;
                 out.push(Event::Block(true));
             }
-            (";", true) => {
+            (" ;", true) => {
                 self.double = false;
                 out.push(Event::Block(false));
             }
@@ -43,15 +47,12 @@ impl Lexer {
     /// Ends the input; refuses an unterminated string, comment or routine block.
     pub(in super::super) fn finish(&mut self, out: &mut Vec<Event>) -> Result<(), Refuse> {
         match self.st {
-            St::Normal => {}
+            St::Normal | St::ExecEnd => {}
             St::Word => self.end_word(out)?,
             St::Slash => self.tok(out, Tok::Punct(b'/')),
             St::Dash => self.tok(out, Tok::Punct(b'-')),
-            St::DashDash => {
-                self.tok(out, Tok::Punct(b'-'));
-                self.tok(out, Tok::Punct(b'-'));
-            }
-            St::DashCr => return Err(super::DASH_CR),
+            St::DashDash => return Err(super::comment::DASHES),
+            St::DashCr => return Err(super::comment::DASH_CR),
             St::Line => out.push(Event::Comment(self.text())),
             St::BackQ => {
                 let name = self.text();

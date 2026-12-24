@@ -54,9 +54,12 @@ use super::backup::{
 };
 use crate::tenant::TenantDatabase;
 
+mod body;
 mod guard;
 mod head;
+mod lanes;
 mod lex;
+mod row_alias;
 mod scan;
 mod set_stmt;
 mod stmt;
@@ -132,6 +135,9 @@ pub fn restore_command(
     // The client reads the dump as utf8mb4, a set the scanner can follow; the dump itself may
     // only `SET NAMES` to another spelling of utf8 (see `set_stmt`).
     args.push("--default-character-set=utf8mb4".to_owned());
+    // Client commands (`system`, `source`, `\!`, ...) are off, `DELIMITER` stays: the second line
+    // behind the scan, which refuses them.
+    args.push("--binary-mode".to_owned());
     args.push(format!("--database={}", db.name.as_str()));
     Ok(ToolCommand {
         program: settings.client_program.clone(),

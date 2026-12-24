@@ -1,4 +1,4 @@
-//! Reads a dump through [`Lexer`] and [`Stmt`] and reports the databases it names, whether it ends
+//! Reads a dump through [`Lexer`] and [`Lanes`] and reports the databases it names, whether it ends
 //! with the `-- Dump completed` line `mysqldump` writes last, or why it cannot be read.
 //!
 //! The scan is deny by default: the first statement that is not a shape `mysqldump` writes
@@ -8,8 +8,9 @@ use std::io::Read;
 
 use super::BackupError;
 use super::head::ROUTINE;
+use super::lanes::Lanes;
 use super::lex::Lexer;
-use super::stmt::{Names, Stmt, add_name};
+use super::stmt::{Names, add_name};
 use super::tok::{Event, Refuse};
 
 const CHUNK: usize = 64 * 1024;
@@ -33,7 +34,7 @@ pub struct DumpScan {
 
 struct Scanner {
     lexer: Lexer,
-    stmt: Stmt,
+    stmt: Lanes,
     in_block: bool,
     /// The restore's `--allow-routines`: accept routine, trigger and event definitions.
     routines: bool,
@@ -64,7 +65,7 @@ impl Scanner {
     fn new(routines: bool) -> Self {
         Self {
             lexer: Lexer::new(),
-            stmt: Stmt::new(),
+            stmt: Lanes::new(),
             in_block: false,
             routines,
             names: Names::default(),
@@ -95,12 +96,13 @@ impl Scanner {
                 }
                 Event::Tok(tok) => {
                     self.trailer = false;
-                    self.stmt.push(tok, &mut self.names)?;
+                    let (comment, version) = (self.lexer.comment(), self.lexer.version());
+                    self.stmt.push(&tok, comment, version, &mut self.names)?;
                     self.merge();
                 }
                 Event::End => {
                     self.trailer = false;
-                    let stmt = std::mem::replace(&mut self.stmt, Stmt::new());
+                    let stmt = std::mem::replace(&mut self.stmt, Lanes::new());
                     stmt.finish(self.in_block, self.routines, &mut self.names)?;
                     self.merge();
                 }

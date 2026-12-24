@@ -1,6 +1,10 @@
 use std::sync::Mutex;
 
 use super::*;
+
+mod during_a_run;
+mod other_database;
+
 use crate::ops::admin::{NewTenant, TenantSummary};
 use crate::tenant::TenantStatus;
 
@@ -218,6 +222,11 @@ fn dry_run_is_the_default_and_writes_nothing() {
     let out = run(purge_due(&a, &s, &Hook(false), late, false)).unwrap();
     assert_eq!(out[0].outcome, PurgeOutcome::WouldPurge);
     assert!(a.dropped.lock().unwrap().is_empty());
+    assert_eq!(s.0.lock().unwrap().len(), 1);
+    // The dry run says what an execute run would skip, and still writes nothing.
+    a.rows.lock().unwrap()[0].status = TenantStatus::Active;
+    let out = run(purge_due(&a, &s, &Hook(false), late, false)).unwrap();
+    assert_eq!(out[0].outcome, PurgeOutcome::SkippedActive);
     assert_eq!(s.0.lock().unwrap().len(), 1);
 }
 

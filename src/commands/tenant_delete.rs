@@ -1,15 +1,17 @@
 //! Console commands `tenant:schedule-drop` and `tenant:purge-due` (OPS-002).
 //!
-//! The application registers a [`DeletionSchedule`] next to its [`TenantAdmin`]. Scheduling drops
-//! nothing. `tenant:purge-due` is a dry run unless `--execute` is given, and an execute run takes
-//! a backup first unless `--no-backup` is given. Exit code is non-zero when any tenant failed.
+//! They need a registered [`DeletionSchedule`] next to the [`TenantAdmin`] (`mysql::MysqlTenancy`
+//! registers both). Scheduling drops nothing. `tenant:purge-due` is a dry run unless `--execute` is
+//! given, and an execute run takes a backup first unless `--no-backup` is given; the backup holds
+//! routines, triggers and events when `TENANCY_PRO_BACKUP_ROUTINES` says so, as `tenant:backup`
+//! does. Exit code is non-zero when any tenant failed.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
 
-use super::backup::settings;
+use super::backup::backup_settings;
 use crate::backend::TenancyBackend;
 use crate::ops::admin::TenantAdmin;
 use crate::ops::backup::{ProcessRunner, TenantConnections};
@@ -18,10 +20,12 @@ use crate::ops::delete::{
     cancel_deletion, purge_due, schedule_deletion,
 };
 
-fn now() -> u64 {
+/// Refuses a clock before 1970: a schedule made with it would be due at once when it is corrected.
+fn now() -> laravel::Result<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+        .map(|d| d.as_secs())
+        .map_err(|_| laravel::Error::msg("the system clock is before 1970"))
 }
 
 fn failure(err: DeleteError) -> laravel::Error {
@@ -66,7 +70,7 @@ impl TenantScheduleDrop {
             &self.id,
             self.confirm.as_deref(),
             self.days,
-            now(),
+            now()?,
         )
         .await
         .map_err(failure)?;
@@ -101,9 +105,9 @@ impl TenantPurgeDue {
         runner: Inject<dyn ProcessRunner>,
         console: &mut Console,
     ) -> laravel::Result<()> {
-        let at = now();
+        let at = now()?;
         let entries = if self.execute && !self.no_backup {
-            let settings = settings()?;
+            let settings = backup_settings()?;
             let hook = BackupBeforeDrop {
                 backend: &*backend,
                 connections: &*connections,
@@ -129,7 +133,7 @@ impl TenantPurgeDue {
         let failed = entries.iter().filter(|e| e.failed()).count();
         if failed > 0 {
             return Err(laravel::Error::msg(format!(
-                "{failed} tenant(s) could not be purged; fix and rerun, it is safe to repeat"
+                "{failed} tenant(s) could not be purged and stay scheduled; fix the cause and rerun"
             )));
         }
         Ok(())

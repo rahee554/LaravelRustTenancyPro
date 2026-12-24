@@ -10,6 +10,7 @@ use crate::laravel::ModuleMigrations;
 use crate::modules::ModuleCatalog;
 use crate::ops::admin::TenantAdmin;
 use crate::ops::backup::TenantConnections;
+use crate::ops::delete::{DeletionSchedule, SqlDeletionSchedule};
 use crate::queue::TenantLoader;
 use crate::seeding::{ModuleSeeders, SeedLedger};
 
@@ -27,6 +28,7 @@ pub struct MysqlTenancy {
     admin: Arc<MysqlTenantAdmin>,
     connections: Arc<MysqlTenantConnections>,
     ledger: Arc<MysqlSeedLedger>,
+    deletions: Arc<SqlDeletionSchedule>,
     seeders: ModuleSeeders,
 }
 
@@ -46,6 +48,9 @@ impl MysqlTenancy {
             Arc::new(seeders.clone()),
         ));
         Self {
+            deletions: Arc::new(SqlDeletionSchedule::new(
+                settings.central_connection.as_str(),
+            )),
             admin: Arc::new(MysqlTenantAdmin::new(settings.clone(), backend.clone())),
             loader: Arc::new(MysqlTenantLoader::new(settings.clone())),
             connections: Arc::new(MysqlTenantConnections::new(settings.clone())),
@@ -66,8 +71,7 @@ impl MysqlTenancy {
     }
 
     /// Registers every port the crate's commands read from the container. Call it from
-    /// `Application::with_services`. `DeletionSchedule` has no MySQL implementation, so
-    /// `tenant:schedule-drop` and `tenant:purge-due` still need one from the application.
+    /// `Application::with_services`.
     pub fn register(&self, app: &mut Registrar) {
         app.instance_as::<dyn TenancyBackend>(self.backend.clone());
         app.instance_as::<dyn TenantModuleStore>(self.backend.clone());
@@ -75,6 +79,7 @@ impl MysqlTenancy {
         app.instance_as::<dyn ServerDirectory>(self.admin.clone());
         app.instance_as::<dyn TenantConnections>(self.connections.clone());
         app.instance_as::<dyn SeedLedger>(self.ledger.clone());
+        app.instance_as::<dyn DeletionSchedule>(self.deletions.clone());
         app.instance_as::<dyn TenantLoader>(self.loader.clone());
         app.instance(self.seeders.clone());
     }
@@ -112,6 +117,7 @@ mod tests {
                 .await
                 .expect("connections");
             resolve::<dyn SeedLedger>().await.expect("seed ledger");
+            resolve::<dyn DeletionSchedule>().await.expect("schedule");
             resolve::<dyn TenantLoader>().await.expect("loader");
             resolve::<ModuleSeeders>().await.expect("seeders");
         })

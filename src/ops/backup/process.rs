@@ -30,13 +30,16 @@ const POLL: Duration = Duration::from_millis(25);
 /// How long a dump or restore may run before the child is killed.
 pub const TOOL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
-/// Variables a tool would read for its password or target. Removed after the command's own
+/// Variables a tool would read for its password or target, for a login file, or to allow sending
+/// the password in clear text. Removed after the command's own
 /// variables are set, so neither the parent's environment nor the command can supply them.
-const CLEARED_ENV: [&str; 4] = [
+const CLEARED_ENV: [&str; 6] = [
     "MYSQL_PWD",
     "MYSQL_HOST",
     "MYSQL_TCP_PORT",
     "MYSQL_UNIX_PORT",
+    "MYSQL_TEST_LOGIN_FILE",
+    "LIBMYSQL_ENABLE_CLEARTEXT_PLUGIN",
 ];
 
 /// Runs [`ToolCommand`]s as child processes, with a deadline of [`TOOL_TIMEOUT`].

@@ -1,10 +1,10 @@
-//! One statement, token by token.
+//! One statement, token by token, in one of its readings (see [`super::lanes`]).
 //!
 //! Every token is checked as it arrives, so a statement of any length is covered, not just its
 //! first bytes: each qualified name `db.table` is recorded, a quoted string followed by `.` is
-//! refused, dynamic SQL and file access words are refused, and the values of an `INSERT` may hold
-//! literals only. The first [`HEAD_CAP`] tokens are kept for the statement-kind check in
-//! [`super::head`].
+//! refused, dynamic SQL and file access words are refused, the values of an `INSERT` may hold
+//! literals only, and the text of a `CREATE` is checked by [`super::body`]. The first [`HEAD_CAP`]
+//! tokens are kept for the statement-kind check in [`super::head`].
 //!
 //! A `CREATE` statement may not name a user variable (`@x`, `@@x`) anywhere outside a string or
 //! comment, except for the `@` of `DEFINER = user@host` before the object kind. A trigger that
@@ -14,7 +14,9 @@
 //! closed, a saved variable can only be written by `SET @saved = @@same_setting` (see
 //! [`super::set_stmt`]).
 
+use super::body::Body;
 use super::head::{self, Cur};
+use super::row_alias::RowAlias;
 use super::tok::{Refuse, Tok};
 
 const HEAD_CAP: usize = 4096;
@@ -22,37 +24,6 @@ const HEAD_CAP: usize = 4096;
 /// Words that run SQL built at run time or touch server files.
 const FORBIDDEN: [&str; 5] = ["prepare", "execute", "outfile", "dumpfile", "load_file"];
 
-/// Words that have no place in a view, routine, trigger or event body a dump carries: they act on
-/// users, files, the server or other databases, and the body is otherwise not parsed. Routine,
-/// trigger and event bodies are refused outright unless the restore opts in (`--allow-routines`,
-/// see [`super::head::ROUTINE`]); this list is the second line for views and for that opt-in.
-const BODY_DENIED: [&str; 14] = [
-    "grant",
-    "revoke",
-    "use",
-    "shutdown",
-    "kill",
-    "load",
-    "flush",
-    "purge",
-    "install",
-    "uninstall",
-    "global",
-    "persist",
-    "rename",
-    "password",
-];
-/// `CREATE|DROP|ALTER` followed by one of these reaches beyond the tenant's tables.
-const BODY_OBJECTS: [&str; 7] = [
-    "database",
-    "schema",
-    "user",
-    "role",
-    "server",
-    "tablespace",
-    "logfile",
-];
-const BODY: Refuse = "a statement body that creates or drops databases or users, or changes grants";
 const USER_VAR: Refuse = "a user or system variable (`@x`, `@@x`) in a CREATE statement or body";
 
 pub(super) fn add_name(names: &mut Vec<String>, name: String) {
@@ -78,13 +49,10 @@ impl Names {
     }
 }
 
+#[derive(Clone)]
 enum Pend {
     None,
-    Name {
-        name: String,
-        bare: bool,
-        after_dot: bool,
-    },
+    Name { name: String, after_dot: bool },
     Str,
 }
 
@@ -95,8 +63,9 @@ pub(super) struct Stmt {
     prev_dot: bool,
     in_values: bool,
     any: bool,
-    /// The word right before the current token, when the previous token was a bare word.
-    prev: Option<String>,
+    body: Body,
+    /// Set from the word `TRIGGER` of a `CREATE TRIGGER` on.
+    trigger: Option<RowAlias>,
 }
 
 /// A literal an `INSERT ... VALUES` row may hold.
@@ -123,7 +92,21 @@ impl Stmt {
             prev_dot: false,
             in_values: false,
             any: false,
-            prev: None,
+            body: Body::new(),
+            trigger: None,
+        }
+    }
+
+    /// A copy for a reading that goes on without the version comment that starts now. A trigger body
+    /// split by such a comment has no row references any more; one being read is settled by `self`,
+    /// which reads the comment.
+    pub(super) fn fork(&self) -> Self {
+        Self {
+            head: self.head.clone(),
+            pend: self.pend.clone(),
+            body: self.body.clone(),
+            trigger: self.trigger.as_ref().map(|_| RowAlias::new(u64::MAX)),
+            ..*self
         }
     }
 
@@ -131,12 +114,20 @@ impl Stmt {
         !self.any
     }
 
-    /// `NEW.col` and `OLD.col` in a trigger are row references, not databases.
-    fn row_alias(&self, name: &str) -> bool {
-        let first_create = self.head.first().is_some_and(|t| t.is("create"));
-        (name.eq_ignore_ascii_case("new") || name.eq_ignore_ascii_case("old"))
-            && first_create
-            && self.head.iter().take(40).any(|t| t.is("trigger"))
+    /// Tells `NEW.col` and `OLD.col` in a trigger body, which are row references, from databases.
+    /// Only the object kind makes a trigger (`CREATE`, its modifiers, then `TRIGGER`), not the word
+    /// anywhere in the statement. See [`super::row_alias`].
+    fn row_alias(&mut self, tok: &Tok, comment: u64, names: &mut Names) {
+        if let Some(trigger) = &mut self.trigger {
+            if let Some(database) = trigger.step(tok, comment) {
+                add_name(&mut names.all, database);
+            }
+        } else if tok.is("trigger") {
+            let mut c = Cur::new(&self.head);
+            if c.kw("create") && c.modifiers() && c.done() {
+                self.trigger = Some(RowAlias::new(comment));
+            }
+        }
     }
 
     fn dot(&mut self, names: &mut Names) -> Result<(), Refuse> {
@@ -144,9 +135,10 @@ impl Stmt {
             Pend::Str => return Err("a quoted string followed by a dot"),
             Pend::Name {
                 name,
-                bare,
                 after_dot: false,
-            } if !(bare && self.row_alias(&name)) => add_name(&mut names.all, name),
+            } if !self.trigger.as_ref().is_some_and(RowAlias::at_dot) => {
+                add_name(&mut names.all, name);
+            }
             _ => {}
         }
         self.prev_dot = true;
@@ -158,42 +150,16 @@ impl Stmt {
         self.pend = match tok {
             Tok::Word(w) if !w.bytes().all(|b| b.is_ascii_digit()) => Pend::Name {
                 name: w.clone(),
-                bare: true,
                 after_dot,
             },
             Tok::Quoted(q) => Pend::Name {
                 name: q.clone(),
-                bare: false,
                 after_dot,
             },
             Tok::Str { .. } => Pend::Str,
             _ => Pend::None,
         };
         self.prev_dot = false;
-    }
-
-    /// Inside a `CREATE` statement, refuses the words in [`BODY_DENIED`] and the pairs in
-    /// [`BODY_OBJECTS`]. A routine, trigger or event body runs later with the tenant's rights, so
-    /// `CREATE EVENT ... DO DROP DATABASE other` must not get through just because it names no dot.
-    fn check_body(&mut self, tok: &Tok) -> Result<(), Refuse> {
-        let prev = self.prev.take();
-        let Tok::Word(w) = tok else { return Ok(()) };
-        let lower = w.to_ascii_lowercase();
-        let database_stmt = self.head.get(1).map_or(
-            self.head.len() == 1 && ["database", "schema"].contains(&lower.as_str()),
-            |t| t.is("database") || t.is("schema"),
-        );
-        if self.head.first().is_some_and(|t| t.is("create")) && !database_stmt {
-            let object = BODY_OBJECTS.contains(&lower.as_str());
-            let verb = prev
-                .as_deref()
-                .is_some_and(|p| matches!(p, "create" | "drop" | "alter" | "rename"));
-            if BODY_DENIED.contains(&lower.as_str()) || (object && verb) {
-                return Err(BODY);
-            }
-        }
-        self.prev = Some(lower);
-        Ok(())
     }
 
     /// True when an `@` arriving now is the one in `DEFINER = user@host`: everything before
@@ -215,24 +181,32 @@ impl Stmt {
             && c.done()
     }
 
-    pub(super) fn push(&mut self, tok: Tok, names: &mut Names) -> Result<(), Refuse> {
+    /// Reads one token; `comment` is [`super::lex::Lexer::comment`] for it.
+    pub(super) fn push(
+        &mut self,
+        tok: &Tok,
+        comment: u64,
+        names: &mut Names,
+    ) -> Result<(), Refuse> {
         self.any = true;
+        self.row_alias(tok, comment, names);
         let create = self.head.first().is_some_and(|t| t.is("create"));
-        if create && tok == Tok::Punct(b'@') && !self.definer_at() {
+        if create && *tok == Tok::Punct(b'@') && !self.definer_at() {
             return Err(USER_VAR);
         }
-        if tok == Tok::Punct(b'.') {
+        if *tok == Tok::Punct(b'.') {
             self.dot(names)?;
         } else {
-            self.name_like(&tok);
+            self.name_like(tok);
         }
-        if let Tok::Word(w) = &tok
-            && FORBIDDEN.iter().any(|f| w.eq_ignore_ascii_case(f))
-        {
+        // A function can also be called by its quoted name; the other words are keywords.
+        let load_file =
+            matches!(tok, Tok::Quoted(q) if q.trim_end().eq_ignore_ascii_case("load_file"));
+        if load_file || FORBIDDEN.iter().any(|f| tok.is(f)) {
             return Err("dynamic SQL or server file access");
         }
-        self.check_body(&tok)?;
-        if self.in_values && !literal(&tok) {
+        self.body.step(&self.head, tok)?;
+        if self.in_values && !literal(tok) {
             return Err("INSERT values that are not plain literals");
         }
         let insert = self
@@ -243,7 +217,7 @@ impl Stmt {
             self.in_values = true;
         }
         if self.head.len() < HEAD_CAP {
-            self.head.push(tok);
+            self.head.push(tok.clone());
         } else {
             self.overflow = true;
         }

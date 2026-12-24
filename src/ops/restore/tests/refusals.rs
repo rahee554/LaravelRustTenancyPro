@@ -42,7 +42,6 @@ fn a_delimiter_outside_a_routine_is_refused() {
         "DELIMITER ;;\nDELIMITER ;;\nDELIMITER ;\n", // entering twice
         "DELIMITER ;;\nCREATE PROCEDURE p() BEGIN SELECT 1; END ;;\n", // never closed
         "/*!50003 DELIMITER ;; */\n",
-        "USE a; DELIMITER ;;\n", // a statement ended, then the delimiter on the same line is a word
     ]);
 }
 
@@ -64,7 +63,7 @@ fn sql_mode_changes_that_touch_quoting_are_refused() {
         "SET sql_mode = 'ANSI';",
         "SET sql_mode = 'ORACLE';",
         "SET sql_mode = 'ONLY_FULL_GROUP_BY,ANSI_QUOTES';",
-        "SET SQL_MODE='A'/*c*/;",
+        "SET SQL_MODE='A'/*! */;",
         "SET sql_mode = @x;",
         "SET sql_mode = CONCAT('ANSI', '_QUOTES');",
         "SET @@sql_mode = 'ANSI_QUOTES';",
@@ -86,7 +85,7 @@ fn a_quoted_token_followed_by_a_dot_is_refused() {
         "INSERT INTO t VALUES ('a'.x);",
         "CREATE VIEW v AS SELECT 1 FROM \"other\".t;",
         "CREATE VIEW v AS SELECT 1 FROM 'other' . t;",
-        "CREATE VIEW v AS SELECT 1 FROM 'other'/**/.t;",
+        "CREATE VIEW v AS SELECT 1 FROM 'other'/*! */.t;",
     ]);
 }
 
@@ -185,7 +184,7 @@ fn truncated_or_unterminated_input_is_refused() {
 fn comments_and_strings_cannot_hide_or_fake_statements() {
     // Hidden statements are seen, fake ones are not.
     assert_eq!(
-        names("INSERT INTO t VALUES ('/*'); USE other; -- */"),
+        names("INSERT INTO t VALUES ('/*'); USE other;\n-- */"),
         ["other"]
     );
     assert_eq!(
@@ -193,7 +192,6 @@ fn comments_and_strings_cannot_hide_or_fake_statements() {
         ["other"]
     );
     assert_eq!(names("-- USE other;\nUSE a;"), ["a"]);
-    assert_eq!(names("/* USE other; */ USE a;"), ["a"]);
     all_refused(&["/*!50003 /* nested */ USE other */;"]);
 }
 
@@ -217,7 +215,6 @@ fn a_user_variable_in_a_trigger_or_routine_body_is_refused() {
         "DELIMITER ;;\nCREATE PROCEDURE p() BEGIN SELECT 'ANSI' INTO @old_sql_mode; END ;;\nDELIMITER ;\n",
         "DELIMITER ;;\nCREATE FUNCTION f() RETURNS int BEGIN SET @x = 1; RETURN 1; END ;;\nDELIMITER ;\n",
         "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SET @@session.sql_mode = 'ANSI_QUOTES';",
-        "CREATE TABLE t SELECT @saved_sql_mode := 'ANSI_QUOTES' AS m;",
         // The definer's `@` is allowed only before the object kind, and only once.
         "CREATE DEFINER='a'@'b'@x PROCEDURE p() SELECT 1;",
         "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET definer = 'a'@x;",
@@ -225,6 +222,7 @@ fn a_user_variable_in_a_trigger_or_routine_body_is_refused() {
     ] {
         assert!(refused(text).contains("variable"), "{text}");
     }
+    refused("CREATE TABLE t SELECT @saved_sql_mode := 'ANSI_QUOTES' AS m;");
 }
 
 #[test]
