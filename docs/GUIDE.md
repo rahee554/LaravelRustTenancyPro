@@ -204,7 +204,7 @@ tenant:suspend acme
 tenant:restore acme <dump file name> --confirm=acme
 tenant:activate acme
 ```
-`tenant:restore` refuses a dump that names another database, or that it cannot fully read. `--force` skips only the database-name check. The live MySQL tests for these commands are `#[ignore]`d; not run.
+`tenant:restore` refuses a dump that names another database, or that it cannot fully read. `--force` skips only the database-name check. The live tests (`tests/backup_live.rs`, `tests/ops_backup.rs`) are `#[ignore]`d: see `docs/TESTING.md`.
 
 `tenant:restore` also needs a registered `TenantAdmin` (it reads the tenant record and its status; without one the command fails and touches nothing) and guards the tenant it overwrites:
 - `--confirm=<id>` must repeat the tenant id exactly. It is checked before any file or database access.
@@ -214,6 +214,17 @@ tenant:activate acme
 - The status is read again after the backup; a tenant that became active meanwhile is refused unless `--live` was given.
 
 Stored routines, triggers and events are off by default. `tenant:backup` writes them only when `TENANCY_PRO_BACKUP_ROUTINES=true` (otherwise it passes `--skip-routines --skip-triggers --skip-events`), and `tenant:restore` accepts a dump that has them only with `--allow-routines`. `--force` does not turn this on. Their bodies run later with the tenant's rights and the restore check reads them against a deny list only, so opt in only for dumps you trust. A `$` outside a string, comment or backtick name is refused, because newer `mysql` clients read it as the start of a dollar-quoted string.
+
+Restore only accepts files as `mysqldump` wrote them. The check refuses, with a reason, what `mysqldump` does not write and the `mysql` client could read differently: a `/* */` or `#` comment, a `--` comment that is not on its own line, a line break inside a string (these three are allowed inside a routine), `--` without a space after it, a letter outside ASCII that is not in quotes, backticks or a comment (also inside a routine), and `DELIMITER` anywhere but on its own line after a statement. So do not edit a dump by hand. A view, routine or trigger that was made over a connection that does not use utf8 (`latin1`, `cp850`) makes `mysqldump` write that character set, which restore refuses: recreate it over a `utf8mb4` connection before you rely on its backup. A dump written on Windows with routines in it (CRLF line ends) can only be restored on Windows. A dump that starts with MariaDB's `/*M!999999\- enable the sandbox mode */` line is refused; its `mysqldump` also has no `--set-gtid-purged` option, so use the Oracle MySQL client tools for both commands.
+
+### Delete a tenant after a grace period
+```
+tenant:suspend acme
+tenant:schedule-drop acme --confirm=acme --days=30
+tenant:purge-due             # dry run: lists what is due
+tenant:purge-due --execute   # backs each due tenant up, then drops it
+```
+With the MySQL backend the schedule is in the central table `tenant_deletions`, which the package's own migration creates; run your central migrations once after the upgrade. `tenant:schedule-drop acme --cancel` removes a schedule, and so does dropping the tenant: a new tenant with the same id starts without one. Activating a tenant removes its schedule too, and a schedule cancelled or moved while a purge is running still counts. A failed backup means that tenant is not dropped and stays scheduled; if an earlier drop failed half way, finish it with `tenant:drop acme --confirm=acme`. The backup holds routines, triggers and events only with `TENANCY_PRO_BACKUP_ROUTINES=true`. Run `tenant:purge-due --execute` from your scheduler, for example once a day.
 
 ### Run tenant jobs on a queue worker
 Give each tenant job the `TenantJob` middleware and more than one try:
@@ -245,7 +256,7 @@ All settings are environment variables. Each one has a default, so you only set 
 | `TENANCY_PRO_ENABLED` | Turns tenancy on. When off, every request through the tenancy middleware is refused with 404 before any lookup | `true` | `false` |
 | `TENANCY_PRO_STRICT_MODE` | A request with no tenant is refused. The central DB is never used silently | `true` | `true` |
 | `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` | Lets tenant-less requests use the central DB. Refused while strict mode is on | `false` | `false` |
-| `TENANCY_PRO_DB_PREFIX` | Validated (letters, digits and `_`, at most 32 characters) but not applied to any name | `tenant_` | `tenant_` |
+| `TENANCY_PRO_RESOLVER` | Resolver strategy: `domain`, `path`, `header`, `query` or `origin`. An unknown name stops boot | `domain` | `domain` |
 | `TENANCY_PRO_POOL_MAX_CONNECTIONS` | Connections one tenant may open. At least 1 | `3` | `3` |
 | `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` | Connections all tenants may open together. Not less than the per-tenant value | `300` | `300` |
 | `TENANCY_PRO_MAX_ACTIVE_POOLS` | Tenant pools open at once. The idle pool used least recently closes first. At least 1 | `100` | `100` |
@@ -256,7 +267,7 @@ All settings are environment variables. Each one has a default, so you only set 
 | `TENANCY_PRO_CACHE_MAX_ENTRIES` | Tenants the cache may hold. At least 1 | `10000` | `10000` |
 
 Notes:
-- `TENANCY_PRO_RESOLVER` (domain, path, header, query or origin) is parsed by `ResolverKind` (`src/resolver.rs`) but is not a field of `TenancyConfig`; your application reads it and calls `resolver::build`.
+- `TENANCY_PRO_RESOLVER` is a field of `TenancyConfig`; your application passes `resolver_kind()` to `resolver::build`.
 - `TENANCY_PRO_BACKUP_DIR`, `TENANCY_PRO_MYSQLDUMP`, `TENANCY_PRO_MYSQL` and `TENANCY_PRO_BACKUP_ROUTINES` (`true` or `false`, default `false`) are read by the backup commands, not by `TenancyConfig`, so boot does not validate them.
 - The PHP package uses other names for some of these settings. See [FEATURE_PARITY.md](FEATURE_PARITY.md).
 
@@ -265,7 +276,7 @@ Notes:
 |---|---|---|
 | `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true is refused while TENANCY_PRO_STRICT_MODE=true` | Both settings are on. Strict mode forbids the fallback | Remove `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` or set it to `false` |
 | `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS must be at least TENANCY_PRO_POOL_MAX_CONNECTIONS` | The total is smaller than one tenant's limit | Raise the total or lower the per-tenant value |
-| `TENANCY_PRO_DB_PREFIX must be at most 32 characters of [A-Za-z0-9_]` | The prefix has another character or is too long | Use letters, digits and `_` only |
+| ``unknown TENANCY_PRO_RESOLVER `...` `` | The resolver name is not one of the five | Use `domain`, `path`, `header`, `query` or `origin` |
 | `no tenant owns the domain ...` | No tenant has this domain in the central DB | Check the spelling. Add the domain to the tenant first |
 | `invalid domain: ...` | The host has a port in the wrong place, a path, a wildcard, an IP address or another invalid part | Give only the host name, for example `shop.example.com` |
 | `tenant connections are busy; retry later` (HTTP 503) | All tenant connection slots are in use | Wait and retry. Raise `TENANCY_PRO_MAX_ACTIVE_POOLS` or the connection limits if this is common |

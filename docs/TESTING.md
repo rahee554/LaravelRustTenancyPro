@@ -67,14 +67,15 @@ Run a single live suite:
 
 ```sh
 cargo test --features mysql --test backup_live -- --ignored
+cargo test --features mysql --test ops_backup -- --ignored --test-threads=1
 cargo test --features mysql --test concurrency -- --ignored
 cargo test --features mysql --test central_migrations_live -- --ignored --test-threads=1
 cargo test --features mysql --test mysql_integration -- --ignored --test-threads=1
 cargo test --features mysql --test tenant_user -- --ignored --test-threads=1
 ```
 
-The backup live round trip also needs `mysqldump` and `mysql` on `PATH` (see the header of
-`tests/backup_live.rs`).
+`backup_live` and `ops_backup` also need the Oracle MySQL client tools `mysqldump` and `mysql` on `PATH`, and
+a server whose default character set is `utf8mb4` (see the header of `tests/backup_live.rs`).
 
 ## Live PostgreSQL canary
 
@@ -162,10 +163,11 @@ Recorded status (last local runs):
 
 | Suite | Server | Result |
 |---|---|---|
-| `mysql_integration` | MariaDB 11, 127.0.0.1:3306 test database | passing |
-| `central_migrations_live` | MariaDB 11, 127.0.0.1:3306 test database | passing |
-| `concurrency` | MariaDB 11, 127.0.0.1:3306 test database | passing |
-| `backup_live` | MariaDB 11, 127.0.0.1:3306 test database | passing |
+| `mysql_integration` | MariaDB 10.4.32 throw-away server, 2026-12-24 | passing |
+| `central_migrations_live` | MariaDB 10.4.32 throw-away server, 2026-12-24 | passing |
+| `concurrency` | MariaDB 10.4.32 throw-away server, 2026-12-24 | passing |
+| `backup_live` | MariaDB 10.4.32 throw-away server, 2026-12-24; Oracle 8.4 client tools, and MariaDB 10.4 tools with `--set-gtid-purged` removed | passing |
+| `ops_backup` | the same | passing |
 | `tenant_user` | MariaDB 11, 127.0.0.1:3306 test database | fails closed by design on MariaDB |
 | `postgres_canary` | `postgres:16` container | passing |
 

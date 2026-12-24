@@ -66,7 +66,7 @@ See D-001 notes. `laravel-rust` 0.3.0 fails to compile with `database` alone (E0
 
 ## D-011 Tenant identification is a runtime strategy, not one fixed rule
 Applications differ: some identify tenants by domain, some by path prefix, some by a header from a trusted proxy, some by the authenticated user.
-Decision: `TenantResolver` is a trait (`src/resolver.rs`). The strategy is named by `TENANCY_PRO_RESOLVER` (`domain`, `path`, `header`; parsed by `ResolverKind`, not read by `TenancyConfig`) and built by the application at startup as `Box<dyn TenantResolver>`, so one binary can serve different app shapes. Each strategy fails closed on malformed input.
+Decision: `TenantResolver` is a trait (`src/resolver.rs`). The strategy is named by `TENANCY_PRO_RESOLVER` (`domain`, `path`, `header`; read by `TenancyConfig`, parsed by `ResolverKind`) and built by the application at startup as `Box<dyn TenantResolver>`, so one binary can serve different app shapes. Each strategy fails closed on malformed input.
 The authenticated-user strategy needs the app's auth guard and is added with the auth integration, not in the core.
 
 ## D-012 One concern per file

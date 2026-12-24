@@ -97,24 +97,21 @@ Confirm any name in `src/lib.rs` before you use it. If a name is not there, it d
 - **Back up and restore:** `tenant:backup <id>` and `tenant:restore <id> <file> --confirm=<id> [--force] [--allow-routines] [--live] [--no-backup]`. Needs `TENANCY_PRO_BACKUP_DIR`; restore also needs a registered `TenantAdmin`, refuses an active tenant without `--live` (suspend, wait for `TENANCY_PRO_CACHE_TTL`, then restore) and writes a pre-restore backup first (`--no-backup` is refused with `--live`). Routines, triggers and events are off by default: backup dumps them only with `TENANCY_PRO_BACKUP_ROUTINES=true`, restore accepts them only with `--allow-routines`.
 - **Convert an existing app:** [MIGRATE-EXISTING-APP.md](MIGRATE-EXISTING-APP.md). Dedicated copy is the only supported path.
 
-## Not read by code (do not rely on these)
+## Variables read by code
 
-- `TENANCY_PRO_RESOLVER`: parsed by `ResolverKind::from_str` only. No runtime reader.
-- `TENANCY_PRO_DB_PREFIX`: validated, never applied to a name (no other use in `src/`; `src/config.rs:117-119`).
-
-Read by code: `TENANCY_PRO_ENABLED` (false makes the tenancy middleware answer 404, `src/middleware/resolution.rs:200,237`), `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` (refused in strict mode, `src/config.rs:89`; when true, `fails_closed` is false and the fail-closed default connection is not installed, `src/database/fail_closed.rs:35-37`), `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL`, `TENANCY_PRO_CACHE_MAX_ENTRIES` (the request-path registry cache, `src/config.rs:75-82`, `src/middleware/resolution.rs:186`), `TENANCY_PRO_STRICT_MODE`, `TENANCY_PRO_POOL_*`, `TENANCY_PRO_MAX_ACTIVE_POOLS`, `TENANCY_PRO_BACKUP_DIR`, `TENANCY_PRO_MYSQLDUMP`, `TENANCY_PRO_MYSQL`, `TENANCY_PRO_BACKUP_ROUTINES`.
+`TENANCY_PRO_RESOLVER` (read into `TenancyConfig`, validated at boot; the application passes `resolver_kind()` to `resolver::build`), `TENANCY_PRO_ENABLED` (false makes the tenancy middleware answer 404, `src/middleware/resolution.rs:200,237`), `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` (refused in strict mode, `src/config.rs:89`; when true, `fails_closed` is false and the fail-closed default connection is not installed, `src/database/fail_closed.rs:35-37`), `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL`, `TENANCY_PRO_CACHE_MAX_ENTRIES` (the request-path registry cache, `src/config.rs:75-82`, `src/middleware/resolution.rs:186`), `TENANCY_PRO_STRICT_MODE`, `TENANCY_PRO_POOL_*`, `TENANCY_PRO_MAX_ACTIVE_POOLS`, `TENANCY_PRO_BACKUP_DIR`, `TENANCY_PRO_MYSQLDUMP`, `TENANCY_PRO_MYSQL`, `TENANCY_PRO_BACKUP_ROUTINES`.
 
 ## What is not built yet
 
 Read [ROADMAP.md](ROADMAP.md) before you promise a feature. In particular:
 
 - **Default (shared-database) mode is not served.** The types exist (`src/database_mode.rs`). The MySQL loader refuses default-mode tenants (`src/mysql/loader.rs`). ADR-0006 lists the open work.
-- **No command or API enables a module or activates a tenant.** Both are SQL in this version.
+- **Partly verified:** `tenant:activate`, `tenant:suspend` and `tenant:module:enable`/`disable` exist and are unit tested. They have not been run against a MySQL server.
 - **Logs** are tagged with the tenant id and secrets are redacted, but they are not split per tenant. Do not describe logs as isolated.
 - **Tenant mail:** helpers and settings exist. The provider does not wire them, and the framework has no per-tenant mailer (ISO-MAIL-001 is blocked, ADR-0007).
 - **Queue worker wiring** of `TenantJobRuntime` into the framework worker is app work and was not verified.
 - **Not present:** `within_tenant`, `tenancy:cache-prune`, a `tenant` cache store.
-- **No live MySQL run** has been recorded for the current source. The integration tests are `#[ignore]`d and need a server (and Docker Desktop on the owner's machine).
+- **Live MySQL runs** are limited: [CHANGELOG.md](../CHANGELOG.md), Verification status, lists what ran (MariaDB, 2026-12-21). Those tests are `#[ignore]`d and need a server.
 
 ## Where to look
 

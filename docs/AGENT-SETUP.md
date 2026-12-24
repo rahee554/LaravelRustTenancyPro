@@ -5,7 +5,7 @@ Follow this file top to bottom. Each step has a command or a code block, and an 
 - Crate: `laravel-rust-tenancy-pro` (library `laravel_rust_tenancy_pro`), version `0.1.0` in `Cargo.toml`.
 - Framework: `laravel-rust` `0.4.0` (the crate depends on it; features `database-mysql`).
 - Verified against: crate source `src/` and the framework source in the cargo registry (`laravel-rust-*-0.4.0`), read on 2026-12-20.
-- Not verified: the crate was not compiled in that session (the build drive was full). Every item marked **NOT VERIFIED** must be checked by building and running it.
+- On 2026-12-24 the step 6 code of `src/tenancy.rs` and `src/main.rs` was compiled (`tests/agent_setup_wiring.rs`). Nothing was run against a server. Every item marked **NOT VERIFIED** must be checked by building and running it.
 - Companion docs: [MIGRATE-EXISTING-APP.md](MIGRATE-EXISTING-APP.md) (existing apps), [AI-GUIDE.md](AI-GUIDE.md) (rules), [ISOLATION.md](ISOLATION.md) (tenant code rules).
 
 Placeholders in angle brackets, for example `<CRATE_PATH>`, must be replaced. Nothing else is a placeholder.
@@ -26,6 +26,7 @@ Where does each tenant's data live?
                                             backend: its loader refuses default-mode
                                             tenants (ADR-0006). Use dedicated mode and
                                             copy the data (MIGRATE-EXISTING-APP.md).
+                                              0.1 is dedicated-copy only.
 ```
 
 ## 1. Prerequisites
@@ -84,6 +85,7 @@ SESSION_DRIVER=database
 # TenancyPro. Values shown are the defaults from src/config.rs.
 TENANCY_PRO_STRICT_MODE=true
 TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=false
+TENANCY_PRO_RESOLVER=domain
 TENANCY_PRO_POOL_MAX_CONNECTIONS=3
 TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS=300
 TENANCY_PRO_MAX_ACTIVE_POOLS=100
@@ -109,8 +111,7 @@ TENANT_DB_PASSWORD=TENANT_SERVER_PASSWORD
 
 Rules:
 - `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true` is refused while `TENANCY_PRO_STRICT_MODE=true`. Boot fails.
-- `TENANCY_PRO_DB_PREFIX` is validated but no code applies it to a name. Do not rely on it.
-- `TENANCY_PRO_RESOLVER` is not read at runtime. The resolver is chosen in code (step 6). Do not set it.
+- `TENANCY_PRO_RESOLVER` (default `domain`) names the strategy. Step 6 passes `config.resolver_kind()` to `resolver::build`. An unknown name stops boot. `header`, `query` and `origin` built this way trust no proxy, so they refuse every request; use `resolver::build_trusted`.
 - The cache variables `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL` and `TENANCY_PRO_CACHE_MAX_ENTRIES` configure the request-path `TenantRegistry` (`src/config.rs:75-82`, `src/middleware/resolution.rs:186`). A TTL of 0 turns that cache off. These and `TENANCY_PRO_ENABLED` apply only when the middleware is built with `InitializeTenancy::from_config` (step 6 does); `InitializeTenancy::new` uses the defaults.
 - `TENANCY_PRO_ENABLED=false` makes the tenancy middleware answer every request with 404 (`src/middleware/resolution.rs:200,237`).
 
@@ -177,7 +178,7 @@ use laravel::routing::Router;
 use laravel_rust_tenancy_pro::config::TenancyConfig;
 use laravel_rust_tenancy_pro::middleware::InitializeTenancy;
 use laravel_rust_tenancy_pro::mysql::{MysqlSettings, MysqlTenancy, ServerDefaults};
-use laravel_rust_tenancy_pro::resolver::{ResolverKind, build};
+use laravel_rust_tenancy_pro::resolver::build;
 use laravel_rust_tenancy_pro::routes::{central_only, tenant_only};
 use laravel_rust_tenancy_pro::seeding::ModuleSeeders;
 use laravel_rust_tenancy_pro::{
@@ -237,9 +238,9 @@ impl Wiring {
         })
     }
 
-    /// The provider with HTTP tenancy. The resolver is `domain` (host based).
+    /// The provider with HTTP tenancy. The resolver comes from `TENANCY_PRO_RESOLVER`.
     pub fn provider(&self) -> TenancyServiceProvider {
-        let kind: ResolverKind = "domain".parse().expect("domain is a valid resolver");
+        let kind = self.config.resolver_kind().expect("checked in from_env");
         let resolver = InitializeTenancy::from_config(
             build(kind, TENANT_HEADER),
             self.stack.backend(),
@@ -323,11 +324,9 @@ Verified facts behind this code:
 - `InitializeTenancy` is a `Middleware`, so the blanket `IntoMiddleware` impl applies (`laravel-rust-http-0.4.0/src/http/middleware/pipeline.rs:828`).
 - `Registrar::instance_as` (`laravel-rust-0.4.0/src/container/registrar.rs:550`) and the registration pattern are the ones the crate's own command tests use (`src/commands.rs`, tests).
 
-**NOT VERIFIED**: this file is assembled from verified signatures but was not compiled. Known risks:
-- `laravel::db::migrations!` with a path under the app crate (the crate uses the same macro form, `src/mysql/schema.rs:10`). Confirm the path resolves relative to the app's manifest.
-- `ModuleSeeders` must be `Clone` (the crate's test clones it). Confirm.
-- `Routing` and `Router` closure types (`r.get(...)` returns a value that the example ignores).
-- The app-defined env names in step 3 must match the code.
+Compiled: `tests/agent_setup_wiring.rs` holds both files above and builds with `cargo clippy --all-targets --features mysql -- -D warnings`. Only the two migration folder paths differ, because the crate has no `src/tenant_migrations/`.
+
+**NOT VERIFIED**: the wiring was not run. Check that the app-defined env names in step 3 match the code.
 
 ## 7. Verify the wiring
 
@@ -437,7 +436,7 @@ The MySQL backend (feature `mysql`) implements all of these. Step 6 registers th
 | `TenantConnections` | `src/ops/backup.rs` | `MysqlTenantConnections` | `tenant:backup`, `tenant:restore` |
 | `SeedLedger` | `src/seeding.rs` | `MysqlSeedLedger` | `tenant:seed` |
 
-`tenant:schedule-drop` and `tenant:purge-due` also need a `DeletionSchedule` (`src/ops/delete.rs`). The MySQL backend has none, so these two commands fail until the app registers its own.
+`tenant:schedule-drop` and `tenant:purge-due` need a `DeletionSchedule` (`src/ops/delete.rs`). The MySQL backend registers `SqlDeletionSchedule`, which uses the central table `tenant_deletions` (package migration `000005`). Without the MySQL backend, register your own.
 
 If you do not use the MySQL backend, implement `TenancyBackend` (six methods, `src/backend.rs`). Its `apply_migrations` must take a per-target lock and skip names already recorded. Register it with `app.instance_as::<dyn TenancyBackend>(...)`.
 
@@ -467,16 +466,16 @@ Never register a tenant route outside `tenant_only` or a `HostSplit` universal g
 |---|---|---|
 | Boot fails: `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true is refused while TENANCY_PRO_STRICT_MODE=true` | `src/config.rs` `problems()` | Set `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=false`. Fallback is not supported. |
 | Boot fails: `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS must be at least TENANCY_PRO_POOL_MAX_CONNECTIONS` | `src/config.rs` | Raise the total or lower the per-pool value. |
-| Boot fails: `TENANCY_PRO_DB_PREFIX must be at most 32 characters ...` | `src/config.rs` | Use `[A-Za-z0-9_]`, at most 32 characters, not a system schema name. |
+| Boot fails: ``unknown TENANCY_PRO_RESOLVER `...` `` | `src/resolver.rs` | Use `domain`, `path`, `header`, `query` or `origin`. |
 | Boot fails: `SESSION_DRIVER=cookie ... cannot be revoked` | `src/session/check.rs` | Set `SESSION_DRIVER=database`. |
 | Boot fails: `SESSION_CONNECTION is set` / `SESSION_DOMAIN is set` / `SESSION_TABLE names a schema` | `src/session/check.rs` | Unset that variable, or use an unqualified table name. |
 | Every tenant route returns 404 | Provider has no `with_http` (step 4), or the host is not a tenant, or the tenant is not `active` | Use step 6. Check `tenants.domain` and `tenants.status`. |
-| Setting `TENANCY_PRO_RESOLVER` changes nothing | Not read at runtime (`src/resolver.rs`) | Choose the resolver in code with `resolver::build`. |
+| Setting `TENANCY_PRO_RESOLVER` changes nothing | The application builds the resolver with a fixed kind | Pass `config.resolver_kind()` to `resolver::build` (step 6). |
 | A suspended tenant is still served for a while | Request-path cache keeps the entry until `TENANCY_PRO_CACHE_TTL` ends | Lower the TTL (0 turns the cache off). A console command cannot clear a running server's cache; the application calls `registry().invalidate_tenant`. |
 | Setting `TENANCY_PRO_ENABLED=false` makes every tenant route answer 404 | Read by the tenancy middleware (`src/middleware/resolution.rs:237`) | Set it to `true` (the default). |
 | `tenant:create` refuses: `refusing: the database host is invalid` | `--host` is not `host[:port]` | Fix the host. |
 | `tenant:create` refuses: `--username needs --password-file` or `--password-file is only used with --username` | `--username` without `--password-file`, or the reverse | Pass both or neither. |
-| `tenant:create` refuses with a policy message | `new_tenant_mode` not allowed by policy (`MysqlSettings::with_modes`) | Default mode is off unless configured. See MIGRATE-EXISTING-APP.md. |
+| `tenant:create` refuses with a policy message | `new_tenant_mode` not allowed by policy (`MysqlSettings::with_modes`) | This release is dedicated-copy only: leave `with_modes` at its default (ADR-0006). |
 | A command fails with the container's error and writes nothing | `TenancyBackend` or `TenantAdmin` not registered | Complete step 6 `register`. |
 | `module X is enabled but has no migrations registered` | Module key in `tenant_modules` has no `ModuleMigrations` entry | Register the module in `ModuleMigrations` (step 6). |
 | `tenant:seed`: `no tenant owns the domain` | Domain not in `domains` | Insert the domain row, or use the correct host. |
@@ -484,7 +483,7 @@ Never register a tenant route outside `tenant_only` or a `HostSplit` universal g
 | `tenant:backup` fails: `TENANCY_PRO_BACKUP_DIR is not set` | Missing variable | Set it (step 3). |
 | Migration stops partway | A migration failed. Earlier names stay applied | Fix the migration, run `tenant:migrate` again. |
 | Tenant requests refused under load | The pool budget is exhausted (`src/middleware/layer.rs` refuses the request). Limits: `TENANCY_PRO_MAX_ACTIVE_POOLS`, `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS`, `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT` | Raise the limits within the server's connection capacity; see `src/pool/limits.rs`. |
-| Tenant rows visible to other tenants (default mode) | Queries not filtered by tenant id. `TenantScope` is a marker, not a query filter | Add `WHERE tenant_id = ?` to every default-mode query. |
+| Error: `tenant uses default database mode, which cannot be served yet` | The tenant row has `database_mode = default` (`src/mysql/row.rs`) | This release serves dedicated tenants only (ADR-0006). Create the tenant in dedicated mode and copy its data. |
 
 ## 14. Final checklist
 

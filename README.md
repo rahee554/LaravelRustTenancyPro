@@ -133,8 +133,8 @@ Registered by `TenancyServiceProvider` (`src/commands.rs`, `src/commands/`). Run
 | `tenant:maintenance` | `on`, `off` or `status` with `<id>`, `--all` or `--central`; `on` needs `--confirm` | maintenance (503) for one tenant, all tenants or the central app. Partial: no recorded run |
 | `tenant:module:enable` | `<id> <module> [--by=<actor>]` | enable a module and what it requires. Does not migrate or seed. Partial: no recorded live run |
 | `tenant:module:disable` | `<id> <module>` | disable a module; refused while another enabled module requires it. Keeps data. Partial: no recorded live run |
-| `tenant:schedule-drop` | `<id> --confirm=<id> [--days=N] [--cancel]` | schedule a deletion after a grace period (`--days` defaults to 30). `--confirm` is required unless `--cancel`. Partial: no recorded run |
-| `tenant:purge-due` | `[--execute] [--no-backup]` | list tenants whose grace period ended. A dry run unless `--execute`; `--execute` backs each up first unless `--no-backup`. Partial: no recorded run |
+| `tenant:schedule-drop` | `<id> --confirm=<id> [--days=N] [--cancel]` | schedule a deletion after a grace period (`--days` defaults to 30). `--confirm` is required unless `--cancel` |
+| `tenant:purge-due` | `[--execute] [--no-backup]` | list tenants whose grace period ended. A dry run unless `--execute`; `--execute` backs each up first unless `--no-backup` |
 | `tenant:backup` | `<id>` | dump a tenant database to `TENANCY_PRO_BACKUP_DIR` |
 | `tenant:restore` | `<id> <file> --confirm=<id> [--force] [--allow-routines] [--live] [--no-backup]` | restore a tenant database from a dump. `--confirm` must repeat the tenant id. An active tenant needs `--live`, and `--no-backup` is refused with `--live` |
 | `tenancy:server-list` | none | list database servers, one line each, without credentials |
@@ -158,7 +158,6 @@ Read by code (`src/config.rs` and the modules named):
 | `TENANCY_PRO_ENABLED` | `true` | read by `InitializeTenancy::from_config`; when `false` the tenancy middleware answers every request with 404 |
 | `TENANCY_PRO_STRICT_MODE` | `true` | strict mode: refuses unsafe session settings and fallback |
 | `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` | `false` | validated at boot; strict mode refuses `true`. Only with strict mode off does `true` keep the default connection on the central database (`src/provider.rs`). Leave it `false` |
-| `TENANCY_PRO_DB_PREFIX` | `tenant_` | validated; not applied to any name |
 | `TENANCY_PRO_POOL_MAX_CONNECTIONS` | `3` | connections one tenant pool may open |
 | `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS` | `300` | connections all tenant pools may open |
 | `TENANCY_PRO_MAX_ACTIVE_POOLS` | `100` | tenant pools open at once |
@@ -173,7 +172,7 @@ Read by code (`src/config.rs` and the modules named):
 | `TENANCY_PRO_MYSQL` | `mysql` | override for the mysql client program (`src/commands/backup.rs`) |
 | `TENANCY_PRO_CONSOLE` | `false` | enables the central test console (`central-console` feature). Also needs `APP_ENV` exactly `local` or `testing`, and strict mode off |
 | `TENANCY_PRO_CONSOLE_HOST` | `127.0.0.1` | host for the central test console; a host name or IP without a port |
-| `TENANCY_PRO_RESOLVER` | none | parsed by `ResolverKind::from_str` only; **no code reads it from the environment** |
+| `TENANCY_PRO_RESOLVER` | `domain` | `domain`, `path`, `header`, `query` or `origin`; an unknown name stops boot. The application passes `TenancyConfig::resolver_kind()` to `resolver::build` |
 
 The framework reads its own variables, including `DB_CONNECTION` (the central connection name), `DATABASE_URL`, and `SESSION_DRIVER` (must be `database` in strict mode). See [AGENT-SETUP](docs/AGENT-SETUP.md) step 3 for the full example.
 

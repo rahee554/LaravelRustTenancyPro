@@ -51,7 +51,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <body>
 <main>
 <h1>TenancyPro Roadmap</h1>
-<p>laravel-rust-tenancy-pro: what is done, what is in progress or blocked, what is next, and the numbers behind them. Task counts re-read from the engine on 2026-12-21 (<code>answer summary</code>, <code>answer standup</code>, revision 1255); older sections below carry their own dates. This page does not claim production readiness. <b>Live MySQL 8.4 isolation and backup round trip passed once; the PostgreSQL canary passed once against postgres:16 but its CI run is pending (needs a pushed branch). Nothing has been published. Line coverage is not measured.</b></p>
+<p>laravel-rust-tenancy-pro: what is done, what is in progress or blocked, what is next, and the numbers behind them. Task counts re-read from the engine on 2026-12-24 (<code>answer summary</code>, <code>answer standup</code>, revision 1387); older sections below carry their own dates. This page does not claim production readiness. <b>Live MySQL 8.4 isolation and backup round trip passed once; the PostgreSQL canary passed once against postgres:16 but its CI run is pending (needs a pull request). Nothing has been published. Line coverage is not measured.</b></p>
 <nav aria-label="Contents">
   <ul>
     <li><a href="#summary">Summary</a></li>
@@ -68,12 +68,12 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <section id="summary">
 <h2>Summary</h2>
 <div class="stats">
-  <div class="stat"><b>78</b><span>AxonLoop tasks done</span><div class="src">answer summary: counts.done (revision 1255)</div></div>
-  <div class="stat"><b>5</b><span>AxonLoop tasks blocked</span><div class="src">answer summary: counts.blocked</div></div>
-  <div class="stat"><b>0</b><span>AxonLoop tasks planned</span><div class="src">answer summary: counts.planned (revision 1255)</div></div>
-  <div class="stat"><b>5</b><span>AxonLoop tasks in review</span><div class="src">answer summary: counts.review</div></div>
-  <div class="stat"><b>95</b><span>AxonLoop tasks, all states</span><div class="src">78 + 5 blocked + 0 planned + 0 running + 7 cancelled + 5 review</div></div>
-  <div class="stat"><b>67 / 74</b><span>scope done (91%); was 27 / 43 (63%) before tasks were added. 78 of all 95 tasks are done</span><div class="src">answer summary: scope</div></div>
+  <div class="stat"><b>84</b><span>AxonLoop tasks done</span><div class="src">answer summary: counts.done (revision 1387)</div></div>
+  <div class="stat"><b>3</b><span>AxonLoop tasks blocked</span><div class="src">answer summary: counts.blocked</div></div>
+  <div class="stat"><b>0</b><span>AxonLoop tasks planned</span><div class="src">answer summary: counts.planned (revision 1387)</div></div>
+  <div class="stat"><b>6</b><span>AxonLoop tasks in review</span><div class="src">answer summary: counts.review</div></div>
+  <div class="stat"><b>101</b><span>AxonLoop tasks, all states</span><div class="src">84 + 3 blocked + 0 planned + 0 running + 8 cancelled + 6 review</div></div>
+  <div class="stat"><b>69 / 76</b><span>scope done (91%); was 27 / 43 (63%) before tasks were added. 84 of all 101 tasks are done</span><div class="src">answer summary: scope</div></div>
   <div class="stat"><b>10</b><span>sqlite tenants served by the test app; header and query spoofing ignored</span><div class="src">LaravelRustTenancyTestApp run, 2026-12-21</div></div>
   <div class="stat"><b>387</b><span>lib tests passed, default build (2026-12-21 run; not re-run for this revision)</span><div class="src">cargo test --lib, scripts/test-pieces.sh lib (no features)</div></div>
 </div>
@@ -97,7 +97,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
   <tr><td>Security review of identifiers, secrets, fail-closed paths</td><td>SEC-001</td><td><code>docs/SECURITY-REVIEW.md</code> (2026-12-20)</td></tr>
   <tr><td>Isolation design and implementations</td><td>ARCH-002, ADR-0004; ISO-QUEUE-001, ISO-API-001, ISO-CACHE-001, ISO-SESSION-001, ISO-STORAGE-001, ISO-LOG-001, ISO-BROADCAST-001, ISO-SCOPE-001</td><td><code>src/queue</code>, <code>src/routes</code>, <code>src/cache</code>, <code>src/session</code>, <code>src/storage</code>, <code>src/logging</code>, <code>src/broadcasting</code>, <code>src/scope</code>; <code>tests/isolation/*.rs</code>, <code>tests/ui/</code> (trybuild)</td></tr>
   <tr><td>Per-tenant homepage</td><td>SITE-001</td><td><code>src/site</code> (uncommitted), <code>tests/site_*.rs</code></td></tr>
-  <tr><td>Database mode logic (default or dedicated)</td><td>DBMODE-001 (ADR-0006)</td><td><code>tests/database_mode.rs</code> (10 tests). Not yet wired into <code>TenantConnection</code>, the central table or the commands</td></tr>
+  <tr><td>Database mode logic (default or dedicated)</td><td>DBMODE-001 (ADR-0006)</td><td><code>tests/database_mode.rs</code> (10 tests). The column exists and <code>tenant:create</code> stores the mode, but default mode cannot be served (not wired into <code>TenantConnection</code>)</td></tr>
   <tr><td>Redis cache keys with namespace isolation</td><td>CACHE-REDIS-001</td><td><code>src/cache/tests/redis.rs</code> (ignored, needs <code>REDIS_URL</code>)</td></tr>
   <tr><td>Header resolver trust policy and response headers</td><td>RESOLVER-002</td><td><code>src/resolver</code>, <code>tests/resolver_headers.rs</code> (11 tests)</td></tr>
   <tr><td>Package quality gates (MSRV, deny, audit, fuzz, property tests, CI)</td><td>PKG-QUALITY-001</td><td><code>.github/workflows/ci.yml</code>, <code>fuzz/</code>, <code>tests/prop_host.rs</code></td></tr>
@@ -128,7 +128,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
   <tr><td><code>--features sqlite</code></td><td>lib 391 passed; <code>sqlite_isolation</code> 8 passed</td><td>2026-12-21</td></tr>
   <tr><td><code>--features postgres --lib</code></td><td>538 passed, 1 ignored</td><td>2026-12-21</td></tr>
   <tr><td>Full default run (earlier)</td><td>333 tests passed</td><td>Earlier full run, all default targets</td></tr>
-  <tr><td>Live MySQL tests</td><td>Isolation suite and backup round trip passed (MySQL 8.4)</td><td>Run once on 2026-12-21. Restore hardening is still open (BACKUP-001)</td></tr>
+  <tr><td>Live MySQL tests</td><td>Isolation suite and backup round trip passed (MySQL 8.4)</td><td>Run once on 2026-12-21. Repeated on 2026-12-24 with the Oracle 8.4 and MariaDB 10.4 client tools</td></tr>
   <tr><td>Live PostgreSQL canary</td><td>Passed once (postgres:16)</td><td>CI run pending (PG-LIVE-001, in review)</td></tr>
   <tr><td>Line coverage</td><td>Not measured</td><td><code>docs/TEST-COVERAGE.md</code>: <code>cargo llvm-cov</code> build fails on the Windows host</td></tr>
 </table>
@@ -138,21 +138,20 @@ Status: nothing on this page has been built or tested in this revision. Test num
 
 <section id="blocked">
 <h2>2. In progress and blocked</h2>
-<p>From <code>answer standup</code>, 2026-12-21 (revision 1255): 5 blocked, 5 in review, 0 planned, 0 ready, 0 running, 1 open owner question (Q-0009). The earlier rows for TEST-001, TEST-002, FEAT-004-F3, ISO-DBUSER-001, SEC-H1, CMD-001-F, FEAT-008-F and the resolver follow-ups are no longer blocked.</p>
+<p>From <code>answer standup</code>, 2026-12-24 (revision 1387): 3 blocked, 6 in review, 0 planned, 0 ready, 0 running, 2 open owner questions (Q-0009, Q-0010). The earlier rows for TEST-001, TEST-002, FEAT-004-F3, ISO-DBUSER-001, SEC-H1, CMD-001-F, FEAT-008-F and the resolver follow-ups are no longer blocked.</p>
 <div class="scroll">
 <table>
   <tr><th>Task</th><th class="v">Status</th><th>Reason</th><th>Owner action</th></tr>
-  <tr><td>BACKUP-001: per-tenant backup and restore</td><td class="v"><span class="badge blocked">blocked</span></td><td>Failed review 7 times (round 7: High findings only). Awaiting the owner's answer to Q-0009: one more round, split, change the acceptance or cancel</td><td>Answer Q-0009</td></tr>
-  <tr><td>BACKUP-001-F1: audit fixes for backup and restore</td><td class="v"><span class="badge blocked">blocked</span></td><td>Depends on BACKUP-001; blocked for the owner</td><td>Same as BACKUP-001</td></tr>
-  <tr><td>OPS-002: tenant backup, restore and scheduled deletion commands</td><td class="v"><span class="badge blocked">blocked</span></td><td>Needs mysqldump and mysql client tools (download needs owner OK) and the Q-0009 outcome; files overlap BACKUP-001</td><td>Approve the tools; answer Q-0009</td></tr>
-  <tr><td>DOC-001-F: README and command reference</td><td class="v"><span class="badge blocked">blocked</span></td><td>Needs free space on the Z: build drive: the owner must delete <code>Z:\RUST\builds\af-multitenancy</code> (16.6 GB); the command guard refuses the agent</td><td>Free space on Z:</td></tr>
-  <tr><td>PG-LIVE-001-F: follow-ups for the live PostgreSQL canary</td><td class="v"><span class="badge blocked">blocked</span></td><td>Needs a CI run of the <code>postgres-canary</code> job. The owner must authorize pushing a branch; nothing is pushed</td><td>Authorize a push</td></tr>
+  <tr><td>BACKUP-001: per-tenant backup and restore</td><td class="v"><span class="badge blocked">blocked</span></td><td>Reworked on 2026-12-24 after failed rounds 8 and 9; the round 10 security review passed. The plan still waits for the owner's own answer to Q-0009</td><td>Owner: answer Q-0009 (one more round)</td></tr>
+  <tr><td>BACKUP-001-F1: audit fixes for backup and restore</td><td class="v"><span class="badge blocked">blocked</span></td><td>Folded into BACKUP-001 (owner decision); closes with it</td><td>Same as BACKUP-001</td></tr>
+  <tr><td>PG-LIVE-001-F: follow-ups for the live PostgreSQL canary</td><td class="v"><span class="badge blocked">blocked</span></td><td>Needs a CI run of the <code>postgres-canary</code> job. CI runs only on pull requests and <code>main</code>. The branch <code>pg-canary-ci</code> has no pull request and its newest commits are not pushed</td><td>Authorize the push and a pull request (Q-0010)</td></tr>
 </table>
 </div>
 <h3>In review</h3>
 <div class="scroll">
 <table>
   <tr><th>Task</th><th class="v">Status</th><th>Notes</th></tr>
+  <tr><td>OPS-002: tenant backup, restore and scheduled deletion commands</td><td class="v"><span class="badge partial">in review</span></td><td>Built, tested and reviewed. Live test <code>tests/ops_backup.rs</code> passed on a MariaDB 10.4 server on 2026-12-24. Waits for the final verification in the plan</td></tr>
   <tr><td>PG-LIVE-001: live PostgreSQL isolation canary</td><td class="v"><span class="badge partial">in review</span></td><td>Passed once against postgres:16. The CI run is still pending (PG-LIVE-001-F, blocked)</td></tr>
   <tr><td>LIVE-CANARY-MYSQL-CI-001: live MySQL and PostgreSQL canary suite in CI</td><td class="v"><span class="badge partial">in review</span></td><td>Workflow committed, never run on GitHub</td></tr>
   <tr><td>SEC-LOW-CREDS: tool passwords via a 0600 defaults file</td><td class="v"><span class="badge partial">in review</span></td><td>Part of the backup work</td></tr>
@@ -166,11 +165,10 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <h2>3. Next, prioritised</h2>
 <p>Order follows AxonLoop priority and the critical path reported by <code>answer health</code> (TEST-001, EXAMPLE-001, DOC-001, DOC-003).</p>
 <ol class="prio">
-  <li><strong>Answer Q-0009 (owner).</strong> It decides BACKUP-001 after seven failed reviews and gates BACKUP-001-F1 and OPS-002.</li>
+  <li><strong>Answer Q-0009 (owner).</strong> The rework is done and its review passed; the answer lets the plan close BACKUP-001, BACKUP-001-F1 and the three security tasks that wait for it.</li>
   <li><strong>PG-LIVE-001-F: a pushed CI run (owner authorization).</strong> Then LIVE-CANARY-MYSQL-CI-001 can run the live MySQL and PostgreSQL canaries in CI.</li>
-  <li><strong>Free space on Z: for DOC-001-F</strong> (owner deletes <code>Z:\RUST\builds\af-multitenancy</code>).</li>
   <li><strong>Measure line coverage.</strong> The <code>llvm-cov</code> host failure needs a fix or a Linux CI run. No percentage is claimed.</li>
-  <li><strong>Review the five in-review tasks</strong> listed in section 2.</li>
+  <li><strong>Review the six in-review tasks</strong> listed in section 2.</li>
   <li><strong>Refresh <code>docs/FEATURE_PARITY.md</code></strong> from the test evidence.</li>
 </ol>
 <div class="note">Not claimed anywhere in this page: line-coverage percentages, a passing PostgreSQL CI run, or finished restore hardening.</div>
@@ -183,13 +181,13 @@ Status: nothing on this page has been built or tested in this revision. Test num
 <div class="scroll">
 <table>
   <tr><th>Status</th><th class="v">Count</th><th>Command</th></tr>
-  <tr><td>done</td><td class="v">78</td><td><code>python .axonloop/axonloop.py answer summary</code> (counts.done)</td></tr>
-  <tr><td>blocked</td><td class="v">5</td><td>same (counts.blocked)</td></tr>
-  <tr><td>planned</td><td class="v">0</td><td>same (counts.planned, revision 1255)</td></tr>
+  <tr><td>done</td><td class="v">84</td><td><code>python .axonloop/axonloop.py answer summary</code> (counts.done)</td></tr>
+  <tr><td>blocked</td><td class="v">3</td><td>same (counts.blocked)</td></tr>
+  <tr><td>planned</td><td class="v">0</td><td>same (counts.planned, revision 1387)</td></tr>
   <tr><td>running</td><td class="v">0</td><td>same (counts.running)</td></tr>
-  <tr><td>cancelled</td><td class="v">7</td><td>same (counts.cancelled)</td></tr>
-  <tr><td>review</td><td class="v">5</td><td>same (counts.review), 2026-12-21</td></tr>
-  <tr><td><strong>Total</strong></td><td class="v"><strong>95</strong></td><td>sum of the above</td></tr>
+  <tr><td>cancelled</td><td class="v">8</td><td>same (counts.cancelled)</td></tr>
+  <tr><td>review</td><td class="v">6</td><td>same (counts.review)</td></tr>
+  <tr><td><strong>Total</strong></td><td class="v"><strong>101</strong></td><td>sum of the above</td></tr>
 </table>
 </div>
 <p>Scope: 67 of 74 done (91%). Tasks were added after work started, so the scope went from 27/43 (63%) to 74 tasks. Found work: 13 done, 3 open, 7 cancelled, 23 total. Command: <code>answer summary</code> (scope).</p>
@@ -203,7 +201,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
   <tr><td>ADR-0003 module-scoped migrations</td><td>accepted (plan D-001 to D-007)</td></tr>
   <tr><td>ADR-0004 tenant isolation scope</td><td>accepted (task ARCH-002)</td></tr>
   <tr><td>ADR-0005 tenant DB user</td><td>accepted; implemented in <code>src/mysql/</code>, opt in. Live tests still to run</td></tr>
-  <tr><td>ADR-0006 database mode</td><td>accepted; logic done, not wired into TenantConnection, central table or commands</td></tr>
+  <tr><td>ADR-0006 database mode</td><td>accepted; logic done, column exists and tenant:create stores the mode; default mode cannot be served (not wired into TenantConnection)</td></tr>
   <tr><td>ADR-0007 tenant mail</td><td>accepted (ISO-MAIL-001, MAIL-QUEUE-001)</td></tr>
   <tr><td>ADR-0008 tenant create order</td><td>accepted (CMD-001, OPS-002)</td></tr>
 </table>
@@ -255,7 +253,7 @@ Status: nothing on this page has been built or tested in this revision. Test num
   <tr><td>tenants:db-users</td><td><code>ISO-DBUSER-001</code> (blocked on owner decision)</td><td class="v"><span class="badge behind">behind</span></td></tr>
   <tr><td>Maintenance mode (down, up, status)</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>
   <tr><td>tenants:usage</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>
-  <tr><td>Cancel scheduled deletion</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>
+  <tr><td>Cancel scheduled deletion</td><td><code>tenant:schedule-drop --cancel</code></td><td class="v"><span class="badge done">done</span></td></tr>
   <tr><td>Pending pre-created databases</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>
   <tr><td>Sync, workflows, TenantStream, urls</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>
   <tr><td>Query and subdomain resolvers</td><td><code>none</code></td><td class="v"><span class="badge behind">behind</span></td></tr>

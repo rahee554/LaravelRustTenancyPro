@@ -13,7 +13,7 @@ Verified on 2026-12-20 against the crate source and the framework 0.4.0 source. 
 | **A. Dedicated copy** (existing DB becomes tenant #1 in its own database) | Supported: `tenant:create` makes the tenant database; you restore a dump into it | Always, for now |
 | **B. In-place default mode** (existing DB is shared by central and tenant #1, rows filtered by tenant) | **Not available.** The MySQL loader refuses default-mode tenants (`src/mysql/loader.rs`, doc comment). ADR-0006 section "What is implemented" lists the gaps | Do not use |
 
-Strategy A is the only supported path. Do not try to make the old database serve as a tenant in place.
+Strategy A is the only supported path: version 0.1 is dedicated-copy only (ADR-0006, "Release 0.1"). Do not try to make the old database serve as a tenant in place.
 
 The result of strategy A:
 - A **new, empty central database** holds `tenants`, `domains`, `tenant_seed_ledger`, `tenant_modules` and the app's global (central) tables.
@@ -202,7 +202,7 @@ Expected: the tenant's orders, status 200. A second tenant on another host gets 
 - Row filtering: not needed in strategy A (the database is the boundary). It is needed in mode B, which is not available.
 - Central queries from tenant code: `CentralScope` has no public constructor (`src/scope.rs`). Do not read central data from inside a tenant request. Move that read to a central route.
 - Per-tenant mail transport, the framework scheduler, and queue worker wiring: see AGENT-SETUP section 11.
-- Module enablement, tenant activation and migration of the `migrations` table: SQL in this guide. See [ROADMAP.md](ROADMAP.md).
+- Conversion of the old app's `migrations` table: check it by hand (step 4.4). See [ROADMAP.md](ROADMAP.md).
 
 ## 10. Final checklist
 

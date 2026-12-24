@@ -200,8 +200,7 @@ cargo test</code></pre></li>
         <tr><td><code>TENANCY_PRO_ENABLED</code></td><td><code>true</code></td><td><code>false</code> makes the tenancy middleware answer every request with a 404</td></tr>
         <tr><td><code>TENANCY_PRO_STRICT_MODE</code></td><td><code>true</code></td><td>a request with no tenant fails closed</td></tr>
         <tr><td><code>TENANCY_PRO_ALLOW_CENTRAL_FALLBACK</code></td><td><code>false</code></td><td>refused while strict mode is on</td></tr>
-        <tr><td><code>TENANCY_PRO_RESOLVER</code></td><td><code>domain</code></td><td>not read at runtime in this version. The resolver is chosen in code with <code>resolver::build</code> (<code>domain</code>, <code>path</code> or <code>header</code>)</td></tr>
-        <tr><td><code>TENANCY_PRO_DB_PREFIX</code></td><td><code>tenant_</code></td><td>validated (<code>[A-Za-z0-9_]</code>, max 32), but not applied to any database name in this version</td></tr>
+        <tr><td><code>TENANCY_PRO_RESOLVER</code></td><td><code>domain</code></td><td><code>domain</code>, <code>path</code>, <code>header</code>, <code>query</code> or <code>origin</code>; the application passes <code>resolver_kind()</code> to <code>resolver::build</code></td></tr>
         <tr><td><code>TENANCY_PRO_POOL_MAX_CONNECTIONS</code></td><td><code>3</code></td><td>connections one tenant pool may open</td></tr>
         <tr><td><code>TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS</code></td><td><code>300</code></td><td>connections all tenant pools may open together</td></tr>
         <tr><td><code>TENANCY_PRO_MAX_ACTIVE_POOLS</code></td><td><code>100</code></td><td>tenant pools open at once</td></tr>
@@ -246,7 +245,7 @@ Application::configure()
       <table>
         <tr><th>Part</th><th>What it is</th></tr>
         <tr><td>Central database</td><td>holds tenants, domains, module assignments and the seed ledger. Never serves tenant data.</td></tr>
-        <tr><td>Tenant database</td><td>one per customer, named from <code>TENANCY_PRO_DB_PREFIX</code> and the tenant id.</td></tr>
+        <tr><td>Tenant database</td><td>one per customer, named by <code>tenant:create --database</code>.</td></tr>
         <tr><td>Tenant id</td><td><code>[a-z0-9][a-z0-9_-]{0,63}</code>, safe in paths, cache keys and queue names.</td></tr>
         <tr><td>Status</td><td><code>active</code>, <code>inactive</code>, <code>suspended</code> or <code>blocked</code>. Only <code>active</code> is served.</td></tr>
       </table>

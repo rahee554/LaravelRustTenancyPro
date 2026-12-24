@@ -15,7 +15,7 @@ Status of every task, read from `plan.md` (generated from the AxonLoop plan) and
 - **Isolation design** (ARCH-002, ADR-0004) and its implementation tasks: queues (ISO-QUEUE-001), route groups (ISO-API-001), cache keys (ISO-CACHE-001), sessions (ISO-SESSION-001), storage (ISO-STORAGE-001), logging (ISO-LOG-001), broadcasting (ISO-BROADCAST-001), tenant scope type (ISO-SCOPE-001).
 - **Per-tenant homepage** (SITE-001).
 - **Uniform 404 end to end** (SITE-001-F1): unknown host, suspended tenant and unprofiled tenant return identical responses (`tests/site_http.rs`).
-- **Database mode**, default or dedicated (DBMODE-001, ADR-0006): the logic exists; it is not wired into `TenantConnection` or the central `tenants` table.
+- **Database mode**, default or dedicated (DBMODE-001, ADR-0006): the logic exists; the column exists and `tenant:create` stores the mode, but default mode cannot be served (not wired into `TenantConnection`).
 - **Redis cache keys** with namespace isolation (CACHE-REDIS-001): the live Redis test is `#[ignore]`d.
 - **Header resolver trust policy** and response headers (RESOLVER-002).
 - **Package quality gates** (PKG-QUALITY-001): MSRV, `cargo-deny`, `cargo-audit`, fuzz target, property tests, CI workflows.
@@ -31,14 +31,14 @@ Status of every task, read from `plan.md` (generated from the AxonLoop plan) and
 - **Typed tenant settings** (SETTINGS-001): `get_as`, `get_as_or` and `set_as`. The live MySQL round-trip is still pending.
 
 ## Running
-- **Per-tenant backup and restore commands** (BACKUP-001): `tenant:backup` and `tenant:restore` exist in `src/`; the plan still lists the task as running, with the audit fix BACKUP-001-F1 planned.
+- **Per-tenant backup and restore commands** (BACKUP-001): `tenant:backup` and `tenant:restore` are built; the restore check passed its security review on 2026-12-24 (round 10). The plan waits for the owner's answer to Q-0009 before it can close the task and its follow-up BACKUP-001-F1.
+- **Tenant backup, restore and scheduled deletion commands** (OPS-002): built, tested and reviewed; scheduled deletion is stored in the central table `tenant_deletions` (`src/ops/delete/sql.rs`). The live test passed on a MariaDB 10.4 server on 2026-12-24. Waits for the final verification in the plan.
 
 ## Planned
 - **Example Laravel Rust application** (EXAMPLE-001). `examples/basic` boots the provider only.
 - **README and command reference** from verified behaviour (DOC-001).
 - **Cross-tenant canary isolation suite** (ISO-TEST-001): one test per isolated resource that tries to read another tenant's data.
 - **Final pass on GUIDE.md and LOGIC.md** against the finished crate (DOC-003).
-- **Tenant backup, restore and scheduled deletion commands** (OPS-002): backup and restore exist (BACKUP-001); scheduled deletion does not.
 - **Tenant lifecycle commands** (CMD-001): `tenant:create`, `list`, `show`, `drop`, `migrate-status` exist in `src/commands/tenant_admin.rs`; the task is not closed in the plan.
 - **Detailed CHANGELOG** for every feature added so far (CHANGELOG-002).
 - **Backup audit fixes** (BACKUP-001-F1).

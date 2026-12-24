@@ -50,9 +50,9 @@ Generated from the source tree. Line counts are measured (`wc -l`, 2026-12-20), 
 | src/site/ | 4 | 527 | Profile file source, renderer, assets, routes |
 | src/storage/ | 4 | 491 | `TenantDisk`, path rules, settings |
 | src/mail/ | 2 | 324 | Includes `tests.rs`; `framework.rs` builds a framework `Message` and `MailerConfig` |
-| src/database/migrations/ | 3 | 80 | `000001` tenants, `000002` domains, `000004` tenant_modules (there is no `000003`) |
+| src/database/migrations/ | 5 | 313 | `000001` tenants, `000002` domains, `000003` tenant_seed_ledger, `000004` tenant_modules, `000005` tenant_deletions |
 
-Rule: one concern per file, split before about 300 lines (D-012). Files over the limit today: `src/ops/restore/lex.rs` (315).
+Rule: one concern per file, split before about 300 lines (D-012). Files over the limit today, tests apart: `src/tenant.rs` (363) and `src/tenant_settings.rs` (378).
 
 ## Outside `src/`
 | Path | Concern |
