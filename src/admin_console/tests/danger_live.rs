@@ -12,7 +12,7 @@ use std::path::Path;
 
 use laravel::Application;
 use laravel::config::database::ConnectionConfig;
-use laravel::db::{self, AssertSqlSafe, Connection, Values};
+use laravel::db::{self, AssertSqlSafe, Connection};
 use laravel::testing::MakesConsoleRequests;
 
 use super::{APP_KEY, CENTRAL, admin, central};
@@ -72,8 +72,9 @@ async fn reasons() {
     assert_eq!(find(200).await, None);
 }
 
+#[cfg(feature = "postgres")]
 async fn row(id: &str, database: &str) {
-    let row = Values::new()
+    let row = db::Values::new()
         .set("id", id)
         .set("database", database)
         .set("status", "suspended");

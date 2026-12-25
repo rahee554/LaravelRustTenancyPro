@@ -36,7 +36,7 @@ mod support;
 use laravel::Application;
 
 use support::Fixture;
-#[cfg(feature = "redis")]
+#[cfg(any(feature = "mysql", feature = "redis"))]
 use support::Kind;
 
 /// Builds the fixture, prepares its storage, runs one phase, then finishes: the application is

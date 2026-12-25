@@ -59,10 +59,11 @@ jobs:
       - run: cargo clippy --all-targets --features mysql -- -D warnings
       - run: cargo clippy --all-targets --features sqlite -- -D warnings
       - run: cargo clippy --all-targets --features postgres -- -D warnings
-      - run: cargo test
-      - run: cargo test --features mysql
-      - run: cargo test --features sqlite
-      - run: cargo test --features postgres
+      # The skipped test compares the compiler's exact words; ci.yml runs it on the MSRV.
+      - run: cargo test -- --skip scope_cannot_be_skipped_forged_or_copied
+      - run: cargo test --features mysql -- --skip scope_cannot_be_skipped_forged_or_copied
+      - run: cargo test --features sqlite -- --skip scope_cannot_be_skipped_forged_or_copied
+      - run: cargo test --features postgres -- --skip scope_cannot_be_skipped_forged_or_copied
       # The Admin Console (ADR-0013).
       - run: cargo test --features admin-console,sqlite --lib admin_console
       - run: cargo clippy --all-targets --all-features -- -D warnings
