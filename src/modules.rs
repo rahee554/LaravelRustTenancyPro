@@ -192,9 +192,16 @@ impl ModuleCatalog {
 }
 
 /// The modules one tenant has enabled. Core is always present.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TenantModules {
     enabled: BTreeSet<String>,
+}
+
+/// The same as [`TenantModules::core_only`], so a default set has core too.
+impl Default for TenantModules {
+    fn default() -> Self {
+        Self::core_only()
+    }
 }
 
 impl TenantModules {

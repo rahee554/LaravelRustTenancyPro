@@ -3,7 +3,7 @@
 use laravel::config::database::{Source, SslMode};
 use laravel::time::ExactDuration;
 
-use super::manager::check_target;
+use super::manager::{check_target, create_failed};
 use super::sql;
 use super::*;
 use crate::database::endpoint::split_endpoint;
@@ -200,8 +200,13 @@ fn invalid_settings_build_no_config_and_name_nothing() {
 fn ddl_quotes_validated_names() {
     assert_eq!(
         sql::create_database("tenant_acme").unwrap(),
-        "CREATE DATABASE \"tenant_acme\" TEMPLATE template0"
+        "CREATE DATABASE \"tenant_acme\" TEMPLATE template0 ALLOW_CONNECTIONS false"
     );
+    assert_eq!(
+        sql::open_database("tenant_acme").unwrap(),
+        "ALTER DATABASE \"tenant_acme\" WITH ALLOW_CONNECTIONS true CONNECTION LIMIT -1"
+    );
+    assert!(sql::open_database("postgres").is_err());
     assert_eq!(
         sql::drop_database("tenant_acme").unwrap(),
         "DROP DATABASE IF EXISTS \"tenant_acme\" WITH (FORCE)"
@@ -248,6 +253,28 @@ fn a_role_cannot_break_out_of_the_grant_block() {
         );
     }
     assert!(sql::grant_if_role_exists("postgres", "app").is_err());
+}
+
+/// A replayed `CREATE DATABASE` reports "duplicate database" for the database its first run made,
+/// so that error must say the database may be this call's and was not dropped.
+#[test]
+fn a_create_that_may_have_been_replayed_says_what_was_left() {
+    let duplicate = create_failed(Some("42P04"), &"it already exists").to_string();
+    assert!(duplicate.contains("left alone"), "{duplicate}");
+    assert!(duplicate.contains("may have made it"), "{duplicate}");
+    assert!(duplicate.ends_with("it already exists"), "{duplicate}");
+
+    let unanswered = create_failed(None, &"connection reset").to_string();
+    assert!(
+        unanswered.contains("check whether the database exists"),
+        "{unanswered}"
+    );
+
+    let refused = create_failed(Some("42501"), &"permission denied").to_string();
+    assert_eq!(
+        refused,
+        "creating the tenant database failed: permission denied"
+    );
 }
 
 #[test]

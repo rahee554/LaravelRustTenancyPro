@@ -1,11 +1,14 @@
 //! [`SqlDeletionSchedule`]: the `tenant_deletions` table on a named central connection.
 //!
-//! Plain bound SQL that MySQL, MariaDB, PostgreSQL and SQLite all accept. The table's foreign key
+//! Plain bound SQL that MySQL, MariaDB, PostgreSQL and SQLite all accept. Every statement goes
+//! through `db::query!`, which writes each driver's own placeholders: `Connection::query` sends its
+//! text as it is, and PostgreSQL refuses `?`
+//! (`laravel-rust-database-0.5.0/src/db/connection.rs:311-318`). The table's foreign key
 //! removes a tenant's schedule together with its `tenants` row, so a tenant made later under the
 //! same id does not inherit it. A row the crate did not write (an id or time that does not check)
 //! fails the whole read, so nothing is purged on a guess.
 
-use laravel::db::{Connection, Row};
+use laravel::db::{self, Connection, Driver, Row, Transaction};
 
 use super::{DeletionSchedule, ScheduledDeletion};
 use crate::backend::{BackendError, BackendResult, BoxFuture};
@@ -13,15 +16,6 @@ use crate::tenant::TenantId;
 
 /// The central table that holds scheduled deletions.
 pub const DELETIONS_TABLE: &str = "tenant_deletions";
-
-/// Binds: now.
-const DUE: &str = "SELECT tenant_id, purge_after FROM tenant_deletions WHERE purge_after <= ?";
-/// Binds: purge after, tenant id.
-const UPDATE: &str = "UPDATE tenant_deletions SET purge_after = ? WHERE tenant_id = ?";
-/// Binds: tenant id, purge after.
-const INSERT: &str = "INSERT INTO tenant_deletions (tenant_id, purge_after) VALUES (?, ?)";
-/// Binds: tenant id.
-const DELETE: &str = "DELETE FROM tenant_deletions WHERE tenant_id = ?";
 
 /// Scheduled deletions in the central database, through the framework connection named at
 /// construction (the central one).
@@ -39,7 +33,7 @@ impl SqlDeletionSchedule {
     }
 
     fn connection(&self) -> BackendResult<Connection> {
-        laravel::db::connection(&self.connection)
+        db::connection(&self.connection)
             .map_err(|e| failed("the central database connection is unavailable", e))
     }
 }
@@ -65,6 +59,40 @@ fn column(value: u64) -> BackendResult<i64> {
     i64::try_from(value).map_err(|_| BackendError::new("a purge time is out of range"))
 }
 
+/// Locks the tenant's row until the transaction ends, as `tenant:drop` does, so a change of the
+/// schedule waits for a drop or an activation in progress (or fails with the server's lock timeout)
+/// and the caller then reads its result. PostgreSQL's foreign key check alone does not wait for a
+/// change of the tenant's status. SQLite has no row locks: there the write itself waits.
+async fn lock_tenant(tx: &mut Transaction<'_>, id: &str) -> laravel::Result<()> {
+    if tx.driver() != Driver::Sqlite {
+        db::query!(tx, "SELECT id FROM tenants WHERE id = {id} FOR UPDATE")
+            .select_one()
+            .await?;
+    }
+    Ok(())
+}
+
+/// Moves the purge time of `id`. MySQL counts only changed rows, so 0 means no row or a row that
+/// already holds this time.
+async fn update(tx: &mut Transaction<'_>, id: &str, at: i64) -> laravel::Result<u64> {
+    db::query!(
+        tx,
+        "UPDATE tenant_deletions SET purge_after = {at} WHERE tenant_id = {id}"
+    )
+    .update()
+    .await
+}
+
+async fn insert(tx: &mut Transaction<'_>, id: &str, at: i64) -> laravel::Result<()> {
+    db::query!(
+        tx,
+        "INSERT INTO tenant_deletions (tenant_id, purge_after) VALUES ({id}, {at})"
+    )
+    .insert()
+    .await
+    .map(|_| ())
+}
+
 impl DeletionSchedule for SqlDeletionSchedule {
     fn schedule<'a>(
         &'a self,
@@ -74,56 +102,59 @@ impl DeletionSchedule for SqlDeletionSchedule {
         Box::pin(async move {
             let conn = self.connection()?;
             let at = column(purge_after)?;
-            let save = |e| failed("saving the scheduled deletion failed", e);
-            let updated = conn
-                .query(UPDATE)
-                .bind(at)
-                .bind(id.as_str())
-                .update()
-                .await
-                .map_err(save)?;
-            if updated == 0 {
-                // No row yet, or MySQL counted 0 because the row already holds this time.
-                let inserted = conn.query(INSERT).bind(id.as_str()).bind(at).insert().await;
-                match inserted {
-                    Ok(_) => {}
-                    // The row exists after all: a repeat, or another process was first.
-                    Err(e) if laravel::db::is_unique_violation(&e) => {
-                        let again = conn.query(UPDATE).bind(at).bind(id.as_str());
-                        again.update().await.map_err(save)?;
-                    }
-                    Err(e) => return Err(save(e)),
+            let id = id.as_str();
+            // Two first schedules of different tenants can deadlock on MySQL's gap locks.
+            conn.transaction_with_attempts(3, async |tx| {
+                lock_tenant(tx, id).await?;
+                if update(tx, id, at).await? > 0 {
+                    return Ok(());
                 }
-            }
-            Ok(())
+                match insert(tx, id, at).await {
+                    // MySQL counted no change: the row is there and already holds this time.
+                    Err(e) if db::is_unique_violation(&e) => Ok(()),
+                    done => done,
+                }
+            })
+            .await
+            .map_err(|e| failed("saving the scheduled deletion failed", e))
         })
     }
 
     fn cancel<'a>(&'a self, id: &'a TenantId) -> BoxFuture<'a, BackendResult<()>> {
         Box::pin(async move {
-            self.connection()?
-                .query(DELETE)
-                .bind(id.as_str())
-                .delete()
-                .await
-                .map(|_| ())
-                .map_err(|e| failed("removing the scheduled deletion failed", e))
+            let conn = self.connection()?;
+            let id = id.as_str();
+            conn.transaction(async |tx| {
+                lock_tenant(tx, id).await?;
+                db::query!(tx, "DELETE FROM tenant_deletions WHERE tenant_id = {id}")
+                    .delete()
+                    .await?;
+                Ok(())
+            })
+            .await
+            .map_err(|e| failed("removing the scheduled deletion failed", e))
         })
     }
 
     fn due(&self, now: u64) -> BoxFuture<'_, BackendResult<Vec<ScheduledDeletion>>> {
         Box::pin(async move {
+            let conn = self.connection()?;
+            let now = column(now)?;
             // The writer, so a schedule cancelled a moment ago is not seen as due.
-            let rows = self
-                .connection()?
-                .query(DUE)
-                .bind(column(now)?)
-                .use_write_connection()
-                .select()
-                .await
-                .map_err(|e| failed("reading scheduled deletions failed", e))?;
+            let rows = db::query!(
+                conn,
+                "SELECT tenant_id, purge_after FROM tenant_deletions WHERE purge_after <= {now}"
+            )
+            .use_write_connection()
+            .select()
+            .await
+            .map_err(|e| failed("reading scheduled deletions failed", e))?;
             rows.iter().map(decode).collect()
         })
+    }
+
+    fn in_central_table(&self) -> bool {
+        true
     }
 }
 
@@ -180,6 +211,15 @@ mod tests {
                 store.cancel(&a).await.expect("cancelling nothing succeeds");
                 assert_eq!(store.due(300).await.unwrap().len(), 1);
                 assert!(store.schedule(&a, u64::MAX).await.is_err());
+                // MySQL counts 0 for a row that already holds the time; a trigger does it here.
+                conn.query(
+                    "CREATE TRIGGER uncounted BEFORE UPDATE ON tenant_deletions \
+                     BEGIN SELECT RAISE(IGNORE); END",
+                )
+                .statement()
+                .await
+                .unwrap();
+                store.schedule(&b, 300).await.expect("already saved");
                 conn.query("INSERT INTO tenant_deletions VALUES ('Bad Id', 1)")
                     .statement()
                     .await

@@ -1,17 +1,17 @@
 //! HTTP wiring for the tenant site (feature `laravel`, SITE-001-F1).
 //!
-//! Framework facts (laravel-rust-http 0.3.0, verified in the registry source):
+//! Framework facts (laravel-rust-http 0.5.0, verified in the registry source):
 //! - A handler is any `Clone + Send + Sync + 'static` closure whose arguments are extractors and
-//!   whose future returns an `IntoResponse` (`src/routing/handler.rs:74-109`); `Request` is an
-//!   extractor (`src/http/request.rs:834`) and must be the last argument.
-//! - `{*path}` is a wildcard parameter that spans segments (`src/routing/pattern.rs:140-156`;
-//!   `laravel-rust-0.3.0/docs/routing.md:218-224`). `Request::route` reads it
-//!   (`src/routing/request.rs:94`). Values come from axum's `RawPathParams`, which percent-decodes
+//!   whose future returns an `IntoResponse` (`src/routing/handler.rs:132-175`); `Request` is an
+//!   extractor (`src/http/request.rs:972`) and must be the last argument.
+//! - `{*path}` is a wildcard parameter that spans segments (`src/routing/pattern.rs:140-166`;
+//!   `laravel-rust-0.5.0/docs/routing.md:218-224`). `Request::route` reads it
+//!   (`src/routing/request.rs:95`). Values come from axum's `RawPathParams`, which percent-decodes
 //!   them, and a value that is not UTF-8 is answered 404 before the handler
-//!   (`src/routing/table.rs:1045-1051`). The decoded value is validated by `serve_asset`, so
+//!   (`src/routing/table.rs:1026-1031`). The decoded value is validated by `serve_asset`, so
 //!   `..%2F` is refused like `../`.
-//! - `Router::middleware(..).group(..)` attaches middleware to a group (`src/routing/router.rs:343`,
-//!   `:526`); route middleware runs inside its group's (`src/routing/table.rs:858-859`).
+//! - `Router::middleware(..).group(..)` attaches middleware to a group (`src/routing/router.rs:345`,
+//!   `:543`); route middleware runs inside its group's (`src/routing/table.rs:839-840`).
 
 use std::fmt;
 use std::sync::Arc;
@@ -19,7 +19,9 @@ use std::sync::Arc;
 use laravel::http::{IntoMiddleware, Request, Response, StatusCode};
 use laravel::routing::Router;
 
-use super::{SiteResponse, SiteSource, serve_asset, serve_homepage_for};
+use super::{
+    CentralSiteSource, SiteResponse, SiteSource, homepage_response, serve_asset, serve_homepage_for,
+};
 use crate::domain::CentralDomains;
 use crate::middleware::{NOT_FOUND_STATUS, TenantConnection, TenantContext, not_found};
 use crate::routes::tenant_only;
@@ -52,10 +54,16 @@ impl From<SiteResponse> for Response {
     }
 }
 
+#[derive(Clone)]
+enum Source {
+    Own(Arc<dyn SiteSource + Send + Sync>),
+    Central(CentralSiteSource),
+}
+
 /// What the site routes serve: the profile source and the tenants' storage settings.
 #[derive(Clone)]
 pub struct SiteRoutes {
-    source: Arc<dyn SiteSource + Send + Sync>,
+    source: Source,
     storage: Arc<StorageSettings>,
 }
 
@@ -71,13 +79,38 @@ impl SiteRoutes {
     /// Serves profiles from `source` and assets from the tenant roots of `storage`.
     pub fn new(source: Arc<dyn SiteSource + Send + Sync>, storage: StorageSettings) -> Self {
         Self {
-            source,
+            source: Source::Own(source),
             storage: Arc::new(storage),
         }
     }
 
-    fn homepage(&self, request: &Request) -> Response {
-        serve_homepage_for(self.source.as_ref(), request.extension::<TenantContext>()).into()
+    /// Serves the homepages kept in the central registry, which the Admin Console edits.
+    pub fn central(source: CentralSiteSource, storage: StorageSettings) -> Self {
+        Self {
+            source: Source::Central(source),
+            storage: Arc::new(storage),
+        }
+    }
+
+    async fn homepage(&self, context: Option<TenantContext>) -> Response {
+        let central = match &self.source {
+            Source::Own(own) => {
+                return serve_homepage_for(own.as_ref(), context.as_ref()).into();
+            }
+            Source::Central(central) => central,
+        };
+        let Ok(scope) = TenantScope::require(context.as_ref()) else {
+            return not_found();
+        };
+        match central.profile(&scope).await {
+            Ok(Some(profile)) => Response::from(homepage_response(&scope, &profile))
+                .with_header("cache-control", "no-cache"),
+            Ok(None) => not_found(),
+            Err(_) => {
+                tracing::warn!("a tenant homepage could not be read");
+                not_found()
+            }
+        }
     }
 
     fn asset(&self, request: &Request) -> Response {
@@ -112,8 +145,9 @@ pub fn site_routes(
     router.middleware(resolver).group(|r| {
         tenant_only(r, central, tenancy, |r| {
             let homepage = site.clone();
-            r.get(HOMEPAGE_ROUTE, move |request: Request| async move {
-                homepage.homepage(&request)
+            r.get(HOMEPAGE_ROUTE, move |request: Request| {
+                let context = request.extension::<TenantContext>().cloned();
+                async move { homepage.homepage(context).await }
             });
             r.get(ASSET_ROUTE, move |request: Request| async move {
                 site.asset(&request)

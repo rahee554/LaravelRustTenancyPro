@@ -14,7 +14,7 @@
 //! (`has_valid_signature`) and its signing (`laravel::url::signed_route`) are the caller's, and
 //! are passed in as facts here.
 //!
-//! The cryptography is the framework's (laravel-rust 0.4.0): HMAC-SHA256 keyed with `APP_KEY` over
+//! The cryptography is the framework's (laravel-rust 0.5.0): HMAC-SHA256 keyed with `APP_KEY` over
 //! the normalized origin, path and whole query, so `_tenant` and `expires` are both signed; the
 //! signature is compared in constant time (`hmac` `verify_slice`); `expires` is always signed,
 //! even when listed as ignored. The key stays in the framework's `App` config, whose `Debug`
@@ -29,6 +29,7 @@ pub const TENANT_PARAMETER: &str = "_tenant";
 
 /// Why a signed URL was refused or could not be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SignedError {
     /// A route parameter is named `_tenant`, which the package reserves.
     Reserved,

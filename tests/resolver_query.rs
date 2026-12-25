@@ -83,6 +83,7 @@ fn tenant(id: &str) -> Tenant {
             name: DatabaseName::new(format!("tenant_{id}")).unwrap(),
             username: "app".into(),
             password: Secret::new("query-test-password"),
+            engine: None,
         },
     }
 }

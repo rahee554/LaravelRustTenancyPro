@@ -1,20 +1,194 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<title>TenancyPro console</title>
-<style>
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 42rem; padding: 0 1rem; color: #1f2933; }
-  h1 { font-size: 1.4rem; margin-bottom: .25rem; }
-  p.note { color: #52606d; }
-  code { background: #f0f4f8; padding: .1rem .3rem; border-radius: 3px; }
-</style>
-</head>
-<body>
-<h1>TenancyPro central console</h1>
-<p class="note">Local test console. It answers only on loopback, on the configured console host, with <code>APP_ENV</code> set to <code>local</code> or <code>testing</code>.</p>
-<p>The console is mounted. Its features arrive in later phases (ADR-0011).</p>
-</body>
-</html>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-pass" viewBox="0 0 16 16"><path d="M3 8.6 6.6 12 13 4.6"/></symbol>
+  <symbol id="i-fail" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-not_tested" viewBox="0 0 16 16"><path d="M4 8h8"/></symbol>
+  <symbol id="i-idle" viewBox="0 0 16 16"></symbol>
+  <symbol id="i-running" viewBox="0 0 16 16"><path d="M8 3a5 5 0 1 1-5 5"/></symbol>
+</svg>
+
+<div class="top">
+  <a class="brand" href="#results">TenancyPro <span>test console</span></a>
+  <nav aria-label="Views">
+    <a href="#results">Results</a><a href="#load">Load</a><a href="#compare">Compare</a><a href="#traffic">Traffic</a><a href="#operations">Operations</a><a href="#events">Events</a>
+  </nav>
+  <button id="theme" class="theme" type="button" aria-label="Switch between light and dark"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 3a7 7 0 0 1 0 14z" fill="currentColor"/></svg></button>
+</div>
+
+<main id="content">
+  <section class="summary" aria-label="Verdict">
+    <div class="verdict" id="verdict" data-state="idle">
+      <h1 id="verdict-title" aria-live="polite">Reading the tenants</h1>
+      <p id="verdict-detail" class="soft"></p>
+      <ul id="failures" class="failures" aria-label="Failed tests"></ul>
+    </div>
+    <div class="actions">
+      <div class="controls">
+        <button id="start" class="primary" type="button" disabled>Run every test</button>
+        <button id="stop" type="button" disabled>Stop</button>
+        <button id="reset" type="button">Clear results</button>
+      </div>
+      <details class="repeat">
+        <summary id="watch-label">Repeat the quick checks</summary>
+        <div class="controls">
+          <label>Every<select id="watch-every"><option value="3000">3 seconds</option><option value="5000" selected>5 seconds</option><option value="10000">10 seconds</option></select></label>
+          <label>For<select id="watch-limit"><option value="60000">1 minute</option><option value="300000" selected>5 minutes</option><option value="900000">15 minutes</option></select></label>
+          <button id="watch" type="button" aria-pressed="false">Start repeating</button>
+        </div>
+      </details>
+    </div>
+    <div class="progress" id="progress" hidden><i></i></div>
+  </section>
+
+  <section class="view" id="view-results" aria-label="Results">
+    <div class="sheet">
+      <div class="scroll board-scroll"><table class="board" id="board"><caption class="sr">Every tenant and test. Use the arrow keys to move between squares.</caption></table></div>
+      <ul class="legend" aria-label="Key">
+        <li><span class="win pass"><svg><use href="#i-pass"/></svg></span>Passed</li>
+        <li><span class="win fail"><svg><use href="#i-fail"/></svg></span>Failed</li>
+        <li><span class="win not_tested"><svg><use href="#i-not_tested"/></svg></span>Could not be tested</li>
+        <li><span class="win idle"></span>Not run yet</li>
+      </ul>
+    </div>
+    <aside class="inspector" id="inspector" aria-label="Details" tabindex="-1"></aside>
+    <div class="sheet" id="workers">
+      <div class="head">
+        <div><h2>Queue workers</h2>
+          <p class="soft">Puts jobs of every tenant on its own queue, starts a real worker process of this application, and checks that each job ran once with its own tenant's database open. A job placed on another tenant's queue must be refused.</p></div>
+        <div class="controls"><label>Jobs per tenant<input id="workers-jobs" type="number" value="5" min="1" max="50"></label><label>At the same time<input id="workers-c" type="number" value="4" min="1" max="16"></label><button id="workers-run" class="needs-idle" type="button">Run the workers</button></div>
+      </div>
+      <div id="workers-result" role="status"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-load" aria-label="Load" hidden>
+    <p class="note">These numbers come from one computer and often a debug build. Use them to compare one row with another, not as production speed.</p>
+    <div class="sheet" id="rows">
+      <h2>Work on one table</h2>
+      <p class="soft">Many people reading, saving, changing and deleting rows at the same time. Uses a table of its own, checks after each operation that no change was lost, and removes the table at the end.</p>
+      <div class="controls">
+        <label>Tenants<select id="rows-tenant"></select></label>
+        <label>Rows to start with<select id="rows-fill"><option value="1000" selected>1,000</option><option value="10000">10,000</option><option value="50000">50,000</option><option value="200000">200,000</option></select></label>
+        <label>At the same time, each tenant<select id="rows-c"><option>1</option><option>4</option><option selected>16</option><option>64</option></select></label>
+        <label>Seconds for each<select id="rows-seconds"><option>2</option><option selected>3</option><option>10</option><option>20</option></select></label>
+      </div>
+      <fieldset class="picks" id="rows-ops"><legend>Operations</legend></fieldset>
+      <div class="controls"><button id="rows-run" class="primary needs-idle" type="button">Run the operations</button><label class="inline"><input type="checkbox" id="rows-keep">Keep the table for the next run</label><button id="rows-drop" class="needs-idle" type="button">Remove the table</button></div>
+      <p class="soft small" id="rows-status" role="status"></p>
+      <div id="rows-result"></div>
+    </div>
+    <div class="sheet" id="heavy">
+      <h2>Many requests at once</h2>
+      <p class="soft">Sends page requests to all tenants together and reads every answer. An answer from the wrong tenant fails the test. Requests turned away by the connection limits are counted, not hidden.</p>
+      <div class="controls">
+        <label>Requests<select id="heavy-n"><option value="2000">2,000</option><option value="5000" selected>5,000</option><option value="20000">20,000</option><option value="50000">50,000</option></select></label>
+        <label>At the same time<select id="heavy-c"><option>32</option><option selected>64</option><option>128</option><option>256</option></select></label>
+        <label>Stop after<select id="heavy-seconds"><option value="20" selected>20 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option></select></label>
+        <button id="heavy-run" class="primary needs-idle" type="button">Send them</button>
+      </div>
+      <p class="soft small" id="heavy-status" role="status"></p>
+      <div id="heavy-result"></div>
+    </div>
+    <div class="sheet" id="ramp">
+      <h2>Raise the load step by step</h2>
+      <p class="soft">Runs one test on every tenant at once, with more in flight at each step.</p>
+      <div class="controls">
+        <label>Test<select id="ramp-feature"><option value="identity">Identity</option><option value="isolation">Isolation</option><option value="cache:memory">Cache, memory</option><option value="homepage">Homepage</option><option value="stress">Database load</option><option value="ssr">HTML page</option><option value="csr">JSON page</option></select></label>
+        <label>Runs per tenant<input type="number" id="ramp-n" value="64" min="1" max="2000"></label>
+        <fieldset class="picks"><legend>In flight per tenant</legend><label class="inline"><input type="checkbox" class="ramp-step" value="1" checked>1</label><label class="inline"><input type="checkbox" class="ramp-step" value="4" checked>4</label><label class="inline"><input type="checkbox" class="ramp-step" value="16" checked>16</label><label class="inline"><input type="checkbox" class="ramp-step" value="64">64</label></fieldset>
+        <button id="ramp-run" class="primary needs-idle" type="button">Run the steps</button>
+      </div>
+      <p class="soft small" id="ramp-status" role="status"></p>
+      <div class="pair" id="ramp-charts" hidden>
+        <figure><figcaption>Requests per second, all tenants</figcaption><div id="ramp-rps"></div></figure>
+        <figure><figcaption>95th percentile, slowest tenant, ms</figcaption><div id="ramp-p95"></div></figure>
+      </div>
+      <div class="scroll"><table class="data" id="ramp-table" hidden><thead><tr><th>Test</th><th class="n">In flight per tenant</th><th class="n">Requests/s</th><th class="n">Median ms</th><th class="n">p95 ms</th><th class="n">p99 ms</th><th class="n">Errors</th><th>Result</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="sheet" id="render">
+      <h2>HTML page or JSON page</h2>
+      <p class="soft">The tenant either renders the page itself or sends rows for the browser to render. Uses the steps chosen above and checks every answer for another tenant's rows.</p>
+      <div class="controls"><label>Rows in the browser test<input type="number" id="render-rows" value="100" min="1" max="500"></label><button id="render-run" class="primary needs-idle" type="button">Compare them</button></div>
+      <p class="soft small" id="render-status" role="status"></p>
+      <div class="scroll"><table class="data" id="render-table" hidden><thead><tr><th>Page</th><th class="n">In flight per tenant</th><th class="n">Requests/s</th><th class="n">Median ms</th><th class="n">p95 ms</th><th class="n">p99 ms</th><th class="n">Server ms</th><th class="n">Bytes</th><th class="n">Errors</th><th>Other tenants' rows</th></tr></thead><tbody></tbody></table></div>
+      <div class="scroll"><table class="data" id="render-browser" hidden><thead><tr><th>In this browser</th><th>Tenant</th><th class="n">Fetch ms</th><th class="n">Render ms</th><th class="n">Ready ms</th><th class="n">Rows</th><th class="n">Bytes</th><th>Only its own rows</th></tr></thead><tbody></tbody></table></div>
+      <div id="render-preview" hidden></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-compare" aria-label="Compare" hidden>
+    <div class="sheet" id="engines">
+      <h2>Databases side by side</h2>
+      <p class="soft">The same reads and saves on one tenant of each database, in alternating rounds, and what each server says about keeping tenants apart.</p>
+      <div class="controls">
+        <label>Operations a round<input id="engines-n" type="number" value="100" min="1" max="500"></label>
+        <label>At the same time<input id="engines-c" type="number" value="4" min="1" max="32"></label>
+        <label>Rounds<input id="engines-rounds" type="number" value="3" min="1" max="6"></label>
+        <button id="engines-run" class="primary needs-idle" type="button">Compare the databases</button>
+      </div>
+      <p class="soft small" id="engines-status" role="status"></p>
+      <div id="engines-result"></div>
+    </div>
+    <div class="sheet" id="stores">
+      <h2>With Redis or without</h2>
+      <p class="soft">The same cache writes and reads of one tenant through each cache store this application has.</p>
+      <div class="controls">
+        <label>Tenant<select id="stores-tenant"></select></label>
+        <label>Operations<input id="stores-n" type="number" value="500" min="1" max="1000"></label>
+        <label>At the same time<input id="stores-c" type="number" value="8" min="1" max="64"></label>
+        <button id="stores-run" class="primary needs-idle" type="button">Compare the stores</button>
+      </div>
+      <p class="soft small" id="stores-status" role="status"></p>
+      <div id="stores-result"></div>
+    </div>
+    <div class="sheet">
+      <h2>Results set side by side</h2>
+      <p class="soft" id="matrix-note"></p>
+      <div class="scroll"><table class="data" id="matrix-table"></table></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-traffic" aria-label="Traffic" hidden>
+    <div class="sheet">
+      <div class="head">
+        <div><h2>Requests moving through the package</h2>
+          <p class="soft">Each dot is one real request to a tenant. It stops at the last stage it reached, and slow stages take longer to cross.</p></div>
+        <div class="controls"><button id="flow-toggle" type="button" aria-pressed="false">Pause</button></div>
+      </div>
+      <ul class="legend" id="flow-legend" aria-label="Key"></ul>
+      <canvas id="flow-canvas" role="img" aria-label="Requests moving through each stage, one lane per tenant. The table below has the same numbers."></canvas>
+      <p class="soft small" id="flow-meta"></p>
+    </div>
+    <div class="sheet">
+      <h2>Requests in flight, last minute</h2>
+      <div class="chart" id="inflight"></div>
+      <p class="soft small" id="pool-line"></p>
+    </div>
+    <div class="sheet">
+      <h2>Tenants</h2>
+      <div class="scroll"><table class="data" id="flow-table"><thead><tr><th>Tenant</th><th>Connection</th><th class="n">Pool in use</th><th class="n">In flight</th><th class="n">Requests/s</th><th class="n">Median ms</th><th class="n">p99 ms</th><th class="n">Total</th><th class="n">Slow</th><th class="n">Errors</th><th class="n">Refused</th></tr></thead><tbody></tbody></table></div>
+      <p class="soft small">Totals count since the server started. Refused requests are often the point of a test, such as a wrong host.</p>
+    </div>
+  </section>
+
+  <section class="view" id="view-operations" aria-label="Operations" hidden>
+    <div class="sheet">
+      <div class="head">
+        <div><h2>Tenants</h2><p class="soft" id="operations-note"></p></div>
+        <div class="controls"><button id="operations-refresh" type="button">Read again</button></div>
+      </div>
+      <p class="operations-said" id="operations-said" role="status"></p>
+      <div class="scroll"><table class="data" id="operations-table"></table></div>
+    </div>
+    <div class="sheet" id="operations-one" hidden tabindex="-1"></div>
+    <div class="sheet" id="operations-all"></div>
+  </section>
+
+  <section class="view" id="view-events" aria-label="Events" hidden>
+    <div class="sheet">
+      <div class="head"><div><h2>Events</h2><p class="soft">The last 120 checks, newest first.</p></div>
+        <div class="controls"><label class="inline"><input type="checkbox" id="events-failed">Only failures</label></div></div>
+      <div class="scroll"><table class="data" id="events"><thead><tr><th class="n">Second</th><th>Result</th><th>Tenant</th><th>Check</th><th class="n">ms</th><th>Detail</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+</main>
+<noscript><p class="note">This console needs JavaScript.</p></noscript>

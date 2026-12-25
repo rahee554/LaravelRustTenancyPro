@@ -4,6 +4,7 @@
 /// The session driver, as far as tenant isolation is concerned. Mirrors the framework's
 /// `config::session::Driver` without depending on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SessionDriver {
     /// Rows in a `sessions` table.
     Database,
@@ -27,7 +28,7 @@ pub struct SessionSettings {
     /// `SESSION_CONNECTION`: a fixed connection, or `None` for the default (tenant) connection.
     pub connection: Option<String>,
     /// `SESSION_TABLE`: the `database` driver's table. The framework accepts a schema-qualified
-    /// name such as `app.sessions` (`laravel-rust-core-0.3.0/src/config/session.rs:39-43`).
+    /// name such as `app.sessions` (`laravel-rust-core-0.5.0/src/config/session.rs:39-43`).
     pub table: String,
     /// `SESSION_DOMAIN`: a cookie domain, or `None` to keep the cookie on one host.
     pub domain: Option<String>,

@@ -23,6 +23,7 @@ use crate::tenant::{Tenant, TenantId, TenantStatus};
 
 /// Why a [`TenantScope`] could not be made.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ScopeError {
     /// No tenant was resolved. Fails closed: it never falls back to the central scope.
     Missing,
@@ -139,6 +140,12 @@ impl TenantScope {
                 status: tenant.status,
             })
         }
+    }
+
+    /// For code of this crate that read the tenant's row itself and found it active.
+    #[cfg(feature = "laravel")]
+    pub(crate) fn of_active(id: TenantId) -> Self {
+        Self { id }
     }
 
     /// The tenant this scope belongs to.

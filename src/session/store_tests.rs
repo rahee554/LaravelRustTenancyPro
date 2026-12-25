@@ -1,11 +1,11 @@
 //! Where the session store runs, with the provider's real `web` group wiring.
 //!
 //! No MySQL server is available to the tests, so the store is a test double registered as a
-//! custom session driver (`Drivers::extend`, `laravel-rust-http-0.3.0/src/session/drivers.rs:49`).
+//! custom session driver (`Drivers::extend`, `laravel-rust-http-0.5.0/src/session/drivers.rs:49`).
 //! On every read, write and destroy it resolves its connection exactly as the framework's
 //! `database` store does with no `SESSION_CONNECTION`: `DatabaseManager::default_connection`
-//! (`laravel-rust-0.3.0/src/session/database.rs:49-55`, `laravel-rust-database-0.3.0/src/db.rs:
-//! 370-372`), which only resolves a handle and opens nothing. The connection name it records is
+//! (`laravel-rust-0.5.0/src/session/database.rs:50-57`, `laravel-rust-database-0.5.0/src/db.rs:
+//! 372-374`), which only resolves a handle and opens nothing. The connection name it records is
 //! therefore the connection the `database` store would have written the session row to. A custom
 //! driver is refused in strict mode, so these apps turn strict mode off; the wiring under test is
 //! the same either way.

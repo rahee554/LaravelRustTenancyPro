@@ -88,7 +88,7 @@ async fn a_central_outage_through_the_middleware_is_a_503_that_leaks_nothing(app
     response.assert_status(503);
     response.assert_header("cache-control", "no-store");
     response.assert_header("retry-after", RETRY_AFTER_SECONDS);
-    response.assert_header("vary", "Host, X-Org");
+    response.assert_header("vary", "Host, X-Forwarded-Host, X-Org");
     let body = response.text();
     assert_eq!(body, UNAVAILABLE_BODY);
     for leaked in ["hunter2", "db.secret", "acme"] {

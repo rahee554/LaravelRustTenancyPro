@@ -127,6 +127,7 @@ impl MysqlSettings {
 
 /// Why settings were refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SettingsError {
     /// The default server host is not a valid `host[:port]`.
     InvalidServerHost,

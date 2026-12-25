@@ -9,7 +9,7 @@
 //! fails with "database connection `tenancy-pro:no-tenant-scope` isn't defined" instead of reaching
 //! the central pool.
 //!
-//! Framework facts (`laravel-rust-database-0.4.0/src/db.rs`, verified in the registry source):
+//! Framework facts (`laravel-rust-database-0.5.0/src/db.rs`, verified in the registry source):
 //! - `DatabaseManager::set_default_connection` replaces the application-wide default name
 //!   (`:314-317`); it does not touch `config().database.default`, which keeps the central name.
 //! - `default_connection_name` reads the `using_connection` task-local first (`:321-323`).
@@ -88,9 +88,9 @@ pub fn scoped_connection(manager: &DatabaseManager) -> laravel::Result<Connectio
 
 /// The application-wide default name, ignoring a surrounding `using_connection`. The framework
 /// exposes only `default_connection_name`, which reads the `using_connection` Tokio task-local
-/// first (`laravel-rust-database-0.4.0/src/db.rs:321-323`); the registry-only accessor is
+/// first (`laravel-rust-database-0.5.0/src/db.rs:321-323`); the registry-only accessor is
 /// `pub(crate)` (`:327`). On a plain OS thread no task-local is set, so `defaults::name` is `None`
-/// (`laravel-rust-core-0.4.0/src/db/defaults.rs:16-28`) and the call returns the registry's default.
+/// (`laravel-rust-core-0.5.0/src/db/defaults.rs:16-28`) and the call returns the registry's default.
 /// `DatabaseManager` is `Send + Sync` (container instances require it). A panicked thread yields an
 /// empty name, which is refused.
 fn application_default(manager: &DatabaseManager) -> String {

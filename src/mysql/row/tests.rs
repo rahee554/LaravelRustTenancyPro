@@ -1,4 +1,5 @@
 use super::*;
+use crate::database_mode::{DatabaseMode, DatabaseModePolicy, DefaultConnection};
 use crate::mysql::settings::{MysqlSettings, test_settings};
 
 fn settings() -> MysqlSettings {
@@ -16,6 +17,7 @@ fn row() -> TenantRow {
         username: None,
         password: None,
         user_host: None,
+        engine: None,
     }
 }
 
@@ -76,6 +78,69 @@ fn half_a_credential_pair_is_refused() {
     assert_eq!(r.database(&settings()), Err(RowError::Credentials));
 }
 
+/// Every engine a row can name, with and without a server and a login of its own.
+#[test]
+fn a_row_keeps_its_engine_and_never_borrows_the_mysql_server_for_another() {
+    use ConnectionEngine::{Postgres, Sqlite};
+
+    let stored = std::iter::once(None).chain(ConnectionEngine::ALL.iter().copied().map(Some));
+    for engine in stored {
+        for host in [None, Some("own-db")] {
+            for port in [None, Some(3306), Some(5432), Some(6000)] {
+                for login in [None, Some("own")] {
+                    let mut r = row();
+                    r.engine = engine.map(|e| e.as_str().to_owned());
+                    r.host = host.map(str::to_owned);
+                    r.port = port;
+                    r.username = login.map(str::to_owned);
+                    r.password = login.map(|_| "own-pw".to_owned());
+                    let read = r.database(&settings());
+                    let what = format!("{engine:?} {host:?} {port:?} {login:?}");
+                    match engine {
+                        Some(Postgres) if host.is_none() => {
+                            assert_eq!(read, Err(RowError::Host), "{what}");
+                        }
+                        Some(Postgres) if login.is_none() => {
+                            assert_eq!(read, Err(RowError::Credentials), "{what}");
+                        }
+                        _ => {
+                            let db = read.unwrap();
+                            assert_eq!(db.engine, engine, "{what}");
+                            if engine == Some(Sqlite) {
+                                let login = (db.username.as_str(), db.password.expose());
+                                assert_eq!((db.host.as_str(), login), ("", ("", "")));
+                                continue;
+                            }
+                            let default = if engine == Some(Postgres) { 5432 } else { 3306 };
+                            let port = port.map_or(default, |p| u16::try_from(p).unwrap());
+                            let host = host.unwrap_or("db.internal");
+                            assert_eq!(db.endpoint(), Ok((host, port)), "{what}");
+                            assert_eq!(db.username, login.unwrap_or("app"), "{what}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unknown_engine_is_refused_and_never_read_as_the_default() {
+    for bad in ["", " ", "MySQL", "postgres", "sqlite ", "oracle", "default"] {
+        let mut r = row();
+        r.engine = Some(bad.into());
+        assert_eq!(r.database(&settings()), Err(RowError::Engine), "{bad:?}");
+        assert_eq!(r.server(&settings()), Err(RowError::Engine), "{bad:?}");
+        assert!(r.placement(&settings()).is_err(), "{bad:?}");
+        assert_eq!(
+            r.into_tenant(&settings()).unwrap_err(),
+            RowError::Engine,
+            "{bad:?}"
+        );
+    }
+    assert!(!RowError::Engine.to_string().contains("oracle"));
+}
+
 /// Security review L5: a row naming the central database is never a tenant database, in any case.
 #[test]
 fn a_row_naming_the_central_database_is_refused() {
@@ -129,6 +194,46 @@ fn mode_rules_follow_adr_0006() {
         r.into_tenant(&settings()).unwrap_err(),
         RowError::DefaultModeNotServed
     );
+}
+
+/// Default mode loads only when the operator enabled it, and then without any database. The rules of
+/// ADR-0006 and the dedicated tenants stay as they are.
+#[test]
+fn an_enabled_default_mode_gives_a_shared_tenant() {
+    let shared = DefaultConnection::new("tenants").unwrap();
+    let on = settings().with_modes(
+        DatabaseModePolicy::with_default(shared),
+        DatabaseMode::Dedicated,
+    );
+    let mut r = row();
+    r.mode = Some("default".into());
+    r.database = None;
+    let t = r.clone().into_tenant(&on).unwrap();
+    assert_eq!(t.id.as_str(), "acme");
+    assert!(t.is_shared() && t.status.is_servable());
+    assert_eq!(DatabasePlacement::from(&t), DatabasePlacement::Default);
+    // Commands that need a database of the tenant's own still refuse it.
+    assert_eq!(r.database(&on), Err(RowError::DefaultModeNotServed));
+
+    let t = row().into_tenant(&on).unwrap();
+    assert_eq!(t.database.name.as_str(), "tenant_acme");
+    assert!(!t.is_shared());
+    // Never inferred: a lost column does not make a tenant shared, with the mode on or off.
+    for (mode, database) in [
+        (None, None),
+        (None, Some("tenant_acme")),
+        (Some("dedicated"), None),
+        (Some("default"), Some("tenant_acme")),
+        (Some("Default"), None),
+    ] {
+        let mut r = row();
+        r.mode = mode.map(str::to_owned);
+        r.database = database.map(str::to_owned);
+        for settings in [&on, &settings()] {
+            let refused = r.clone().into_tenant(settings).unwrap_err();
+            assert!(matches!(refused, RowError::Mode(_)), "{mode:?} {refused:?}");
+        }
+    }
 }
 
 #[test]

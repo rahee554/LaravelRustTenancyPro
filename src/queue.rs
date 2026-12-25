@@ -10,8 +10,28 @@
 //! the worker wiring: it reads the hidden context marker the dispatch copied into the payload,
 //! restores the tenant through a [`TenantJobRuntime`] service and runs the job on the tenant's
 //! connection. Optionally dispatch with `queue::dispatch(job).on_queue(tenant_queue_name(&scope))`
-//! (`laravel-rust-queue-0.4.0/src/queue/dispatch.rs:85`); `TenantJob` then also checks that the
+//! (`laravel-rust-queue-0.5.0/src/queue/dispatch.rs:89`); `TenantJob` then also checks that the
 //! queue and the marker name the same tenant.
+//!
+//! # Unique and debounced tenant jobs
+//!
+//! The framework keys a unique lock by job name and `unique_id` only
+//! (`laravel-rust-queue-0.5.0/src/queue/payload.rs:30-32`), and a debounce record by job name and
+//! `debounce_id` only (`debounce.rs:16-22`), both in the default cache store with no tenant. Both
+//! ids are empty by default. One tenant's dispatch then suppresses another's: a unique job is
+//! skipped (the dispatch returns `None`), and an earlier debounced job is deleted unrun. The crate
+//! cannot change the key for a job, so every tenant job that sets `unique`, `unique_for` or
+//! `debounce_for` must build that id with `tenant_unique_id` (feature `laravel`):
+//!
+//! ```ignore
+//! #[job(unique_for = 1.hours())]
+//! impl RebuildReport {
+//!     fn unique_id(&self) -> String {
+//!         tenant_unique_id(&self.report_id.to_string())
+//!     }
+//!     // `handle` and the `TenantJob` middleware as for any tenant job.
+//! }
+//! ```
 
 #[cfg(feature = "laravel")]
 mod dispatch;
@@ -20,11 +40,13 @@ mod tenant_job;
 mod worker;
 
 #[cfg(feature = "laravel")]
-pub use dispatch::stamp_dispatch;
+pub use dispatch::{stamp_dispatch, tenant_unique_id};
 pub use tenant_job::{JobPolicy, JobRefusal, RefusalAction, TenantStamp, run_in_tenant};
 // Crate-private: a caller outside the crate reaches a context only through `run_in_tenant` or the
 // framework request path, so it cannot pass an arbitrary loader to mint one without a job body.
 pub(crate) use tenant_job::restore_tenant;
+#[cfg(feature = "laravel")]
+pub(crate) use worker::Denied;
 #[cfg(feature = "laravel")]
 pub use worker::{TENANT_MARKER, TenantJob, TenantJobRuntime, TenantLoader};
 

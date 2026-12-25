@@ -37,7 +37,8 @@ pub struct FakeAdmin {
     pub provisioning_ids: Mutex<Vec<String>>,
     /// The named step fails (once), after doing its side effect where it has one. Names:
     /// `reserve`, `database_exists`, `create_database`, `migrate`, `finish`, `drop_database`,
-    /// `release`; `create_database_early` fails the create before it makes anything.
+    /// `release`, `provisioning`; `create_database_early` fails the create before it makes
+    /// anything, and `finish_reply` fails after the marker is cleared.
     pub fail_at: Mutex<Vec<String>>,
     /// The next drop removes the database, then fails before the record step (once).
     pub fail_drop_between_steps: AtomicBool,
@@ -122,6 +123,7 @@ impl TenantAdmin for FakeAdmin {
 
     fn provisioning<'a>(&'a self, id: &'a TenantId) -> BoxFuture<'a, Result<bool, BackendError>> {
         Box::pin(async move {
+            self.trip("provisioning")?;
             Ok(self
                 .provisioning_ids
                 .lock()
@@ -164,6 +166,19 @@ impl TenantAdmin for FakeAdmin {
         })
     }
 
+    fn adopt_database<'a>(
+        &'a self,
+        tenant: &'a NewTenant,
+    ) -> BoxFuture<'a, Result<(), BackendError>> {
+        Box::pin(async move {
+            self.trip("adopt_database")?;
+            let made = format!("{}:{}", tenant.id, tenant.database.as_str());
+            self.owned.lock().unwrap().push(made);
+            self.note(format!("adopt-db:{}", tenant.database.as_str()));
+            Ok(())
+        })
+    }
+
     fn migrate_database<'a>(
         &'a self,
         tenant: &'a NewTenant,
@@ -189,7 +204,7 @@ impl TenantAdmin for FakeAdmin {
                 .unwrap()
                 .retain(|p| p != id.as_str());
             self.note(format!("finish:{id}"));
-            Ok(())
+            self.trip("finish_reply")
         })
     }
 
@@ -228,7 +243,7 @@ impl TenantAdmin for FakeAdmin {
         &'a self,
         id: &'a TenantId,
         database: &'a DatabaseName,
-    ) -> BoxFuture<'a, Result<(), BackendError>> {
+    ) -> BoxFuture<'a, Result<bool, BackendError>> {
         Box::pin(async move {
             self.dropped
                 .lock()
@@ -254,14 +269,19 @@ impl TenantAdmin for FakeAdmin {
                 ));
             }
             // Step 2: the record, only after the database step.
-            self.tenants.lock().unwrap().retain(|t| &t.id != id);
+            let removed = {
+                let mut tenants = self.tenants.lock().unwrap();
+                let before = tenants.len();
+                tenants.retain(|t| &t.id != id);
+                tenants.len() != before
+            };
             self.provisioning_ids
                 .lock()
                 .unwrap()
                 .retain(|p| p != id.as_str());
             self.forget_owned(id);
             self.steps.lock().unwrap().push(format!("drop-record:{id}"));
-            Ok(())
+            Ok(removed)
         })
     }
 }

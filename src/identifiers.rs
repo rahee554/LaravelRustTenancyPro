@@ -28,6 +28,7 @@ pub const RESERVED_SCHEMAS: [&str; 4] =
 /// Why an identifier was refused. The message never repeats the rejected text, so an attacker
 /// controlled value cannot inject lines or terminal escapes into a log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IdentifierError {
     /// The identifier is empty.
     Empty,

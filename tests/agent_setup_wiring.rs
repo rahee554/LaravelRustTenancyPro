@@ -1,8 +1,13 @@
 //! Compile check for docs/AGENT-SETUP.md step 6: the code below is that snippet, except that the
 //! two migration folders point at a folder this crate has. Keep the two in step. The tests below boot
 //! that wiring offline; `main` is kept only so the documented `src/main.rs` is compile checked.
+//! `agent_setup_wiring/live.rs` runs the documented commands on a live server (`#[ignore]`d).
 #![cfg(feature = "mysql")]
 #![allow(dead_code)]
+#[path = "agent_setup_wiring/live.rs"]
+mod live;
+
+use laravel_rust_tenancy_pro::{RequestParts, ResolveError};
 mod tenancy {
     // src/tenancy.rs
     use std::error::Error;
@@ -13,7 +18,7 @@ mod tenancy {
     use laravel_rust_tenancy_pro::config::TenancyConfig;
     use laravel_rust_tenancy_pro::middleware::InitializeTenancy;
     use laravel_rust_tenancy_pro::mysql::{MysqlSettings, MysqlTenancy, ServerDefaults};
-    use laravel_rust_tenancy_pro::resolver::build;
+    use laravel_rust_tenancy_pro::resolver::{TenantResolver, build_with};
     use laravel_rust_tenancy_pro::routes::{central_only, tenant_only};
     use laravel_rust_tenancy_pro::seeding::ModuleSeeders;
     use laravel_rust_tenancy_pro::{
@@ -21,7 +26,7 @@ mod tenancy {
         Secret, TenancyServiceProvider, TenantConnection,
     };
 
-    laravel::db::migrations!(pub fn core_migrations = "tests/fixtures/tenant_migrations");
+    laravel::db::migrations!(pub fn core_migrations = "tests/fixtures/setup_core_migrations");
     laravel::db::migrations!(pub fn inventory_migrations = "tests/fixtures/inventory_migrations");
 
     const TENANT_HEADER: &str = "X-Tenant";
@@ -60,31 +65,52 @@ mod tenancy {
                         .ok_or("TENANT_DB_PASSWORD is not set")?,
                 ),
             };
+            let central_domains: Vec<String> =
+                env.get::<String>("CENTRAL_DOMAIN").into_iter().collect();
             let settings = MysqlSettings::new(
                 central_connection,
                 central_database,
                 server,
                 ConnectionSettings::from_config(&config),
-            )?;
+            )?
+            // `tenant:create` refuses these as a tenant's domain.
+            .with_central_domains(CentralDomains::parse(&central_domains)?);
 
             let catalog = ModuleCatalog::new([ModuleSpec::new("inventory")?])?;
             let modules = ModuleMigrations::new()
                 .register(CORE, core_migrations)
                 .register("inventory", inventory_migrations);
 
+            let mut tenancy = TenantConnection::from_config(&config)?;
+            // MariaDB needs its own SQL: without this, sessions and upserts fail there.
+            if env
+                .get::<String>("DATABASE_URL")
+                .is_some_and(|url| url.starts_with("mariadb://"))
+            {
+                tenancy = tenancy.with_mariadb();
+            }
+
             Ok(Self {
                 stack: MysqlTenancy::new(settings, catalog, modules, ModuleSeeders::new()),
-                tenancy: TenantConnection::from_config(&config)?,
+                tenancy,
                 config,
-                central_domains: env.get::<String>("CENTRAL_DOMAIN").into_iter().collect(),
+                central_domains,
             })
         }
 
-        /// The provider with HTTP tenancy. The resolver comes from `TENANCY_PRO_RESOLVER`.
-        pub fn provider(&self) -> TenancyServiceProvider {
+        /// The resolver named by `TENANCY_PRO_RESOLVER`, with its base domains and reserved names.
+        pub fn resolver(&self) -> Box<dyn TenantResolver> {
             let kind = self.config.resolver_kind().expect("checked in from_env");
+            let mut options = self.config.resolver_options().expect("checked in from_env");
+            // `subdomain` then never reads a central host such as `central.example.com` as a tenant.
+            options.central_domains = Self::central(&self.central_domains);
+            build_with(kind, TENANT_HEADER, &[], &options)
+        }
+
+        /// The provider with HTTP tenancy.
+        pub fn provider(&self) -> TenancyServiceProvider {
             let resolver = InitializeTenancy::from_config(
-                build(kind, TENANT_HEADER),
+                self.resolver(),
                 self.stack.backend(),
                 self.stack.loader(),
                 TENANT_HEADER,
@@ -182,6 +208,28 @@ async fn the_documented_wiring_boots_without_a_database() {
         .map_err(|err| format!("{err:?}"))
         .expect("the application is created");
     app.boot().await.expect("the application boots");
+}
+
+#[test]
+fn the_documented_wiring_applies_the_reserved_names_setting() {
+    let env: Env = ENV
+        .into_iter()
+        .chain([
+            ("TENANCY_PRO_RESOLVER", "path"),
+            ("TENANCY_PRO_RESERVED_NAMES", "billing"),
+        ])
+        .collect();
+    let resolver = tenancy::Wiring::from_env(&env)
+        .expect("complete settings are accepted")
+        .resolver();
+    let at = |path: &str| {
+        resolver.resolve(&RequestParts {
+            path: path.to_owned(),
+            ..RequestParts::default()
+        })
+    };
+    assert_eq!(at("/billing/orders"), Err(ResolveError::Reserved));
+    assert!(matches!(at("/acme/orders"), Ok(Some(_))));
 }
 
 #[test]

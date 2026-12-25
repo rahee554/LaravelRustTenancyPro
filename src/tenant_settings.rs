@@ -10,11 +10,14 @@
 //! **Every operation takes a [`TenantScope`]**, which only a resolved, servable tenant can produce,
 //! on the store and on the backend alike. There is no central variant and no bare tenant-id
 //! variant, so central code can't read or write a tenant's settings by name without entering that
-//! tenant first. A missing tenant is an error ([`ScopeError::Missing`]), never a fallback to the
-//! central database.
+//! tenant first. A missing tenant is an error
+//! ([`ScopeError::Missing`](crate::scope::ScopeError::Missing)), never a fallback to the central
+//! database.
 //!
-//! Values are stored as plain strings. The caller serialises anything richer. Settings are not a
-//! place for credentials: a credential belongs in a [`Secret`](crate::Secret) on its own record.
+//! Values are stored as strings. The caller serialises anything richer. A credential, such as a
+//! tenant's own mail password, goes through [`set_secret`](TenantSettings::set_secret): it is
+//! encrypted at rest and read back as a [`Secret`](crate::Secret). [`set`](TenantSettings::set)
+//! stores plain text.
 //!
 //! ```no_run
 //! use laravel_rust_tenancy_pro::scope::TenantScope;
@@ -35,11 +38,15 @@ use std::future::Future;
 use std::str::FromStr;
 
 use crate::backend::BackendError;
-use crate::scope::{ScopeError, TenantScope};
+use crate::scope::TenantScope;
 
+mod error;
+mod secrets;
 #[cfg(feature = "laravel")]
 mod store;
 mod validate;
+pub use error::SettingsError;
+pub use secrets::{SECRET_PREFIX, SettingsCipher};
 #[cfg(feature = "laravel")]
 pub use store::CentralSettingsStore;
 use validate::{check_address, check_header_text, check_name, check_value_length};
@@ -57,59 +64,6 @@ pub const MAX_NAME_LENGTH: usize = 191;
 pub const MAX_VALUE_LENGTH: usize = 60_000;
 /// The longest a header-bound value (app name, sender name) may be, in bytes.
 pub const MAX_HEADER_TEXT_LENGTH: usize = 320;
-
-/// Why a settings operation failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SettingsError {
-    /// The name or value is not allowed. `reason` never contains the value itself.
-    InvalidSetting {
-        /// The setting's name, cut to [`MAX_NAME_LENGTH`] bytes.
-        name: String,
-        /// Why it was refused.
-        reason: &'static str,
-    },
-    /// No tenant scope (or an unservable tenant). Returned by the scope, never bypassed.
-    Scope(ScopeError),
-    /// The backend failed. Its message never carries a credential.
-    Backend(BackendError),
-    /// The stored value could not be parsed as the requested type. The value is never included.
-    Decode {
-        /// The setting's name.
-        name: String,
-    },
-}
-
-impl fmt::Display for SettingsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidSetting { name, reason } => {
-                write!(f, "invalid tenant setting `{name}`: {reason}")
-            }
-            Self::Scope(err) => write!(f, "{err}"),
-            Self::Backend(err) => write!(f, "tenant settings backend failed: {err}"),
-            Self::Decode { name } => {
-                write!(
-                    f,
-                    "tenant setting `{name}` could not be decoded as the requested type"
-                )
-            }
-        }
-    }
-}
-
-impl std::error::Error for SettingsError {}
-
-impl From<ScopeError> for SettingsError {
-    fn from(err: ScopeError) -> Self {
-        Self::Scope(err)
-    }
-}
-
-impl From<BackendError> for SettingsError {
-    fn from(err: BackendError) -> Self {
-        Self::Backend(err)
-    }
-}
 
 /// The storage behind the store. Every method takes the [`TenantScope`] itself, not a bare tenant
 /// id, so a backend can only be asked about a tenant that was resolved and is servable, and never
@@ -173,14 +127,20 @@ impl<'a, B: SettingsBackend> TenantSettings<'a, B> {
     ///
     /// # Errors
     ///
-    /// [`SettingsError::InvalidSetting`] for a bad name, or the backend's error.
+    /// [`SettingsError::InvalidSetting`] for a bad name, [`SettingsError::Encrypted`] for a
+    /// secret (its stored text is never returned), or the backend's error.
     pub async fn get(
         &self,
         scope: &TenantScope,
         name: &str,
     ) -> Result<Option<String>, SettingsError> {
         check_name(name)?;
-        Ok(self.backend.get(scope, name).await?)
+        match self.backend.get(scope, name).await? {
+            Some(value) if value.starts_with(SECRET_PREFIX) => Err(SettingsError::Encrypted {
+                name: name.to_owned(),
+            }),
+            value => Ok(value),
+        }
     }
 
     /// The scope's setting `name`, or `default` when it has none.
@@ -205,7 +165,7 @@ impl<'a, B: SettingsBackend> TenantSettings<'a, B> {
     /// # Errors
     ///
     /// [`SettingsError::InvalidSetting`] for a bad name, or a value longer than
-    /// [`MAX_VALUE_LENGTH`] bytes, and the backend's error.
+    /// [`MAX_VALUE_LENGTH`] bytes or starting with [`SECRET_PREFIX`], and the backend's error.
     pub async fn set(
         &self,
         scope: &TenantScope,
@@ -214,6 +174,12 @@ impl<'a, B: SettingsBackend> TenantSettings<'a, B> {
     ) -> Result<(), SettingsError> {
         check_name(name)?;
         check_value_length(name, value)?;
+        if value.starts_with(SECRET_PREFIX) {
+            return Err(validate::invalid(
+                name,
+                "a plain value can't start with `enc:v1:`, which marks a secret",
+            ));
+        }
         Ok(self.backend.put(scope, name, value).await?)
     }
 

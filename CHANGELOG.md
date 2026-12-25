@@ -1,133 +1,95 @@
 # Changelog
 
-All notable changes to TenancyPro (`laravel-rust-tenancy-pro`) are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to follow [Semantic Versioning](https://semver.org/) once it is released.
+All notable changes to `laravel-rust-tenancy-pro` are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-First development series, working towards 0.1.0 (`Cargo.toml` already declares `version = "0.1.0"`). Nothing has been published to crates.io yet. Each entry names its module and test file; paths were checked to exist on 2026-12-21.
+## [0.1.0-beta.1] - 2026-12-25
 
-### Changed
-- **Breaking:** `TenancyConfig::db_prefix` and `TENANCY_PRO_DB_PREFIX` are removed; no code applied the prefix to a name.
-- **Breaking:** `tenant:restore` guards the tenant it overwrites. It now needs `--confirm=<id>` (exact, checked before any file or database access) and a registered `TenantAdmin` (without one the command fails closed). The tenant record must exist, must not be the central database (compared without case) and must name the same database as its `TenantConnections` entry; a lookup error refuses. An active tenant is refused unless `--live` is given: suspend it, wait for `TENANCY_PRO_CACHE_TTL`, then restore. A pre-restore backup (`<id>-<time>.sql`, routines per `TENANCY_PRO_BACKUP_ROUTINES`) is written after the dump was scanned and accepted and before the client runs; a backup failure stops the restore, an existing name is never overwritten, and `--no-backup` is refused with `--live`. The status is read again after the backup. `restore_tenant` now takes `&dyn TenantAdmin` and a `RestoreRequest` (new, with `PreRestoreBackup`) instead of `id, file, force`; `RestoreReport` gains `pre_restore_backup` and `live`; `BackupError` gains `ConfirmationRequired`, `TenantActive`, `CentralDatabase`, `TargetMismatch`, `PreRestoreBackupFailed` and `LiveNeedsBackup` (breaking for exhaustive matches). Code: `src/ops/restore.rs`, `src/ops/restore/guard.rs`, `src/ops/backup/error.rs`, `src/commands/backup.rs`; tests: `tests/backup_restore_guard.rs`, `tests/backup_restore_preback.rs`, `tests/backup_console.rs`, unit tests in `src/ops/restore/guard.rs` and `src/commands/backup.rs`.
-- `tenant:restore --force` now skips only the header comparison; it no longer skips the other restore guards (confirmation, active-tenant check, pre-restore backup, routine scan).
-- Tenant mail jobs follow the same retry rule: a failed central lookup (`JobRefusal::is_retryable`) releases the mail job with a jittered delay within its `tries = 5`, on `sync` it fails, and unknown or suspended tenants still fail or are discarded as before. Code: `src/mail/queue_job/release.rs`; tests through `queue:work`: `src/mail/queue_job/retry_tests.rs`.
-- Tenant job retries (readiness audit, queue gaps). `TenantJob` now waits in process for up to 2 seconds (jittered, doubling polls) when the pool budget is full, so a short burst costs no try, and only then releases the job. A failed tenant lookup (`JobRefusal::LookupFailed`, e.g. a short central database outage) now releases the job instead of failing it for good; new `JobRefusal::is_retryable` (only `LookupFailed`; `action()` still says `Fail` for `run_in_tenant` callers). Releases wait 2.5-5 s after the first attempt, doubling per attempt up to 30-60 s (equal jitter, was a fixed 5 s), and are logged at warn (`tenancy_pro::queue`). The framework counts each release as an attempt and defaults to one try (`laravel-rust-queue-0.4.0/src/queue/worker.rs:22`, `:446`), so tenant jobs need `#[job(tries = 5)]` or more, or a `retry_for`; documented in the guide. On `sync`, both still fail at once. Code: `src/queue/worker.rs`, `src/queue/worker/retry.rs`, `src/queue/tenant_job.rs`; tests through the real `queue:work` on an in-memory driver: `src/queue/worker/retry_tests.rs`, plus `src/queue/worker/retry.rs` and `src/queue/tests.rs`.
-- A failed tenant lookup (central database or loader down) is now a 503 with `Cache-Control: no-store` and `Retry-After`, logged once at warn with fixed text (no tenant id, host or error), instead of a 404 a CDN could cache for every tenant. Unknown, not servable and refused stay the canonical 404; nothing falls back to the central database. Code: `src/middleware/unavailable.rs`; tests: `src/middleware/resolution/refusal_tests.rs`.
-- `tenant:seed`: two overlapping runs for one tenant in a process share the private `seed:tenant:<id>` registration, reference-counted per name; it is removed only when the last run finishes (`src/commands/tenant_seed.rs`; test `two_concurrent_guards_remove_the_registration_only_when_the_last_drops` in `src/commands/tenant_seed/engine_tests.rs`).
-- Comments of `TenantEngine::serves`, `src/middleware/engine/matching.rs` and `ConnectionSettings` now state the compared fields accurately (all but `max_connections`, `acquire_timeout`, `idle_timeout`) and cite `laravel-rust-core-0.4.0`.
-- `tenant:migrate --dry-run` already lists pending migrations without running them (`dry_run_through_the_console_leaves_the_row_count_unchanged`); the ignored live-MySQL stub in `src/commands.rs` stays, as it needs a live database.
-- A full pool budget is answered with a 503 response (fixed body, JSON when the client prefers it) logged at warn, no longer an error the framework logs at error for every request; the status and message are unchanged, and other 500 failures stay errors. Adds the `tracing` crate (already in the lock file) behind the `laravel` feature. Tests: `src/middleware/layer/tests/busy.rs`.
-- PostgreSQL role hardening follow-ups (PG-LIVE-001): the connect-grant `DO` block names `pg_catalog.format` and `pg_catalog.pg_roles`; a failed role rollback now reports why it failed; ADR-0010 and the guide document the PostgreSQL 14 `public` schema `CREATE` hijack (`postgres`, `template1`, central database) and `PUBLIC`'s `EXECUTE` on functions. Tests: `src/postgres/tests.rs`.
-- `TenantEngine::serves` now compares every non-pool field of a reused registration (TLS, charset, statement cache, journal mode, synchronous, foreign keys, busy timeout, shared cache, time precision, sticky, max lifetime); `tenant:seed` removes its private registration through a drop guard, also if a seeder panics.
+First public beta. The API may still change before 0.1.0. Use it for trials and staging, not yet for production data without a tested backup and restore plan.
 
-- Central migrations (`tenants`, `domains`, `tenant_seed_ledger`, `tenant_modules`) are built with the framework schema builder instead of MySQL-only `CREATE TABLE` text, so `refresh_database` works on a SQLite central connection. MySQL keeps the `enum` status, the `inactive` default, the foreign keys and the utf8mb4 character set; the builder maps `TIMESTAMP` columns to `datetime`. SQLite gets a `varchar` with a check. Render tests for both dialects: `src/migrations/render.rs`, `src/database/migrations/`.
-- One database engine per process for every tenant connection path (ADR-0009 amendment, security review of SQLite tenants): `TenantEngine` (`src/middleware/engine.rs`) is used by `TenantConnection` (`with_engine`, `engine()`, `settings()`), `TenantJobRuntime::with_engine` and `tenant:seed`, so a SQLite tenant's jobs and seeders no longer open MySQL with the tenant row's host. `tenant:seed` now needs a `TenantEngine` in the container (`TenancyServiceProvider::with_http` registers the HTTP layer's; otherwise `app.instance(TenantEngine::MySql)`) and fails closed without one; it reuses an existing `tenant:<id>` registration only when it is that tenant's database on the same engine. The pool budget records each pool's `ConnectionEngine` (new `ConnectionSink::engine`, MySQL by default) and refuses another engine with the new `PoolError::EngineMismatch` (HTTP 500, fixed text). Breaking for code that matches `PoolError` exhaustively. Tests: `src/middleware/engine/tests.rs`, `src/pool/engine_tests.rs`, `src/queue/worker/sqlite_tests.rs`, `src/commands/tenant_seed/engine_tests.rs`.
-- Security re-review of the engine fix (ADR-0009, "Re-review fixes"). `TenantJobRuntime::new` no longer defaults to MySQL: without `with_engine` a job uses the container's `TenantEngine`, and fails closed ("the tenant database engine is not registered") when there is none; a runtime engine that differs from the container's refuses every job ("tenant connection belongs to another database engine"). `TenantJobRuntime::engine()` now returns `Option<&TenantEngine>`. Breaking for a MySQL worker with neither: add `.with_engine(TenantEngine::MySql)`. New defaulted `ConnectionSink::directory`: the pool budget records each SQLite pool's canonical directory and refuses another directory with `PoolError::EngineMismatch`. `TenantEngine::serves` now compares the whole target (MySQL host, port, socket, user, password, database; SQLite file, `create_if_missing` and `read_only` off) and refuses any `write`/`read` endpoint, `init_sql` or password provider (`src/middleware/engine/matching.rs`); new `TenantEngine::directory` and `same_as`. `tenant:seed` registers a private `seed:tenant:<id>` connection (`SeedTarget::on_private_connection`) instead of the pool budget's `tenant:<id>`. Documented that `MysqlBackend` tenant migrations ignore `TenantEngine` (`src/mysql/targets.rs:81-84`). Tests: `src/queue/worker/engine_tests.rs`, `src/queue/worker/sqlite_tests.rs`, `src/pool/engine_tests.rs`, `src/middleware/engine/tests.rs`, `src/commands/tenant_seed/engine_tests.rs`, `src/commands/tenant_seed/tests.rs`.
-- Backup and restore leave out stored routines, triggers and events by default (owner decision Q-0008, 1A). `tenant:backup` passes `--skip-routines --skip-triggers --skip-events` unless `TENANCY_PRO_BACKUP_ROUTINES=true` (new `BackupSettings::routines`). `tenant:restore` refuses a dump with `DELIMITER ;;` or a `CREATE`/`DROP` of a trigger, procedure, function or event unless `--allow-routines` is given; `--force` does not imply it. New `scan_text_with` and `scan_dump_with`; `RestoreReport::routines`. Tests: `src/ops/restore/tests/regressions.rs`, `src/ops/restore/tests/mysqldump.rs`, `src/ops/backup/tests/argv.rs`, `tests/backup_restore_refusals.rs`.
-- The restore scanner refuses every `$` outside a string, comment or backtick name: newer Oracle `mysql` clients open a dollar-quoted string there (`src/ops/restore/lex.rs`, test `a_dollar_outside_strings_comments_and_backticks_is_refused`).
-- The restore scanner now ends a statement exactly where the `mysql` client does (BACKUP-001, review rounds 7 to 9), and `tenant:restore` runs the client with `--binary-mode`, which turns its commands off. Refused outside a routine: `/* */` and `#` comments, a `--` comment that is not on its own line between statements, a line break in a string or name. Refused everywhere: `--` without a space after it, a byte above 0x7F outside strings, quoted names and comments, a comment mark inside a comment, `DELIMITER` anywhere but on its own line after a statement, a version comment number that servers read differently, `CREATE TABLE` with `SELECT`, `CONNECTION`, `DATA DIRECTORY` or a remote engine, and routine text that changes `sql_mode` or the character set. A name behind a `/*!NNNNN */` comment is read for every server version. An edited dump may be refused now. Tests in `src/ops/restore/tests/`: `client.rs` compares the scanner with a port of the client's line parser on 200,000 generated texts, byte for byte what the server would get; `strict.rs`, `delimiter.rs`, `version_comment.rs`, `row_alias.rs`.
-- `PgRoleSettings::with_schema` now refuses `information_schema` and any `pg_`-prefixed name (new `PgIdentifierError::ReservedSchema`, `validate_pg_schema`). `IssueRequest` is no longer `Clone`, so one approval cannot issue several tokens. `ModuleAssignments::enable` docs state that the caller must run `seeding::on_modules_enabled`.
+Install with the exact version. Cargo does not pick a pre-release for `"0.1"`:
+
+```toml
+[dependencies]
+laravel-rust-tenancy-pro = "0.1.0-beta.1"
+```
+
+Requires Rust 1.99 or newer (edition 2024) and `laravel-rust` 0.5.0.
 
 ### Added
 
-- `mysql::MysqlTenancy`: builds every MySQL port and registers them in one call (`register`).
-- `tenant:module:enable` and `tenant:module:disable`, over the new `commands::TenantModuleStore` port (implemented by `MysqlBackend`). Unit tested with an in-memory store; not run against a MySQL server.
-- `tenant:activate` (`src/commands/tenant_status.rs`).
-- `TenancyConfig::resolver` (`TENANCY_PRO_RESOLVER`, default `domain`) and `resolver_kind()`; an unknown name stops boot.
+**Isolation and tenant identity**
 
-**Maintenance mode**
-- Maintenance for one tenant, every tenant or the central application, separate from `TenantStatus` (an active tenant stays active). `MaintenanceScope` (`Tenant`, `AllTenants`, `Central`), `MaintenanceState` (message, `Retry-After`, start time; message checked: at most 500 characters, not blank, no control characters), `MaintenanceStore` port with `SqlMaintenanceStore` (feature `laravel`, central `tenancy_maintenance` table, now created by the `create_tenants_table` migration) and `MemoryMaintenanceStore`, and `MaintenanceCache` (one snapshot per 30 s TTL, single-flight loads, `invalidate()`, the registry's epoch rule). `InitializeTenancy::with_maintenance` answers a resolved tenant in maintenance with a 503 (`no-store`, `Retry-After`, the message or a fixed default) before the pool is touched; unknown and suspended tenants keep the 404; an unreadable table is the lookup-failure 503 (fail closed). `CentralMaintenance` middleware and `MaintenanceCache::is_central_in_maintenance` (fails closed to `true`) for the landlord app. Command `tenant:maintenance on|off|status` with `<id>`, `--all` or `--central`; `on` needs `--confirm=<id>|all|central` (exact, checked before any I/O) and an existing tenant (`TenantAdmin::find`). Sends `TenantMaintenanceStarted`/`TenantMaintenanceEnded` for a tenant scope on real changes only; `--all` and `--central` send none. Code: `src/maintenance.rs`, `src/maintenance/`, `src/middleware/maintenance.rs`, `src/ops/maintenance.rs`, `src/commands/tenant_maintenance.rs`; tests: `src/maintenance/tests.rs`, `src/middleware/resolution/maintenance_tests.rs`, `src/ops/maintenance/tests.rs`, `src/commands/tenant_maintenance/tests.rs` (SQLite central table), render test in `src/database/migrations/2026_01_01_000001_create_tenants_table.rs`.
+- Database per tenant. Each tenant's queries run on its own connection, in the framework's scoped default connection. The central database is never used for tenant work.
+- Tenant resolvers: `domain`, `subdomain`, `path`, `header`, `query` and `origin`, chosen with `TENANCY_PRO_RESOLVER`. The `subdomain` resolver takes base domains from `TENANCY_PRO_BASE_DOMAINS`. Reserved names (`TENANCY_PRO_RESERVED_NAMES`) cannot become tenants under `subdomain` or `path`.
+- Fail closed: a request with no valid tenant gets no data. The central fallback is off, and strict mode refuses it.
+- Secrets are a `Secret` type and print as `[redacted]` in `Debug`, `Display` and logs.
+- `queue::tenant_unique_id` makes a unique job id per tenant, so one tenant's unique job does not block another tenant's job.
+- Mail queued for a tenant carries that tenant with the message. It does not use the caller's context.
 
-**Central console**
-- Package-owned central console, registered by `TenancyConsoleProvider`. Off by default; it runs only when enabled and `APP_ENV` is `local` or `testing`, and it accepts requests only from a loopback address (loopback guard). The guard also requires a same-origin fetch (`Sec-Fetch-Site` absent, `none` or `same-origin`), no proxy forwarding header, and the configured host.
+**Database engines**
 
-**Core**
-- Tenant domain normalization and exact central-domain check: `src/domain/`, tests `src/domain/tests.rs`, `tests/prop_host.rs`.
-- Tenant identity and status: `src/tenant.rs`; `Secret` redaction (passwords print as `[redacted]`): `src/secret.rs`.
-- Registry with bounded, time-limited cache, negative cache and epoch-guarded invalidation: `src/registry.rs`, tests `src/registry/tests.rs`.
-- `TenantScope`, required by tenant-owned repositories so isolation fails closed by construction: `src/scope.rs`, tests `src/scope/tests.rs`, compile-fail cases `tests/ui/`, `tests/scope_compile.rs`.
-- `TENANCY_PRO_*` configuration validated at boot: `src/config.rs`.
-- Typed per-tenant settings (`get_as`, `get_as_or`, `set_as`; `SettingsError::Decode` never shows the stored value): `src/tenant_settings.rs`, tests `src/tenant_settings/tests.rs`.
-- Lifecycle events on `create_tenant`, `drop_tenant` and `purge`: `src/lifecycle.rs`.
+- MySQL and MariaDB (feature `mysql`). Tenant creation, migrations, seeders, pools and the activate, suspend and module commands were run live on MariaDB 10.4 and MySQL 8.4.
+- SQLite (feature `sqlite`): one file per tenant. Each tenant's connection points at its own file.
+- PostgreSQL (feature `postgres`): one role per tenant, with its own database. The live isolation test passed on PostgreSQL 17 and, earlier, on 16.
+- Per-tenant database users for MySQL and MariaDB (opt-in).
 
-**Database and drivers**
-- Central schema as framework migrations: `src/database/migrations/`; modules, route visibility and seeders: `src/modules.rs`, `src/assignments.rs`, `src/seeding.rs`.
-- Per-tenant connection routing with a bounded pool budget (idle and LRU eviction; leased pools never evicted): `src/pool/`, tests `src/pool/tests.rs`, `src/pool/concurrency_tests.rs`.
-- Database mode, central by default with an optional dedicated database per tenant: `src/database_mode.rs`, tests `tests/database_mode.rs`.
-- Per-tenant MySQL users (ADR-0005; host defaults to `localhost`): `src/mysql/user.rs`, `src/mysql/account.rs`, tests `src/mysql/user/tests.rs`, `tests/tenant_user.rs`. The live `mysql_integration` and `concurrency` tests passed against a MariaDB test database; the `tenant_user` canary passed once on MySQL 8.4 on 2026-12-21, before the MariaDB refusal was added, and has not been re-run on MySQL 8 since; on MariaDB it is refused by design.
-- SEC-M2 account host: stored in `tenants.db_user_host`; `tenant:drop` drops exactly that `user@host` and refuses an invalid stored host before any `DROP`; `tenant:create` refuses when `u_<db>` exists at any host: `src/mysql/admin/remove.rs`, tests `src/mysql/admin/remove/account_tests.rs`.
-- Postgres role per tenant (ADR-0010, feature `postgres`, opt in): deterministic `tr_<db>` login role (63-byte limit, hashed when longer), `CONNECT` plus `SELECT/INSERT/UPDATE/DELETE` and sequence use in one schema, no `TEMPORARY`, `CREATE` or grant option; password generated in Rust, server receives only the SCRAM-SHA-256 verifier, returned once as a `Secret`; failure after `CREATE ROLE` revokes and drops; `drop_tenant_role` refuses a non-generated stored name. Modules `src/postgres/role*.rs`, `src/postgres/scram.rs`, tests `src/postgres/tests_roles.rs`, `src/postgres/tests_roles_drop.rs`. New optional dependencies `hmac`, `sha2`, `base64` (already in `Cargo.lock`).
-- SQLite tenant connections (ADR-0009): `src/sqlite/`, tests `src/sqlite/tests.rs`, `tests/sqlite_isolation.rs`. Windows device names (CON, nul, COM1) are refused as file names.
+**Tenant lifecycle and commands**
 
-**Request path**
-- Resolvers by domain, path segment or header with a header trust policy: `src/resolver.rs`, tests `tests/resolver_headers.rs`.
-- Resolver query-string and origin strategies: `src/resolver/query.rs`, `src/resolver/origin.rs`, tests `tests/resolver_query.rs`, `tests/resolver_origin.rs`.
-- Request cache for resolved tenants: `src/middleware/resolution.rs`, tests `src/middleware/resolution/cache_tests.rs`.
-- Tenant-only, central-only and universal route groups: `src/routes/groups.rs`; per-tenant homepage: `src/site.rs`, tests `tests/site_http.rs`, `tests/site_isolation.rs`.
+- `tenancy:install` sets up a new application (see [docs/INSTALLATION.md](docs/INSTALLATION.md)).
+- `tenant:create`, `tenant:list`, `tenant:show`, `tenant:drop`, `tenant:activate`, `tenant:suspend`.
+- `tenant:migrate`, `tenant:migrate-status`, `tenant:seed`, `tenancy:check`.
+- Modules: `tenant:module:enable` and `tenant:module:disable`. A module can require another one. Disabling keeps the data.
+- Deletion after a grace period: `tenant:schedule-drop` and `tenant:purge-due`. Purge makes a backup first unless `--no-backup` is given.
+- `tenant:backup` and `tenant:restore`. Run live on MySQL 8.4 and MariaDB 10.4. SQLite is tested on real files. PostgreSQL is newer and less tested.
+- `tenant:migrate-fresh` rebuilds one tenant's database. It refuses the central database and a run for all tenants.
+- `tenant:rollout` migrates tenants in steps, starting with a few. It can be paused, resumed and cancelled.
+- `tenant:pending-create`, `tenant:pending-list`, `tenant:pending-migrate` and `tenant:pending-clear`: databases made ahead of time, so that a new tenant is ready faster.
+- `tenant:sync` copies chosen central rows into tenant databases.
+- `tenant:run` runs a command once per tenant, with a concurrency limit, `--stop-on-failure` and a result for each tenant (`run_each::RunEach` for code).
+- Database servers: `tenancy:server-list`, `tenancy:server-show`, `tenancy:server-status`, `tenancy:server-check`, `tenancy:server-add`, `tenancy:server-remove`, `tenancy:server-trust`.
+- Domains: `tenant:domain:attach`, `tenant:domain:detach`, `tenant:domain:list`, `tenant:domain:primary`.
+- Diagnostics and reports: `tenant:doctor`, `tenant:usage`, `tenants:count`, `tenant:db-users`.
+- Maintenance: `tenant:maintenance on|off|status`, for one tenant, all tenants or the central app.
 
-**Isolation** (ADR-0004, `docs/ISOLATION.md`)
-- Queues `src/queue.rs`, cache `src/cache.rs` (Redis behind the `redis` feature), sessions `src/session.rs`, storage with path-traversal prevention `src/storage.rs`, logging `src/logging.rs`, broadcasting `src/broadcasting.rs`, mail `src/mail.rs`.
-- Isolation suite `tests/isolation.rs` with `tests/isolation/`. It is not one of the live canaries, and no run of it is recorded under Verification status.
+**Modules and migrations**
 
-**Commands**
-- `tenant:migrate`, `tenant:migrate-status`, `tenant:seed` (`src/commands/tenant_seed.rs`), `tenancy:check`; lifecycle `tenant:create`, `tenant:list`, `tenant:show`, `tenant:drop` (`src/commands/tenant_admin.rs`, `src/commands/tenant_delete.rs`; tests `tests/commands_admin.rs`, `tests/admin_ops.rs`).
-- Optional `tenant:create --password-file`: required only with `--username`, refused without it; with neither, the default user or a generated limited per-tenant user is used (security review M6).
-- `tenancy:server-list`, `tenancy:server-show`, `tenancy:server-status` over a `ServerDirectory` port; read only, never print a credential (SERVER-CMD-001): `src/commands/server_admin.rs`, tests `src/commands/server_admin/tests.rs`. No `server-reload`: nothing is cached.
-- `tenant:backup` and `tenant:restore`: `src/ops/backup.rs`, `src/ops/restore.rs`, tests `tests/backup_restore.rs`, `tests/backup_isolation.rs`. A collision never deletes an existing backup; backup paths reject backslash and colon.
-- Scheduled deletion works with the MySQL backend (OPS-002): `SqlDeletionSchedule` (`src/ops/delete/sql.rs`) stores the schedule in the new central table `tenant_deletions` (migration `2026_01_01_000005`), and `MysqlTenancy` registers it. **Run the central migrations after the upgrade: `tenant:activate` needs the table too**, because activating a tenant removes its schedule. Before, `tenant:schedule-drop` and `tenant:purge-due` failed unless the application registered its own `DeletionSchedule`. Live test `tests/ops_backup.rs`.
-- Backup option file: the password reaches `mysqldump` and `mysql` through a private `--defaults-file` (0600 on Unix, current-user ACL on Windows, removed after the run), never `MYSQL_PWD` or argv; login-file and clear-text variables are removed from the tool's environment, and on Windows the backup fails if `SystemRoot` is not set: `src/ops/backup/option_file.rs`, tests `src/ops/backup/tests/defaults_file.rs`.
-- Restore scanner hardening, including refusing `--` followed by a bare CR unless CRLF: `src/ops/restore/scan.rs`, tests `src/ops/restore/tests/refusals.rs`, `src/ops/restore/tests/regressions.rs`.
-- Impersonation audit (start and stop with tenant id and actor, never the token, through an app-supplied sink): `src/impersonation/audit.rs`, tests `src/impersonation/audit_tests.rs`. Issuing or redeeming an impersonation or handoff token for a non-servable tenant is refused (`TenantNotServable`): `src/impersonation/decide.rs`, `src/handoff.rs`, tests `src/impersonation/status_tests.rs`, `src/handoff_tests.rs`.
+- Module catalog: each module has its own migrations and seeders. A tenant runs only the modules it has enabled.
+- Migrations and seeders for the central database and for tenants are separate registries.
 
-**Examples and live test suites**
-- Example application `examples/basic` (test `examples/basic/tests/run.rs`).
-- Live suites, which need a real database and are ignored or gated by default. Run on 2026-12-21 and passed: `tests/postgres_canary.rs` (PostgreSQL 16), and `tests/mysql_integration.rs`, `tests/central_migrations_live.rs`, `tests/concurrency.rs`, `tests/backup_live.rs` (MariaDB). `tests/tenant_user.rs` passed once on MySQL 8.4 on 2026-12-21, before the MariaDB refusal was added; it has not been re-run on MySQL 8 since, and on MariaDB it only checks the refusal. `tests/isolation.rs` is an offline suite, not a live one.
+**Admin Console (off by default)**
 
-**Quality gates and docs**
-- MSRV 1.99, `cargo-deny` policy, and a GitHub Actions CI workflow (fmt, clippy, tests, Redis build, supply chain, fuzzing, PostgreSQL and SQLite clippy and tests) are configured; CI has not run. Property tests and a host-normalization fuzz target are included.
-- Guides, brand kit and a GitHub Pages docs site; `docs/GUIDE.md` and `docs/LOGIC.md` aligned with the `examples/basic` run (DOC-003); command parity table in `docs/COMMANDS_PARITY.md`.
+- A web console for signed-in operators. It is in the crate under feature `admin-console`, and it does nothing until `TENANCY_PRO_ADMIN=true` and `TenancyAdminProvider` is registered. Set `TENANCY_PRO_ADMIN_HOST` to the central domain it answers on.
+- Sign-in uses a single-use link and a one-time code. Roles: viewer, operator and owner.
+- Pages: tenants, one-click maintenance and suspend with a reason shown to visitors, create tenant, migrations, modules, homepages, database sizes, error log, jobs and an audit log.
+- Restore, scheduled deletion, purge and central migrations have pages too. They stay off until the server sets `TENANCY_PRO_ADMIN_DANGEROUS=true`.
+- Commands: `tenancy:admin-token`, `tenancy:admin-operator`, `tenancy:admin-totp`, `tenancy:admin-link`, `tenancy:admin-sessions`, `tenancy:admin-check`.
+- The test page (feature `central-console`) is in the console at `/tenancy-pro/tests`. It needs an owner sign-in. `tenancy:demo-link` gives demo sign-in on a development server.
+
+**Error log**
+
+- Failed requests, jobs, commands and migrations are kept in a log (`TENANCY_PRO_ERROR_LOG`, `TENANCY_PRO_ERROR_LOG_DAYS`, `TENANCY_PRO_ERROR_LOG_PER_TENANT`, `TENANCY_PRO_ERROR_LOG_MAX_ROWS`).
+
+**Configuration**
+
+- Every `TENANCY_PRO_*` setting is checked at boot. An invalid value stops the application with a message.
+- Pool budget settings: `TENANCY_PRO_POOL_MAX_CONNECTIONS`, `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS`, `TENANCY_PRO_MAX_ACTIVE_POOLS`, `TENANCY_PRO_POOL_IDLE_TIMEOUT`, `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT`.
 
 ### Changed
-- Renamed the project from AF-MultiTenancy / AF-Tenancy to **TenancyPro**: crate `laravel-rust-tenancy-pro`, `TENANCY_PRO_` environment prefix, repository `rahee554/LaravelRustTenancyPro`.
-- `Cargo.toml` metadata: homepage, `exclude` list, `mysql` keyword and `database` category.
-- Impersonation tokens come from `laravel-rust-core` 0.4.0 `str::try_random` through a new optional direct dependency `laravel_core` (already in `Cargo.lock`).
-- Settings store methods are `async fn`.
-- PostgreSQL TLS default is `Require` (was `Prefer`).
-- Request-cache invalidation after a tenant change is the caller's job (documented).
-- `tenants.status` default covered by `status_defaults_to_inactive` (L7).
 
-### Breaking
-- `queue::restore_tenant` is now `pub(crate)` (security review L4). Outside code gets a tenant context only through `queue::run_in_tenant` or the framework request and worker paths. Tests now use `run_in_tenant(Some(id), policy, loader, |ctx| async move { ctx })`.
-- `IssueRequest::new`, `handoff::request` and `RedeemRequest.tenant` take a `Tenant` instead of a `TenantId`.
-- IMPERSONATE-001: `IssueRequest::new(AdminAuthorization, guard)` and `handoff::request(HandoffAuthorization, guard)` replace the `(tenant, user_id, guard)` forms; `IssueRequest::started_by` is removed (the approved actor is recorded). `impersonation::decide` and `audit::record_start` are now crate-internal: redeem an impersonation with `impersonation::accept` then `impersonation::finalize_redeem`, whose audit sink returns a `Result`. New `IssueError::NotCentralDomain` and `IssueError::NotAuthorized`.
-- `ToolCommand` has a new `client_password` field; struct-literal construction must set it.
+- The package needs `laravel-rust` 0.5.0 (with `laravel-rust-database` and `laravel-rust-core` at the same version).
+- The framework repeats a query after a lost connection, writes included, unless it runs in a transaction. Statements that must not run twice now run in a transaction: `CREATE USER` (MySQL) and `CREATE ROLE` (PostgreSQL). `CREATE DATABASE` cannot run in a transaction on PostgreSQL, so its error says the database may already exist.
+- Finishing a new tenant reads its row again when the last update gets an error. A lost reply no longer rolls back a finished tenant.
 
-### Security
-- Credentials never appear in `Debug`, `Display`, logs or serialized output.
-- An unmatched request gets 404 with no silent central-database fallback; `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` is off and strict mode refuses it.
-- Mail: comma-separated sender or recipient refused; IPv4 literal hosts refused by the SSRF check (SEC-LOW-HOSTS, in review): `src/mail/policy.rs`, `src/mail/validate.rs`.
-- Signed URLs: SIGNED-URL-001 acceptance complete: `src/signed.rs`.
-- Impersonation (IMPERSONATE-001, in review): no token is issued without the application's central-admin policy approving it on a central domain (`src/impersonation/authorization.rs`), and no impersonation sign-in is returned unless the start audit record was written; a failed audit write refuses the sign-in (`src/impersonation/redeem.rs`). Tests `src/impersonation/authorization_tests.rs`, `src/impersonation/redeem_tests.rs`, `src/handoff_tests.rs`.
-- Per-tenant MySQL and Postgres accounts, and backup option file, as listed under Added.
-- PostgreSQL tenant roles, security verification of PG-LIVE-001 (ADR-0010 "Verification fixes"). D1 (high): `create_tenant_role` now reads the catalog back after the grants, one privilege per lookup (`has_schema_privilege` `CREATE` on the schema and on `public`, `has_database_privilege` `TEMPORARY` and `CREATE` on the tenant database, values bound); if any is held it revokes and drops the new role and fails closed with a fixed error. Before, a non-superuser admin on PostgreSQL 14 and older got a silent no-op from `REVOKE CREATE ON SCHEMA public FROM PUBLIC` (warning `01006`) and the role could create objects in `public`. D2 (high on 14 and older): with `with_schema("app")` `PUBLIC`'s `CREATE` on `public` is revoked too (when `public` exists) and checked. D3 (medium): the role keeps `PUBLIC`'s `CONNECT`/`TEMPORARY` on `postgres` and the central database; the wrong "only way in" comment is corrected and ADR-0010 tells operators to revoke them there or refuse tenant roles in `pg_hba.conf`. D4 (medium): `create_tenant_role` refuses a manager configured `with_connect_role`. D5 (low): tenant databases are created `TEMPLATE template0`, so nothing added to `template1` is copied into them. Modules `src/postgres/role_sql.rs`, `role_provision.rs`, `role_admin.rs`, `manager.rs`, `sql.rs`; tests `src/postgres/tests_roles_verify.rs`, `src/postgres/tests_roles.rs`.
+### Known limits
 
-### Verification status (2026-12-21)
-- Live runs recorded: PostgreSQL 16 live canary (`tests/postgres_canary.rs`) passed on 2026-12-21, 1 test passed. MySQL live tests `mysql_integration`, `central_migrations_live`, `concurrency` and `backup_live` passed against a MariaDB test database. `tenant_user` passed once on MySQL 8.4 (ISO-DBUSER-001), before the later MariaDB refusal change; on MariaDB it refuses by design. It has not been re-run on MySQL 8 since. PostgreSQL 13 and 14 were not run. CI has not run.
-- 2026-12-24: `mysql_integration`, `central_migrations_live`, `concurrency`, `backup_live` and `ops_backup` passed on a throw-away MariaDB 10.4 server, the last two with the Oracle 8.4 client tools too. Not run again on a MySQL 8 server.
-- Run tests in pieces with `scripts/test-pieces.sh`: a full `cargo test` stalled linking 24 binaries.
-- In review: SEC-H1-ADMIN-HOST, SEC-H2-SEED-TENANT-CONN, SEC-M5-REQUEST-CACHE, SEC-LOW-HOSTS, CMD-001, SQLITE-DRIVER-001. Owner decisions are in `docs/OWNER-DECISIONS.md`.
-
-### Known limits and not yet built
-- Coverage percentages have not been measured.
-- Postgres live canary (`tests/postgres_canary.rs`) passed on PostgreSQL 16 on 2026-12-21 (1 test passed). PostgreSQL 13 and 14 have not been run.
-- The `mysqldump` live round trip (`tests/backup_live.rs`) is not run in CI.
-- `tenant:restore` refuses a dump that starts with MariaDB's `/*M!999999\- enable the sandbox mode */` line, and MariaDB's `mysqldump` has no `--set-gtid-purged` option: use the Oracle MySQL client tools.
-- A schedule cancelled in the instant between a purge's last check and its drop does not stop that drop.
-- A dump with routines and CRLF line ends (written on Windows) can only be restored on Windows.
-- API-token isolation is not built.
-- Settings round trip, a central-row seeding canary and refusal of tenant mail found on a central queue still need live MySQL.
-- `tenant:activate` and `tenant:suspend` are unit tested but have no live run; activate and suspend lifecycle events are pending.
-- HTTP resolver middleware wiring (RESOLVER-002-F1) and uniform 404 for unknown host, suspended and unprofiled tenant are not verified end to end.
-- Per-tenant log isolation is an open owner question (ADR-0004 currently tags logs).
-- Pool stress tests need a Docker daemon.
-- Known gap: per-tenant DB users are not supported on MariaDB. Tenant create refuses there before any write (no tenant row, database or migration is made) with `per-tenant DB users need MySQL 8.0.18+`.
+- `tenancy:install` does not turn on maintenance mode by itself. A tenant in maintenance can show an empty 404, or it can stay reachable. Check the maintenance state after install.
+- `tenant:drop` makes no backup. Back up the tenant first with `tenant:backup`.
+- A restore on MySQL or MariaDB can leave tables that were made after the backup. Check the tables after a restore.
+- Restore and scheduled deletion have fixes still under review. Test them on a copy before you rely on them.
+- An application with only SQLite tenants does not have some tenant commands.
+- Not in this beta: a maintenance page with redirect, conversion of a tenant between database engines, a choice of database, files or both for a backup, a JSON file for modules and tenant types, and the default shared-database mode (ADR-0006).
+- Backup and restore of PostgreSQL tenants is experimental: findings of a review are not confirmed as fixed. Use `pg_dump` for data you need.
+- Shared-database mode is experimental. After you give a shared tenant its own database, code that still calls `SharedDatabase::run` for it writes to the old shared rows.
+- PostgreSQL 13 and 14 have not been run.

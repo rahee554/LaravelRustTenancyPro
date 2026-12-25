@@ -20,6 +20,15 @@ cargo test --features mysql,central-console --lib central_console
 
 The default build (`cargo test`) compiles no console code.
 
+### Browser tests of the console
+
+`tests/browser/` tests the page itself with [Playwright](https://playwright.dev) against a running application. They are not part of the published package.
+
+1. Start any application that has the demo (see "Test your tenants in the browser" in `GUIDE.md`), for example on port 9090, and make a sign-in link with `tenancy:demo-link`.
+2. Install Playwright anywhere Node finds it, for example `npm install --no-save @playwright/test` in this repository. The tests use the installed Chrome; `PLAYWRIGHT_CHANNEL=chromium` uses Playwright's own.
+3. Set `TENANCY_TEST_PORT=9090`, `TENANCY_TEST_LINK` (the link) and `TENANCY_PRO_ADMIN_TOKEN` (the server's value) in the environment, then run `npx playwright test --config tests/browser/playwright.config.mjs`. It signs in first; a link works once, so make a new one for each run.
+4. `node --test tests/browser/escaping.test.mjs` needs no server, no browser and no package. It runs the page's scripts on a stub of the browser, with hostile texts in every answer, and checks that none of them becomes markup.
+
 ### Run the tests in pieces
 
 Do not run one `cargo test` over everything. It links every integration test binary at once, and on Windows that stalled in the link phase for over 30 minutes. Use `scripts/test-pieces.sh` instead. It builds the lib unit tests once and reports them per module, then runs each integration test on its own with `--test`. Debug info is off, so each piece takes 4 to 20 seconds when the build is incremental.
@@ -38,6 +47,39 @@ FEATURES= scripts/test-pieces.sh lib                    # default features, no f
 Each piece writes its own log under the test log directory (`TEST_LOG_DIR`, default `$CARGO_TARGET_DIR/test-pieces`). A failure points at one area. The script exits 0 only when every piece passed.
 
 A test file gated on another feature runs 0 tests under `FEATURES=mysql`. Run it with its own feature, for example `FEATURES=sqlite scripts/test-pieces.sh sqlite_isolation`.
+
+## Queue isolation under load (`queue_worker_isolation`)
+
+`tests/queue_worker_isolation.rs` (helpers in `tests/queue_worker_isolation/`) dispatches many jobs from
+several tenants onto their own queues and runs several real `queue:work` workers at once. Each attempt writes
+to its default connection, which `TenantJob` points at the job's tenant. The tests check that every job ran
+exactly once, that every row landed in its own tenant's database, that bodies of at least two tenants were
+in flight at the same moment and every attempt still saw its own tenant's connection, that a worker on one
+tenant's queue leaves the others' jobs waiting, that a job pushed onto another tenant's queue, a job with no
+tenant stamp and a job of a suspended tenant never run (each is recorded once in `failed_jobs`), that a
+failing tenant's job writes its row on each of its three attempts in that tenant only, and that two tenants'
+unique ids do not collide. The measured numbers (jobs, workers, seconds, jobs per second) are printed; no
+test asserts on speed.
+
+The test file is gated on both `laravel` and `sqlite`. Pass `sqlite` with every part, as shown below:
+`--features redis` or `--features mysql` alone compile the file to zero tests, which reports green while
+proving nothing.
+
+| Part | Tests | Features | Needs | Command |
+|---|---|---|---|---|
+| SQLite tenant files, central database queue | 5, run by default | `laravel,sqlite` | nothing (a temp directory) | `cargo test --features laravel,sqlite --test queue_worker_isolation` |
+| Redis queue, SQLite tenant files | 5, `#[ignore]` | `redis,sqlite` | a throw-away Redis, `TENANCY_PRO_TEST_REDIS_URL` | `cargo test --features redis,sqlite --test queue_worker_isolation -- --ignored redis_ --test-threads=1` |
+| MySQL tenant databases and central queue | 5, `#[ignore]` | `mysql,sqlite` | a disposable MySQL 8 server, `TENANCY_PRO_TEST_MYSQL_URL` | `cargo test --features mysql,sqlite --test queue_worker_isolation -- --ignored mysql_ --test-threads=1` |
+
+Expected result: the default command reports `5 passed`; each ignored command reports `5 passed` (not
+`0 passed`). Add `-- --nocapture` to see the numbers.
+
+Every database, queue and tenant id a run creates carries a per-process run tag, so `prepare` creates only
+new names and `finish` drops only those, even after a panic (the panic is resumed afterwards). The SQLite
+test connections use a 30-second busy timeout. The Redis part deletes only the keys of its own queues
+(never `FLUSHALL`). The MySQL part creates and drops only `tp_qwi_*` databases. `TENANCY_PRO_TEST_MYSQL_URL`
+may carry percent-encoded credentials and a query string; the test decodes the login and keeps the query on
+every database URL. Run the MySQL and Redis parts one at a time (`--test-threads=1`).
 
 ## Live MySQL tests
 
@@ -72,10 +114,32 @@ cargo test --features mysql --test concurrency -- --ignored
 cargo test --features mysql --test central_migrations_live -- --ignored --test-threads=1
 cargo test --features mysql --test mysql_integration -- --ignored --test-threads=1
 cargo test --features mysql --test tenant_user -- --ignored --test-threads=1
+cargo test --features mysql --test agent_setup_wiring -- --ignored
 ```
 
-`backup_live` and `ops_backup` also need the Oracle MySQL client tools `mysqldump` and `mysql` on `PATH`, and
-a server whose default character set is `utf8mb4` (see the header of `tests/backup_live.rs`).
+`postgres_backup_live` (feature `postgres`, `tp_bk_*` objects) needs a superuser URL of a scratch server in `TENANCY_PG_URL` and `pg_dump` and `pg_restore` of the server's major version, on `PATH` or named by `TENANCY_PRO_PG_DUMP` and `TENANCY_PRO_PG_RESTORE`:
+
+```
+cargo test --features postgres --test postgres_backup_live -- --ignored
+```
+
+`shared_database_live` (feature `postgres`, database `tp_pg_shared`, roles `tp_pg_shared_app` and `tp_pg_shared_definer`, ADR-0014) needs the same superuser URL and no client tools. It was not run yet:
+
+```
+cargo test --features postgres --test shared_database_live -- --ignored
+```
+
+`backup_live` and `ops_backup` also need the Oracle MySQL client tools `mysqldump` and `mysql` on `PATH`.
+
+`agent_setup_wiring` runs the setup of `docs/AGENT-SETUP.md`, from an empty server to a dropped tenant. For a MariaDB server give it a `mariadb://` URL: over `mysql://` the session cannot be saved there, and the test fails with a 500.
+
+## Commands and test databases of an application
+
+`tests/central_commands.rs` runs the framework's `migrate`, `migrate:status` and `migrate:fresh` with tenancy on, against a central SQLite file: without `--database=<central>` they are refused and write nothing; with it `migrate` creates the central tables. It also checks that `refresh_database()` gives a test its own copy of the central database.
+
+```shell
+cargo test --features sqlite --test central_commands
+```
 
 ## Live PostgreSQL canary
 
@@ -115,7 +179,7 @@ TENANCY_PG_URL="postgres://postgres:$PW@127.0.0.1:55432/postgres?sslmode=disable
 docker rm -f tp-pg-fix; unset PW
 ```
 
-Last live run (2026-12-21, PostgreSQL 16.16 in `postgres:16`, after the security verification fixes D1 to D5): 1 passed. It printed: A holds `CONNECT` on the URL's own database (`postgres`, the default); A on the closed central test database refused with `42501` (the `CONNECT` privilege check); the non-superuser admin's provisioning succeeded and the role is confined; with the rebuilt PostgreSQL 14 state the create failed closed. PostgreSQL 13 and 14 have not been run. Re-run on 2026-12-23 with the post-F1 undo fix (`revoke_and_drop` always attempts the drop): 1 passed against `postgres:16`.
+Last live run (2026-12-21, PostgreSQL 16.16 in `postgres:16`, after the security verification fixes D1 to D5): 1 passed. It printed: A holds `CONNECT` on the URL's own database (`postgres`, the default); A on the closed central test database refused with `42501` (the `CONNECT` privilege check); the non-superuser admin's provisioning succeeded and the role is confined; with the rebuilt PostgreSQL 14 state the create failed closed. PostgreSQL 13 and 14 have not been run. Re-run on 2026-12-23 with the post-F1 undo fix (`revoke_and_drop` always attempts the drop): 1 passed against `postgres:16` (recorded only here; commit bdf905d). Not yet re-run on Laravel Rust 0.5.0.
 
 Without `TENANCY_PG_URL` the live test writes a `SKIPPED ...` line to stderr and returns. libtest still counts it as passed, so a skipped run is not evidence. `cargo test --features postgres --test postgres_canary` with no flags runs only the offline URL-handling test, which prints the same skip line.
 
@@ -166,9 +230,14 @@ Recorded status (last local runs):
 | `mysql_integration` | MariaDB 10.4.32 throw-away server, 2026-12-24 | passing |
 | `central_migrations_live` | MariaDB 10.4.32 throw-away server, 2026-12-24 | passing |
 | `concurrency` | MariaDB 10.4.32 throw-away server, 2026-12-24 | passing |
+| `agent_setup_wiring` | MariaDB 10.4.32 throw-away server over `mariadb://`, 2026-12-24 | passing |
 | `backup_live` | MariaDB 10.4.32 throw-away server, 2026-12-24; Oracle 8.4 client tools, and MariaDB 10.4 tools with `--set-gtid-purged` removed | passing |
 | `ops_backup` | the same | passing |
 | `tenant_user` | MariaDB 11, 127.0.0.1:3306 test database | fails closed by design on MariaDB |
+| `backup_live`, `mysql_integration`, `central_migrations_live`, `ops_backup`, `agent_setup_wiring`, `tenant_user`, `concurrency` | MySQL 8.4.13 throw-away server, 2026-12-25 | passing (the record lists the drop-tenant lib test too) |
+| Browser tests of the sample application (Playwright) | Redis, MySQL 8 and PostgreSQL, data in memory, 2026-12-25 | 262 passed, 0 failed, 4 not testable (see [TEST-COVERAGE.md](TEST-COVERAGE.md)) |
+| `postgres_canary` | `postgres:17` with Laravel Rust 0.5.0 (run reported by the maintainer; not in the repository) | passing |
+| `postgres_canary` | `postgres:16` (16.16), 2026-12-21 and again 2026-12-23 | passing on 16; the 0.5.0 run is the row above |
 | `postgres_canary` | `postgres:16` container | passing |
 
 A failing suite is not a pass. On MariaDB, `tenant_user` asserts the refusal (`per-tenant DB users need MySQL 8.0.18+`, with no database, row or account left); that is not the per-tenant user canary. The canary itself runs only on MySQL 8.0.18+ and must be re-run there before it counts as verified.
@@ -182,3 +251,18 @@ A failing suite is not a pass. On MariaDB, `tenant_user` asserts the refusal (`p
   without `TENANCY_PRO_TEST_MYSQL_URL`. The URL needs a database name, for example `/mysql`.
 - The PostgreSQL canary `tests/postgres_canary.rs` (PG-LIVE-001; `tp_pg_*` objects) passed live against a throw-away `postgres:16` container (see the PostgreSQL section). CI runs it in the `postgres-canary` job (`.github/workflows/ci.yml`). The live pass recorded here is separate evidence from that CI run. It has not been recorded on PostgreSQL 13 or 14.
 - A run that could not start MySQL or compile is not a pass. Record it as blocked, not as passed.
+
+## Checks still open
+
+These are the checks a contributor can still run or needs to know about. Each one is still open unless a recorded run is listed above.
+
+- The tenant settings round-trip (`src/tenant_settings`) against a live MySQL server. Unit tests pass; the live run is not recorded.
+- A central-row canary for seeding.
+- Refusal of tenant mail found on a central queue.
+- The `postgres-canary` CI job has not run on GitHub. It needs a pushed branch.
+- `SET x=@var` that reads a saved variable is still accepted by restore. Only `@x` and `@@x` in CREATE statements and bodies are refused. This is an owner decision.
+- `application_default` runs on a short-lived thread for each call. Its cost under load is not measured.
+- A `SEC-M5` negative cache entry can hide a new tenant until its TTL expires. Timing-based tests may be flaky under load.
+- The restore and backup live runs were made before the per-tenant folder and the SQLite and PostgreSQL backups. Run them again on the final code.
+
+Run the offline checks with the commands in "Run the tests in pieces" above.

@@ -1,23 +1,32 @@
 //! [`MysqlTenantAdmin`]: the production [`TenantAdmin`] over the central tables.
 
+mod db_users;
+mod domains;
 mod endpoint;
+mod finish;
 mod guard;
 mod list;
+mod pending;
 mod plan;
 mod remove;
 mod servers;
 mod steps;
+mod target;
+mod unfinished;
 
 use std::sync::Arc;
 
 use crate::backend::{BackendError, BoxFuture};
 use crate::domain::Domain;
-use crate::ops::admin::{NewTenant, TenantAdmin, TenantSummary};
+use crate::ops::admin::{DomainInsert, DomainSet, DueDrop, NewTenant, TenantAdmin, TenantSummary};
 use crate::tenant::{DatabaseName, TenantId};
 
 use super::backend::MysqlBackend;
 use super::central::connection;
 use super::settings::MysqlSettings;
+
+pub(super) use db_users::MysqlDbAccounts;
+pub(super) use pending::MysqlPendingEngine;
 
 /// Creates and drops tenants: the `tenants` and `domains` rows and, in dedicated mode, the tenant's
 /// database and (opt in) its limited user. `ops::admin::create_tenant` drives the steps in the
@@ -29,8 +38,9 @@ use super::settings::MysqlSettings;
 ///   migration steps do nothing, and no user is made.
 /// - Uniqueness of id, domain and database is enforced by the table keys, not by a check.
 /// - Drop removes the database (and the generated user), then the record, under a row lock.
-/// - Every database and account statement runs on `admin_connection`, so a dedicated tenant must
-///   live on that connection's server; any other is refused at create and at drop (review H1).
+/// - Every database and account statement runs on the tenant's own server: the admin
+///   connection's, or a trusted server of the registry. Any other is refused at create and at drop
+///   (review H1).
 pub struct MysqlTenantAdmin {
     settings: Arc<MysqlSettings>,
     backend: Arc<MysqlBackend>,
@@ -64,6 +74,22 @@ impl TenantAdmin for MysqlTenantAdmin {
         })
     }
 
+    fn tenant_domains<'a>(&'a self, id: &'a TenantId) -> Done<'a, Option<DomainSet>> {
+        Box::pin(domains::list(&self.settings, id))
+    }
+
+    fn insert_domain<'a>(&'a self, id: &'a TenantId, domain: &'a Domain) -> Done<'a, DomainInsert> {
+        Box::pin(domains::insert(&self.settings, id, domain))
+    }
+
+    fn delete_domain<'a>(&'a self, id: &'a TenantId, domain: &'a Domain) -> Done<'a, bool> {
+        Box::pin(domains::delete(&self.settings, id, domain))
+    }
+
+    fn set_primary_domain<'a>(&'a self, id: &'a TenantId, domain: &'a Domain) -> Done<'a, bool> {
+        Box::pin(domains::set_primary(&self.settings, id, domain))
+    }
+
     fn reserve<'a>(&'a self, tenant: &'a NewTenant) -> Done<'a> {
         Box::pin(steps::reserve(&self.settings, tenant))
     }
@@ -88,6 +114,10 @@ impl TenantAdmin for MysqlTenantAdmin {
         Box::pin(steps::create_database(&self.settings, tenant))
     }
 
+    fn adopt_database<'a>(&'a self, tenant: &'a NewTenant) -> Done<'a> {
+        Box::pin(steps::adopt_database(&self.settings, tenant))
+    }
+
     fn migrate_database<'a>(&'a self, tenant: &'a NewTenant) -> Done<'a> {
         Box::pin(steps::migrate_database(
             &self.backend,
@@ -97,7 +127,7 @@ impl TenantAdmin for MysqlTenantAdmin {
     }
 
     fn finish_create<'a>(&'a self, id: &'a TenantId) -> Done<'a> {
-        Box::pin(steps::finish_create(&self.settings, id))
+        Box::pin(finish::finish_create(&self.settings, id))
     }
 
     fn drop_database<'a>(&'a self, database: &'a DatabaseName) -> Done<'a> {
@@ -108,7 +138,16 @@ impl TenantAdmin for MysqlTenantAdmin {
         Box::pin(steps::release(&self.settings, id))
     }
 
-    fn drop_tenant<'a>(&'a self, id: &'a TenantId, database: &'a DatabaseName) -> Done<'a> {
+    fn drop_tenant<'a>(&'a self, id: &'a TenantId, database: &'a DatabaseName) -> Done<'a, bool> {
         Box::pin(remove::drop_tenant(&self.settings, id, database))
+    }
+
+    fn drop_due_tenant<'a>(
+        &'a self,
+        id: &'a TenantId,
+        database: &'a DatabaseName,
+        now: u64,
+    ) -> Done<'a, DueDrop> {
+        Box::pin(remove::drop_due_tenant(&self.settings, id, database, now))
     }
 }

@@ -10,9 +10,10 @@
 //!    [`pending_seeders`](TenancyBackend::pending_seeders) for the tenant (enabled modules with a
 //!    seeder that the ledger does not list), or the ledger already lists it (reported as already
 //!    seeded, nothing runs).
-//! 4. The tenant's connection is built on the process's [`TenantEngine`] (resolved from the
-//!    container; the provider registers the HTTP layer's, ADR-0009) and registered with the
-//!    framework's `DatabaseManager` (`add_connection`, `laravel-rust-database-0.4.0/src/db.rs:293`)
+//! 4. The tenant's connection is built on the [`TenantEngine`] stored with the tenant, or on the
+//!    default one (from the engines in the container; the provider registers the HTTP layer's,
+//!    ADR-0009 and ADR-0012) and registered with the
+//!    framework's `DatabaseManager` (`add_connection`, `laravel-rust-database-0.5.0/src/db.rs:293`)
 //!    under the command's private name `seed:tenant:<id>`, never the pool budget's `tenant:<id>`
 //!    (security re-review L3): the budget owns that name, so the command can neither reuse a
 //!    registration the budget may replace nor remove one the budget still counts. An existing
@@ -25,7 +26,8 @@
 //!
 //! The ledger is read and written on the ledger's own connection, outside the tenant scope.
 //! Anything missing (an unknown domain or tenant, a failed lookup, invalid database settings, a
-//! missing SQLite file, no registered [`TenantEngine`], an unregistered port) fails the command
+//! missing SQLite file, no registered engine, an engine that is not configured, an unregistered
+//! port) fails the command
 //! before a seeder runs; nothing falls back to the central database or another engine.
 
 use std::collections::BTreeMap;
@@ -35,18 +37,25 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use laravel::config::database::ConnectionConfig;
 use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
+use laravel::context::Context;
 use laravel::db;
 
 use crate::backend::TenancyBackend;
+use crate::commands::TenantModuleStore;
 use crate::config::TenancyConfig;
 use crate::domain::Domain;
-use crate::middleware::{ConnectionSettings, TenantEngine};
+use crate::middleware::{ConnectionSettings, TenantEngine, registered_engines};
+use crate::modules::CORE;
+use crate::optional::optional;
 use crate::plan::Target;
 use crate::pool::PoolLimits;
 use crate::queue::TenantLoader;
 use crate::scope::TenantScope;
 use crate::seeding::{ModuleSeeders, SeedLedger, SeedTarget, seed_modules};
 use crate::tenant::{Tenant, TenantId};
+
+/// Fixed refusal when the application registered no engine for its tenants.
+const NO_ENGINE: &str = "no tenant database engine is registered";
 
 fn fail(message: impl Display) -> laravel::Error {
     laravel::Error::msg(message.to_string())
@@ -72,19 +81,23 @@ impl TenantSeed {
         loader: Inject<dyn TenantLoader>,
         ledger: Inject<dyn SeedLedger>,
         seeders: Inject<ModuleSeeders>,
-        engine: Inject<TenantEngine>,
         console: &mut Console,
     ) -> laravel::Result<()> {
+        let engines = registered_engines()
+            .await
+            .map_err(fail)?
+            .ok_or_else(|| fail(NO_ENGINE))?;
         let tenant = load_tenant(&*backend, &*loader, &self.domain).await?;
+        let engine = engines.resolve(&tenant.database).map_err(fail)?;
         let scope = TenantScope::for_tenant(&tenant).map_err(fail)?;
         if !needs_seeding(&*backend, &*ledger, &seeders, &tenant.id, &self.module).await? {
             console.line(format!("Already seeded: {}", self.module));
             return Ok(());
         }
         let target = SeedTarget::on_private_connection(scope, seed_connection_name(&tenant.id));
-        let config = connection_config(&engine, &tenant)?;
+        let config = connection_config(engine, &tenant)?;
         // Held to the end of the command: dropping it (also on unwind) removes what was added.
-        let _added = register(target.connection(), config, &engine, &tenant)?;
+        let _added = register(target.connection(), config, engine, &tenant)?;
         let report = seed_modules(
             &*ledger,
             &seeders,
@@ -148,17 +161,40 @@ async fn needs_seeding(
     {
         return Ok(false);
     }
-    let pending = backend
-        .pending_seeders(&Target::Tenant(id.as_str().to_owned()))
-        .await
-        .map_err(fail)?;
-    if pending.iter().any(|m| m == module) {
+    let enabled = match enabled_in_store(id, module).await? {
+        Some(enabled) => enabled,
+        None => backend
+            .pending_seeders(&Target::Tenant(id.as_str().to_owned()))
+            .await
+            .map_err(fail)?
+            .iter()
+            .any(|m| m == module),
+    };
+    if enabled {
         Ok(true)
     } else {
         Err(fail(format!(
             "module {module:?} is not enabled for tenant `{id}`"
         )))
     }
+}
+
+/// Whether the module is on for the tenant, by the module store the console reads too; `None`
+/// when the application registers none, and the backend's list then decides.
+async fn enabled_in_store(id: &TenantId, module: &str) -> laravel::Result<Option<bool>> {
+    // `resolve` panics outside the application.
+    if Context::current().is_none() {
+        return Ok(None);
+    }
+    let Some(store) = optional::<dyn TenantModuleStore>().await? else {
+        return Ok(None);
+    };
+    let stored = store
+        .stored(id)
+        .await
+        .map_err(fail)?
+        .ok_or_else(|| fail(format!("tenant `{id}` is unknown")))?;
+    Ok(Some(module == CORE || stored.iter().any(|m| m == module)))
 }
 
 /// The tenant's connection configuration on `engine`, with the pool size and timeouts of the
@@ -263,6 +299,8 @@ pub(super) fn register_command(app: &mut Registrar) {
     app.commands().add::<TenantSeed>();
 }
 
+#[cfg(feature = "admin-console")]
+pub(crate) mod by_id;
 #[cfg(test)]
 mod engine_tests;
 #[cfg(test)]

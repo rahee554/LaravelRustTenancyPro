@@ -24,7 +24,11 @@
 //!   undoes. A password with a line break, NUL or 0x1A cannot be one option value and is refused, as is
 //!   one too long for the reader's 4096-byte line buffer.
 //! - [`OptionFile`] removes the file and its directory when dropped. The runner holds it until the
-//!   child process has exited, on success and on every error path.
+//!   child process has exited, on success and on every error path. The console commands trap Ctrl-C
+//!   and SIGTERM, so these take that path too.
+//! - Limit: a process that ends without running `Drop` (SIGKILL, a power loss, an untrapped signal)
+//!   leaves the file behind, readable by the current user only. Remove a leftover
+//!   `tenancy-pro-<pid>-*` directory from the temp directory by hand.
 
 use std::ffi::OsString;
 use std::fs::OpenOptions;
@@ -129,7 +133,7 @@ impl Drop for OptionFile {
     }
 }
 
-fn io_error(e: std::io::Error) -> BackupError {
+pub(crate) fn io_error(e: std::io::Error) -> BackupError {
     BackupError::Io(format!("option file: {}", e.kind()))
 }
 
@@ -154,7 +158,7 @@ fn unique_name() -> String {
 }
 
 /// Creates a new directory under `base` that did not exist before (0700 on Unix).
-fn private_dir(base: &Path) -> Result<PathBuf, BackupError> {
+pub(crate) fn private_dir(base: &Path) -> Result<PathBuf, BackupError> {
     #[cfg(unix)]
     let builder = {
         use std::os::unix::fs::DirBuilderExt;
@@ -179,13 +183,13 @@ fn private_dir(base: &Path) -> Result<PathBuf, BackupError> {
 
 /// Unix: the modes set at creation already restrict the directory and the file.
 #[cfg(unix)]
-fn restrict(_dir: &Path) -> Result<(), BackupError> {
+pub(crate) fn restrict(_dir: &Path) -> Result<(), BackupError> {
     Ok(())
 }
 
 /// Windows: only the current user may use the directory and what is created in it.
 #[cfg(windows)]
-fn restrict(dir: &Path) -> Result<(), BackupError> {
+pub(crate) fn restrict(dir: &Path) -> Result<(), BackupError> {
     use std::process::{Command, Stdio};
     let failed = |why: &str| BackupError::Io(format!("option file: {why}"));
     let sid = current_user_sid().ok_or_else(|| failed("could not read the current user's SID"))?;
@@ -235,7 +239,7 @@ pub(crate) fn system_tool(name: &str) -> Option<PathBuf> {
 
 /// No private file can be made here, so the run fails closed.
 #[cfg(not(any(unix, windows)))]
-fn restrict(_dir: &Path) -> Result<(), BackupError> {
+pub(crate) fn restrict(_dir: &Path) -> Result<(), BackupError> {
     Err(BackupError::Io(
         "option file: no private file on this platform".to_owned(),
     ))

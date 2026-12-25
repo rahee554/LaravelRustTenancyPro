@@ -8,18 +8,21 @@
 
 mod backup_common;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use laravel::config::database::ConnectionConfig;
 use laravel::container::{Registrar, resolve};
 use laravel::db::{AssertSqlSafe, Migrations};
 use laravel_database::db::migrations::Migrator;
+use laravel_rust_tenancy_pro::backend::{BackendResult, BoxFuture};
 use laravel_rust_tenancy_pro::migrations::central_migrations;
 use laravel_rust_tenancy_pro::mysql::{MysqlSettings, MysqlTenancy, ServerDefaults};
 use laravel_rust_tenancy_pro::ops::admin::{CentralTenants, TenantAdmin, set_status};
 use laravel_rust_tenancy_pro::ops::backup::{BackupSettings, SystemRunner, TenantConnections};
 use laravel_rust_tenancy_pro::ops::delete::{
-    BackupBeforeDrop, DeletionSchedule, PurgeOutcome, SECS_PER_DAY, purge_due, schedule_deletion,
+    BackupBeforeDrop, DeletionSchedule, NoBackup, PurgeOutcome, SECS_PER_DAY, ScheduledDeletion,
+    cancel_deletion, purge_due, schedule_deletion,
 };
 use laravel_rust_tenancy_pro::seeding::ModuleSeeders;
 use laravel_rust_tenancy_pro::{
@@ -112,6 +115,35 @@ async fn tenant(id: &str, database: &str) {
         format!("INSERT INTO {database}.notes VALUES ('note-of-{id}')"),
     )
     .await;
+}
+
+/// The package's own schedule; the operator cancels right after the purge looked for the last time.
+struct CancelledLast<'a> {
+    inner: &'a dyn DeletionSchedule,
+    looks: AtomicUsize,
+}
+
+impl DeletionSchedule for CancelledLast<'_> {
+    fn schedule<'a>(&'a self, id: &'a TenantId, at: u64) -> BoxFuture<'a, BackendResult<()>> {
+        self.inner.schedule(id, at)
+    }
+    fn cancel<'a>(&'a self, id: &'a TenantId) -> BoxFuture<'a, BackendResult<()>> {
+        self.inner.cancel(id)
+    }
+    fn due(&self, now: u64) -> BoxFuture<'_, BackendResult<Vec<ScheduledDeletion>>> {
+        Box::pin(async move {
+            let due = self.inner.due(now).await?;
+            if self.looks.fetch_add(1, Ordering::Relaxed) == 2 {
+                for item in &due {
+                    self.inner.cancel(&item.id).await?;
+                }
+            }
+            Ok(due)
+        })
+    }
+    fn in_central_table(&self) -> bool {
+        self.inner.in_central_table()
+    }
 }
 
 async fn reset() {
@@ -212,6 +244,31 @@ async fn a_scheduled_deletion_waits_backs_up_and_drops_only_its_tenant() {
         assert!(schedule.due(far).await.unwrap().is_empty(), "{status:?}");
     }
 
+    // Cancelling locks the tenant's row, in the server's own SQL.
+    schedule_deletion(&*admin, &*schedule, "kept", Some("kept"), 1, NOW)
+        .await
+        .unwrap();
+    cancel_deletion(&*admin, &*schedule, "kept").await.unwrap();
+    assert!(schedule.due(far).await.unwrap().is_empty());
+
+    // A cancel that has returned counts, also after the purge's last look: the drop reads the row
+    // again under its own lock.
+    let at = schedule_deletion(&*admin, &*schedule, "kept", Some("kept"), 1, NOW)
+        .await
+        .unwrap();
+    let late = CancelledLast {
+        inner: &*schedule,
+        looks: AtomicUsize::new(0),
+    };
+    let report = purge_due(&*admin, &late, &NoBackup, at, true)
+        .await
+        .unwrap();
+    assert_eq!(late.looks.load(Ordering::Relaxed), 3);
+    assert_eq!(report[0].outcome, PurgeOutcome::SkippedUnscheduled);
+    assert!(database_exists(DBS[2]).await, "not dropped");
+    let id = TenantId::new("kept").unwrap();
+    assert!(admin.find(&id).await.unwrap().is_some());
+
     // A tenant made later under the id of a dropped one does not inherit its schedule.
     tenant("gone", DBS[1]).await;
     schedule_deletion(&*admin, &*schedule, "gone", Some("gone"), 1, NOW)
@@ -219,7 +276,7 @@ async fn a_scheduled_deletion_waits_backs_up_and_drops_only_its_tenant() {
         .unwrap();
     let id = TenantId::new("gone").unwrap();
     let database = admin.find(&id).await.unwrap().unwrap().database;
-    admin.drop_tenant(&id, &database).await.unwrap();
+    assert!(admin.drop_tenant(&id, &database).await.unwrap());
     tenant("gone", DBS[1]).await;
     assert!(schedule.due(u64::from(u32::MAX)).await.unwrap().is_empty());
 

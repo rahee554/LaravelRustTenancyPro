@@ -5,6 +5,7 @@ use std::fmt;
 
 /// Why mail settings were refused, or a send could not start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MailError {
     /// The sender address is empty, has no `@`, or has a control character.
     InvalidSender,

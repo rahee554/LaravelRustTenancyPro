@@ -1,44 +1,46 @@
 # Build output
 target/
 **/*.rs.bk
+/_site/
 
-# Fuzzing output (cargo-fuzz)
+# Fuzzing output
 fuzz/target/
 fuzz/corpus/
 fuzz/artifacts/
 fuzz/Cargo.lock
 
-# Local reference clones (read-only material, not part of this crate)
-/references/
-
-# Local tooling state and screenshots
-.playwright-mcp/
-.claude/settings.backup.json
-.claude/scheduled_tasks.lock
-.claude/settings.local.json
-*.png
-!assets/**/*.png
-
-# AxonLoop is local project tooling and is not published with this crate.
-.axonloop/
-
-# Secrets and local environment
+# Secrets and local settings: never commit
 .env
 .env.*
 !.env.example
 *.pem
 *.key
-/references/
-# AxonLoop and Claude Code tooling (local project management, not part of the crate)
-.claude/
-.mcp.json
-axonloop.cmd
+/scratchpad/
 
-# Machine-local cargo config (points builds at the Z: RustDock drive)
-/.cargo/
-
-# GitHub Pages build output (scripts/build-pages.sh)
-_site/
+# Local only: the demo application, reference copies and agent tools
 /LaravelRustTenancyTestApp/
-# Local scratchpad: may hold test credentials, never commit
-scratchpad/
+/references/
+/.axonloop/
+/.claude/
+/.cargo/
+/.mcp.json
+/.playwright-mcp/
+/axonloop.cmd
+
+# Local data and logs
+*.log
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+__pycache__/
+
+# Screenshots, except the ones the documents and the site use
+*.png
+!/assets/**/*.png
+!/site/assets/**/*.png
+
+# Editors and systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

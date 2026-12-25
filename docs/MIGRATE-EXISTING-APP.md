@@ -46,18 +46,18 @@ Current migrations of the app are one set. Split them:
 | Table kind | Registry | Folder |
 |---|---|---|
 | Central: `tenants`, `domains`, admin and billing tables | `app.migrations()` (central DB) | your existing folder, minus the tenant tables |
-| Tenant: every business table | `ModuleMigrations` under `CORE` or a module key | `src/tenant_migrations/core/` or `src/tenant_migrations/<module>/` |
+| Tenant: every business table, and `sessions` (strict mode keeps sessions in each tenant's database; AGENT-SETUP step 6) | `ModuleMigrations` under `CORE` or a module key | `src/tenant_migrations/core/` or `src/tenant_migrations/<module>/` |
 
 Rules:
 1. **Copy, do not move, the original migration files.** The new tenant folder gets a copy with the **same migration name**. The tenant database already has the old names in its `migrations` table after the restore (step 4), so the copy must use the same names or the runner will try to run them again.
-2. Do not add a tenant migration to `app.migrations()`. The framework's `migrate` would create it on the central database (`laravel-rust-0.4.0/docs/migrations.md`).
+2. Do not add a tenant migration to `app.migrations()`. The framework's `migrate` would create it on the central database (`laravel-rust-0.5.0/docs/migrations.md`).
 3. Put every table a tenant owns in a module. Core is always included (`CORE`, `src/modules.rs`). A table shared by two modules goes into `core`.
 4. Keep the crate's central schema registration (done by the provider in AGENT-SETUP step 4). Do not copy it.
 
 Check that the split is right:
 
 ```shell
-cargo run -- migrate
+cargo run -- migrate --database=mysql
 cargo run -- tenant:migrate --domain=acme.example.test --dry-run
 ```
 
@@ -67,7 +67,7 @@ Expected: `migrate` changes only the central database. The dry run lists the ten
 
 1. Create an empty database, for example `shop_central`.
 2. Set `CENTRAL_DB_NAME=shop_central` and `DB_CONNECTION=mysql`, with `DATABASE_URL` pointing to it (AGENT-SETUP step 3).
-3. Run `cargo run -- migrate`. It creates the central tables.
+3. Run `cargo run -- migrate --database=mysql`. It creates the central tables. Name the central connection: without it the command is refused (AGENT-SETUP step 3).
 
 The old database is not touched in this step.
 
@@ -89,7 +89,7 @@ Freeze writes for the migration window. Then:
    rm /absolute/path/to/acme.pass
    ```
 
-   Flags: `--database` must not be the central database. `--password-file` keeps the password out of argv. See `src/commands/tenant_admin.rs`.
+   Flags: `--database` must not be the central database. `--password-file` keeps the password out of argv. `--username` names a user that already exists: the command stores its login and does not create it. See `src/commands/tenant_admin.rs`.
 
 3. Restore the dump into the **tenant's** database, not the central one:
 
@@ -99,7 +99,7 @@ Freeze writes for the migration window. Then:
 
    Caution: if the old app had central tables (for example a `tenants` table of its own, or staff logins), do not restore them into the tenant database. Remove them from the dump first. A tenant database holds tenant data only.
 
-4. Check the recorded migration names on the tenant database. The crate records names in each database's `migrations` table (`src/mysql/backend.rs`). **NOT VERIFIED:** that this is the same table, with the same name format, that the old app's framework `migrate` wrote. Confirm it on the rehearsal copy first. Then compare the recorded names with the names the tenant module sets expect:
+4. Check the recorded migration names on the tenant database. The crate records names in each database's `migrations` table (`src/mysql/backend.rs`). **NOT VERIFIED:** that this is the same table, with the same name format, that the old app's framework `migrate` wrote. Confirm it on the rehearsal copy first. Then compare the recorded names with the names the tenant module sets expect. `tenancy:check` only checks the modules the tenant has enabled, so enable them first (step 5):
 
    ```shell
    cargo run -- tenancy:check --domain=acme.example.test
@@ -113,7 +113,7 @@ Freeze writes for the migration window. Then:
 
 ## 5. Enable modules, activate, verify
 
-Enable each module, then activate the tenant (**NOT VERIFIED** against a live database):
+Enable each module, then activate the tenant. The crate's setup test ran these commands live on MariaDB 10.4 and MySQL 8.4.13. Your app's own steps are not verified:
 
 ```shell
 cargo run -- tenant:module:enable acme shop --by=migration
@@ -147,10 +147,10 @@ Then run the request checks in AGENT-SETUP step 10.
 Rollback is possible until step 6.7 is complete. Do it in this order:
 
 1. Point the domain back to the old app. The old database is unchanged, because the migration only read from it (step 4 used a dump).
-2. Suspend the tenant so no new requests reach the tenant database:
+2. Suspend the tenant so no new requests reach the tenant database. A running server can take up to `TENANCY_PRO_CACHE_TTL` seconds to notice:
 
-   ```sql
-   UPDATE tenants SET status = 'suspended' WHERE id = 'acme';
+   ```shell
+   cargo run -- tenant:suspend acme
    ```
 
 3. Keep the tenant database for forensics. `tenant:drop` refuses an active tenant, and `tenant:schedule-drop` gives a grace period (`src/commands/tenant_delete.rs`). Use them only when the rollback is final.
@@ -171,7 +171,7 @@ Starting point: an app with one database `shop` and tables `users`, `products`, 
 
 ```shell
 # Central
-cargo run -- migrate
+cargo run -- migrate --database=mysql
 
 # Tenant #1 (dump first, see step 4.1)
 printf '%s' 'PASSWORD' > /abs/acme.pass
@@ -209,7 +209,7 @@ Expected: the tenant's orders, status 200. A second tenant on another host gets 
 - [ ] Audit table written; every row has a decision.
 - [ ] No blocking finding is left (global tenant state, untagged cache, cookie sessions, shared mail identity).
 - [ ] Central migrations only in `app.migrations()`; tenant migrations in `ModuleMigrations` with the original names.
-- [ ] Central database is new and empty before `cargo run -- migrate`.
+- [ ] Central database is new and empty before `cargo run -- migrate --database=mysql`.
 - [ ] Old database dumped after the write freeze; the dump was restored into the tenant database only.
 - [ ] `tenancy:check --domain=...` shows no pending or orphaned names, or each one is explained.
 - [ ] Row counts match for every tenant table, and the output is saved.

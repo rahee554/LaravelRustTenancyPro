@@ -247,3 +247,21 @@ fn routines_triggers_and_events_need_the_explicit_opt_in() {
         .is_err()
     );
 }
+
+/// A MySQL 8.4 client whose buffer holds only a version comment reads the next line as a command:
+/// here `charset`, which would change how it reads the quotes of the rest of the dump. A numbered
+/// comment is refused, because a server that skips it gets `charset gbk` alone. One without a number
+/// is accepted as a view, so only `--binary-mode` keeps the client from running the line.
+#[test]
+fn a_named_client_command_behind_a_version_comment_needs_binary_mode() {
+    let numbered = "/*!50001 CREATE VIEW v AS SELECT 1 */\ncharset gbk\n;";
+    assert!(reason(numbered.as_bytes()).contains("mysqldump does not write"));
+    let unnumbered = numbered.replace("50001", "");
+    assert!(scan_text(&unnumbered).is_ok(), "{unnumbered}");
+    for routines in [false, true] {
+        let mut settings = BackupSettings::new("/b");
+        settings.routines = routines;
+        let args = restore_command(&settings, &db()).unwrap().args;
+        assert!(args.iter().any(|a| a == "--binary-mode"), "{args:?}");
+    }
+}

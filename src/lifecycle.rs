@@ -53,6 +53,7 @@ pub trait TenantEvent: Send + Sync + 'static {
 
 /// Why a listener could not enter the tenant an event is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LifecycleError {
     /// The event's tenant key isn't a valid tenant id.
     InvalidKey(TenantError),

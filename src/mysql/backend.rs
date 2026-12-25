@@ -10,10 +10,11 @@ use crate::backend::{BackendResult, BoxFuture, TenancyBackend};
 use crate::domain::Domain;
 use crate::laravel::ModuleMigrations;
 use crate::modules::ModuleCatalog;
+use crate::ops::admin::lookup;
 use crate::plan::Target;
 use crate::seeding::ModuleSeeders;
 
-use super::central::{connection, fail};
+use super::central::fail;
 use super::migrate::run_locked;
 use super::schema::central_schema;
 use super::settings::MysqlSettings;
@@ -58,30 +59,12 @@ impl TenancyBackend for MysqlBackend {
         domain: &'a Domain,
     ) -> BoxFuture<'a, BackendResult<Option<String>>> {
         Box::pin(async move {
-            let conn = connection(&self.settings.central_connection)?;
-            conn.query("SELECT tenant_id FROM domains WHERE domain = ?")
-                .bind(domain.as_str())
-                .use_write_connection()
-                .scalar::<String>()
-                .await
-                .map_err(|e| fail("looking up the domain failed", e))
+            lookup::tenant_for_domain(&self.settings.central_connection, domain).await
         })
     }
 
     fn tenant_ids(&self) -> BoxFuture<'_, BackendResult<Vec<String>>> {
-        Box::pin(async move {
-            let conn = connection(&self.settings.central_connection)?;
-            let rows = conn
-                .query("SELECT id FROM tenants ORDER BY id")
-                .use_write_connection()
-                .select()
-                .await
-                .map_err(|e| fail("listing tenants failed", e))?;
-            rows.iter()
-                .map(|r| r.try_get::<String>("id"))
-                .collect::<laravel::Result<Vec<_>>>()
-                .map_err(|e| fail("listing tenants failed", e))
-        })
+        Box::pin(async move { lookup::tenant_ids(&self.settings.central_connection).await })
     }
 
     fn expected_migrations<'a>(
@@ -97,7 +80,11 @@ impl TenancyBackend for MysqlBackend {
     ) -> BoxFuture<'a, BackendResult<Vec<String>>> {
         Box::pin(async move {
             let set = self.set_for(target).await?;
-            let conn = self.open(target, 1).await?;
+            let config = self.config_for(target, 1).await?;
+            let config = crate::ops::bounded::bounded(config, crate::ops::bounded::CONSOLE);
+            let conn = laravel::db::manager()
+                .connect(config)
+                .map_err(|e| fail("opening the database connection failed", e))?;
             let ran = Migrator {
                 connection: conn.clone(),
                 migrations: &set,

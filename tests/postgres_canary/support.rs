@@ -111,6 +111,13 @@ impl Server {
         })
     }
 
+    /// The user the URL logs in as.
+    #[allow(dead_code)] // used by `postgres_backup_live.rs`
+    pub fn user(&self) -> String {
+        let rest = &self.authority[self.scheme.len()..];
+        rest.split([':', '@']).next().unwrap_or_default().to_owned()
+    }
+
     /// The same server and credentials, on `database`.
     pub fn url_for(&self, database: &str) -> String {
         format!("{}/{database}{}", self.authority, self.query)

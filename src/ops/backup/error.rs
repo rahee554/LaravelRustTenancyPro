@@ -1,12 +1,15 @@
 //! The error type shared by backup and restore.
 
-use std::fmt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::backend::BackendError;
 
+mod display;
+
 /// Why a backup or restore could not run. Messages never contain a credential.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum BackupError {
     /// The tenant id is not a valid id.
     InvalidTenantId,
@@ -30,6 +33,21 @@ pub enum BackupError {
     Incomplete,
     /// The tool ran past its deadline and was killed.
     Timeout(Duration),
+    /// The caller asked the run to stop (Ctrl-C, SIGTERM); a tool that was running was killed.
+    Cancelled,
+    /// `tenant:restore` was cancelled when it was about to load the dump or was loading it.
+    RestoreCancelled {
+        /// The backup taken before the load; `None` with `--no-backup`.
+        pre_restore_backup: Option<PathBuf>,
+    },
+    /// `tenant:restore` failed after the client was started: it was killed at its deadline, it
+    /// reported an error, or it could not be watched to its end.
+    RestoreFailed {
+        /// The failure that ended the load.
+        cause: Box<BackupError>,
+        /// The backup taken before the load; `None` with `--no-backup`.
+        pre_restore_backup: Option<PathBuf>,
+    },
     /// The operation failed and the partial file could not be removed either.
     CleanupFailed {
         /// The failure that ended the operation.
@@ -88,89 +106,82 @@ pub enum BackupError {
     PreRestoreBackupFailed(String),
     /// `--live` was given with `--no-backup`.
     LiveNeedsBackup,
+    /// Another backup or restore of this tenant is running.
+    Busy(String),
+    /// The connection that holds the PostgreSQL lock of a backup or restore was lost. Whatever was
+    /// about to be changed was not.
+    LockLost,
+    /// The backup file is of another database engine than the tenant's.
+    WrongEngine {
+        /// The engine of the tenant databases.
+        engine: &'static str,
+        /// What the file is.
+        file: String,
+    },
+    /// The backup belongs to another tenant, and `--force` was not given.
+    OtherTenant {
+        /// The tenant being restored.
+        expected: String,
+        /// The tenant the backup's manifest names (escaped).
+        found: String,
+    },
+    /// The file is not a usable backup: damaged, cut short or not what its manifest describes.
+    /// `--force` does not allow it.
+    DamagedBackup(&'static str),
+    /// Other connections kept the tenant's database locked, so nothing was written.
+    DatabaseInUse,
+    /// The database, its login or its server does not allow the operation. The text holds no
+    /// credential.
+    Refused(String),
+    /// A restore that loads all or nothing failed: the tenant still has its earlier data.
+    NotRestored {
+        /// The failure that ended the restore.
+        cause: Box<BackupError>,
+        /// The backup taken before the load; `None` with `--no-backup`.
+        pre_restore_backup: Option<PathBuf>,
+    },
+    /// A PostgreSQL restore failed or was cut off, and the earlier data could not be put back. It is
+    /// whole, in another schema of the tenant's database (`TenantBackups::put_back`).
+    KeptAside {
+        /// The failure that ended the restore.
+        cause: Box<BackupError>,
+        /// Why the earlier data could not be put back.
+        undo: String,
+        /// The schema that holds it.
+        schema: &'static str,
+        /// The backup of that same data; `None` with `--no-backup`, and when an earlier run had moved
+        /// the data aside. The schema is then the only copy.
+        pre_restore_backup: Option<PathBuf>,
+    },
+    /// A PostgreSQL restore failed, and the schema with the earlier data is gone or belongs to another
+    /// run: the backup removed it (only when the tenant's login owns its tables), or another restore
+    /// took over after this one lost its lock. Nothing more was changed.
+    EarlierDataGone {
+        /// The failure that ended the restore.
+        cause: Box<BackupError>,
+        /// The backup taken before the load; `None` with `--no-backup`.
+        pre_restore_backup: Option<PathBuf>,
+    },
 }
 
-impl fmt::Display for BackupError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl BackupError {
+    /// The backup a failed restore had made of the earlier data. It stays, whatever failed.
+    pub fn pre_restore_backup(&self) -> Option<&Path> {
         match self {
-            Self::InvalidTenantId => f.write_str("invalid tenant id"),
-            Self::UnknownTenant(id) => write!(f, "no tenant has the id `{id}`"),
-            Self::NoConnection(id) => {
-                write!(f, "no database connection is known for tenant `{id}`")
+            Self::RestoreCancelled { pre_restore_backup }
+            | Self::RestoreFailed {
+                pre_restore_backup, ..
             }
-            Self::Backend(err) => write!(f, "{err}"),
-            Self::InvalidConnection(why) => write!(f, "unusable database connection: {why}"),
-            Self::UnsafePath(why) => write!(f, "unsafe backup path: {why}"),
-            Self::AlreadyExists => {
-                f.write_str("the backup file already exists; it was left untouched")
+            | Self::NotRestored {
+                pre_restore_backup, ..
             }
-            Self::Io(msg) => write!(f, "file error: {msg}"),
-            Self::UnreadableDump(why) => write!(f, "the dump is refused as unreadable: {why}"),
-            Self::Incomplete => f.write_str(
-                "the dump does not end with `-- Dump completed`; it is partial and was refused",
-            ),
-            Self::Timeout(limit) => {
-                write!(f, "the tool ran longer than {limit:?} and was killed")
+            | Self::KeptAside {
+                pre_restore_backup, ..
             }
-            Self::CleanupFailed { original, cleanup } => write!(
-                f,
-                "{original}; the partial file could not be removed either ({cleanup})"
-            ),
-            Self::ToolMissing(p) => write!(f, "`{p}` was not found; install it or set its path"),
-            Self::ToolFailed {
-                program,
-                status,
-                stderr,
-            } => {
-                write!(f, "`{program}` failed ({status}): {stderr}")
-            }
-            Self::ForeignSwitch { expected, found } => write!(
-                f,
-                "the dump switches to {} but the tenant's database is `{expected}`; \
-                 --force cannot change the target, dump without --databases instead",
-                found.join(", ")
-            ),
-            Self::ForeignReference { expected, found } => write!(
-                f,
-                "the dump names tables in {} but the tenant's database is `{expected}`; \
-                 --force cannot allow names qualified with another database (the scanner also \
-                 reads `table.column` in a view or routine body this way)",
-                found.join(", ")
-            ),
-            Self::DatabaseMismatch { expected, found } if found.is_empty() => write!(
-                f,
-                "the dump does not name a database; it is refused for `{expected}` without --force"
-            ),
-            Self::DatabaseMismatch { expected, found } => write!(
-                f,
-                "the dump targets {} but the tenant's database is `{expected}`; use --force to override",
-                found.join(", ")
-            ),
-            Self::ConfirmationRequired(id) => write!(
-                f,
-                "restoring replaces the data of tenant `{id}`; pass --confirm={id} to proceed"
-            ),
-            Self::TenantActive(id) => write!(
-                f,
-                "tenant `{id}` is active and may be serving requests; suspend it (tenant:suspend), \
-                 wait for TENANCY_PRO_CACHE_TTL, then restore, or pass --live"
-            ),
-            Self::CentralDatabase(name) => write!(
-                f,
-                "the restore target `{name}` is the central database; restore refused"
-            ),
-            Self::TargetMismatch { record, connection } => write!(
-                f,
-                "the tenant record names database `{record}` but its connection opens \
-                 `{connection}`; restore refused"
-            ),
-            Self::PreRestoreBackupFailed(why) => write!(
-                f,
-                "the pre-restore backup failed, so nothing was restored: {why}"
-            ),
-            Self::LiveNeedsBackup => f.write_str(
-                "--live needs the pre-restore backup; --no-backup is allowed only without --live",
-            ),
+            | Self::EarlierDataGone {
+                pre_restore_backup, ..
+            } => pre_restore_backup.as_deref(),
+            _ => None,
         }
     }
 }

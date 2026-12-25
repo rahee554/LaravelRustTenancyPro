@@ -118,8 +118,8 @@ fn refusal(message: String) -> AdminError {
 /// Sets the status of tenant `id` to `new_status` on the central connection and returns the status
 /// it had before. Idempotent: the current status is returned unchanged and nothing is written or
 /// sent. Activating also removes the tenant's row in `tenant_deletions`, in the same transaction, so
-/// a later suspension does not meet an old purge time (OPS-002). See the module documentation for the refusals, the events, and the cache invalidation the
-/// caller owes.
+/// a later suspension does not meet an old purge time (OPS-002). See the module documentation for
+/// the refusals, the events, and the cache invalidation the caller owes.
 ///
 /// # Errors
 ///
@@ -140,23 +140,12 @@ pub async fn set_status(
         StatusPlan::Unchanged => return Ok(new_status),
         StatusPlan::Change { from } => from,
     };
-    let statement = if new_status.is_servable() {
-        sql::ACTIVATE
-    } else {
-        sql::DEACTIVATE
-    };
     let changed = conn
-        .transaction(async |tx| {
-            let changed = tx
-                .query(statement)
-                .bind(super::status_name(new_status))
-                .bind(id.as_str())
-                .bind(super::status_name(from))
-                .bind(central.database)
-                .update()
-                .await?;
+        // Every query on `conn` in here joins the transaction (`docs/database.md`, Transactions).
+        .transaction(async |_| {
+            let changed = sql::change(&conn, &id, from, central.database, new_status).await?;
             if changed == 1 && new_status.is_servable() {
-                tx.query(sql::UNSCHEDULE).bind(id.as_str()).delete().await?;
+                sql::unschedule(&conn, &id).await?;
             }
             Ok(changed)
         })
@@ -188,23 +177,15 @@ fn failed(context: &str, cause: impl std::fmt::Display) -> AdminError {
     AdminError::Backend(BackendError::new(format!("{context}: {cause}")))
 }
 
+/// The statements, through the query builder: it quotes `database` (reserved on MySQL) and writes
+/// placeholders for the driver, so they run on MySQL, MariaDB, PostgreSQL and SQLite.
 #[cfg(feature = "laravel")]
 mod sql {
-    use laravel::db::Connection;
+    use laravel::db::{self, Connection, Values, col};
 
+    use super::super::status_name;
     use super::{AdminError, StoredStatus, failed, refusal};
-    use crate::tenant::TenantId;
-
-    /// Binds: new status, id, previous status, central database. Activation also requires a
-    /// finished create.
-    pub(super) const ACTIVATE: &str = "UPDATE tenants SET status = ?, updated_at = \
-        CURRENT_TIMESTAMP WHERE id = ? AND status = ? AND (`database` IS NULL OR `database` <> ?) \
-        AND provisioning = 0";
-    /// Binds: id.
-    pub(super) const UNSCHEDULE: &str = "DELETE FROM tenant_deletions WHERE tenant_id = ?";
-    /// Same binds as [`ACTIVATE`], for a status that serves nothing.
-    pub(super) const DEACTIVATE: &str = "UPDATE tenants SET status = ?, updated_at = \
-        CURRENT_TIMESTAMP WHERE id = ? AND status = ? AND (`database` IS NULL OR `database` <> ?)";
+    use crate::tenant::{TenantId, TenantStatus};
 
     /// The row of `id` on the writer (no stale replica read), or `None`.
     pub(super) async fn read(
@@ -212,24 +193,16 @@ mod sql {
         id: &TenantId,
     ) -> Result<Option<StoredStatus>, AdminError> {
         let row = conn
-            .query("SELECT status, `database`, provisioning FROM tenants WHERE id = ?")
-            .bind(id.as_str())
+            .table("tenants")
+            .select(["status", "database", "provisioning"])
+            .filter(col("id").eq(id.as_str()))
             .use_write_connection()
-            .select_one()
+            .first::<(String, Option<String>, bool)>()
             .await
             .map_err(|e| failed("reading the tenant failed", e))?;
-        let Some(row) = row else {
+        let Some((status, database, provisioning)) = row else {
             return Ok(None);
         };
-        let status: String = row
-            .try_get("status")
-            .map_err(|e| failed("reading the tenant failed", e))?;
-        let database: Option<String> = row
-            .try_get("database")
-            .map_err(|e| failed("reading the tenant failed", e))?;
-        let provisioning: i64 = row
-            .try_get("provisioning")
-            .map_err(|e| failed("reading the tenant failed", e))?;
         // The stored value is not echoed: it is unvalidated data.
         let status = status.parse().map_err(|_| {
             refusal(format!(
@@ -239,10 +212,43 @@ mod sql {
         Ok(Some(StoredStatus {
             status,
             database,
-            provisioning: provisioning != 0,
+            provisioning,
         }))
+    }
+
+    /// Writes `to` over `from` unless the row changed since it was read or names the central
+    /// database. Activation also requires a finished create. Returns how many rows changed.
+    pub(super) async fn change(
+        conn: &Connection,
+        id: &TenantId,
+        from: TenantStatus,
+        central_database: &str,
+        to: TenantStatus,
+    ) -> laravel::Result<u64> {
+        let values = Values::new()
+            .set("status", status_name(to))
+            .set("updated_at", db::raw!("CURRENT_TIMESTAMP"));
+        conn.table("tenants")
+            .filter(col("id").eq(id.as_str()))
+            .filter(col("status").eq(status_name(from)))
+            .filter(col("database").is_null() | col("database").ne(central_database))
+            .when(to.is_servable(), |row| {
+                row.filter(col("provisioning").eq(false))
+            })
+            .update(values)
+            .await
+    }
+
+    /// Removes the scheduled deletion of `id`, if there is one.
+    pub(super) async fn unschedule(conn: &Connection, id: &TenantId) -> laravel::Result<u64> {
+        conn.table("tenant_deletions")
+            .filter(col("tenant_id").eq(id.as_str()))
+            .delete()
+            .await
     }
 }
 
+#[cfg(test)]
+mod exhaustive_tests;
 #[cfg(test)]
 mod tests;

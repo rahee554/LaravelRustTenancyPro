@@ -3,7 +3,7 @@
 //!
 //! The app registers `mysql` (the central and admin connection of `test_settings()`) at
 //! `127.0.0.1:1`, where nothing listens. Registering a connection opens nothing
-//! (`laravel-rust-database-0.4.0/src/db.rs:292-311`), so no server is needed: a refusal that names
+//! (`laravel-rust-database-0.5.0/src/db.rs:292-311`), so no server is needed: a refusal that names
 //! the H1 reason was decided before the `INSERT`, and so before any `CREATE DATABASE`, which
 //! `ops::admin::create_tenant` runs only after this step succeeds. The control case shows the same
 //! step does try the central server once the host matches.

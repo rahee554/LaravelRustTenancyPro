@@ -14,7 +14,7 @@ fn main() {
             host: "localhost".into(),
             name: DatabaseName::new("t").unwrap(),
             username: "u".into(),
-            password: Secret::new("p"),
+            password: Secret::new("p"), engine: None,
         },
     };
     let _ = TenantContext(Arc::new(tenant));

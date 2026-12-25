@@ -1,7 +1,7 @@
 //! `tenant:restore`: load a dump into one tenant's database, refusing a dump it cannot vouch for.
 //!
 //! Deny by default. The dump is read once through a lexer that follows the `mysql` client
-//! ([`lex`]), and every statement must be a shape `mysqldump` writes ([`head`], [`set_stmt`]):
+//! (`lex`), and every statement must be a shape `mysqldump` writes (`head`, `set_stmt`):
 //! anything else, any backslash command, any `DELIMITER` that is not a routine wrapper, any
 //! `SET sql_mode` that could switch on `NO_BACKSLASH_ESCAPES` or `ANSI_QUOTES`, and any statement
 //! the scanner cannot fully account for, is refused as unreadable, `--force` or not. Every
@@ -22,7 +22,7 @@
 //! the `DROP TABLE` statements in a dump run only for a dump that is complete and named for this
 //! tenant. A refused dump never starts a client, so it cannot drop one table and stop.
 //!
-//! The live-tenant guard ([`guard`]) runs around the scan: `--confirm=<id>` first, before any file
+//! The live-tenant guard (`guard`) runs around the scan: `--confirm=<id>` first, before any file
 //! or database access; then the tenant record (unknown, central database, a record that names
 //! another database, active without `--live`); then the scan; then the pre-restore backup; then
 //! the record again, so a tenant that became active meanwhile is refused. Order in
@@ -55,7 +55,7 @@ use super::backup::{
 use crate::tenant::TenantDatabase;
 
 mod body;
-mod guard;
+pub(crate) mod guard;
 mod head;
 mod lanes;
 mod lex;
@@ -66,6 +66,11 @@ mod stmt;
 mod tok;
 pub use guard::{PreRestoreBackup, RestoreRequest};
 pub use scan::{DumpScan, scan_dump, scan_dump_with, scan_text, scan_text_with};
+
+/// What `--live` can cost, on every engine.
+pub(crate) const LIVE_WARNING: &str = "Warning: --live replaced the data of a tenant that may have been \
+    serving requests. What it wrote after the backup just before that is in no backup and is lost. \
+    Running servers may hold cached data until TENANCY_PRO_CACHE_TTL passes.";
 
 /// What `tenant:restore` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,11 +105,7 @@ impl RestoreReport {
             None => out.push("Warning: --no-backup: no pre-restore backup was taken.".to_owned()),
         }
         if self.live {
-            out.push(
-                "Warning: --live restored a tenant that may have been serving requests; running \
-                 servers may hold cached data until TENANCY_PRO_CACHE_TTL passes."
-                    .to_owned(),
-            );
+            out.push(LIVE_WARNING.to_owned());
         }
         if self.forced {
             out.push(
@@ -136,7 +137,11 @@ pub fn restore_command(
     // only `SET NAMES` to another spelling of utf8 (see `set_stmt`).
     args.push("--default-character-set=utf8mb4".to_owned());
     // Client commands (`system`, `source`, `\!`, ...) are off, `DELIMITER` stays: the second line
-    // behind the scan, which refuses them.
+    // behind the scan, which refuses most of them. It must stay: a MySQL 8.4 client takes a buffer
+    // that holds only a version comment for empty and reads the next line as a command. After
+    // `/*! CREATE VIEW v AS SELECT 1 */` the line `charset gbk` is the rest of the view for the
+    // scanner and the server, but without this option the client would run it, and then read quotes
+    // and backslashes in another character set than the scanner did.
     args.push("--binary-mode".to_owned());
     args.push(format!("--database={}", db.name.as_str()));
     Ok(ToolCommand {
@@ -144,6 +149,8 @@ pub fn restore_command(
         args,
         env: Vec::new(),
         client_password: Some(db.password.clone()),
+        timeout: settings.timeout,
+        stop: None,
     })
 }
 
@@ -267,13 +274,29 @@ pub async fn restore_tenant(
         stdin: Some(dump),
         stdout: None,
     };
-    let out = runner.run(&command, io).await?;
-    if !out.success {
-        return Err(BackupError::ToolFailed {
+    let failure = match runner.run(&command, io).await {
+        Ok(out) if out.success => None,
+        Ok(out) => Some(BackupError::ToolFailed {
             program: command.program,
             status: out.status,
             stderr: out.stderr,
-        });
+        }),
+        Err(err) => Some(err),
+    };
+    // A dump is not loaded in one transaction, so once the client may have started, the error says
+    // that the database can be partly restored and where its earlier data is.
+    match failure {
+        None => {}
+        Some(BackupError::Cancelled) => {
+            return Err(BackupError::RestoreCancelled { pre_restore_backup });
+        }
+        Some(missing @ BackupError::ToolMissing(_)) => return Err(missing),
+        Some(cause) => {
+            return Err(BackupError::RestoreFailed {
+                cause: Box::new(cause),
+                pre_restore_backup,
+            });
+        }
     }
     Ok(RestoreReport {
         tenant: tenant.as_str().to_owned(),

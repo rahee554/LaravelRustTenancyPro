@@ -32,6 +32,7 @@ fn tenant(id: &str, status: TenantStatus) -> Tenant {
             name: DatabaseName::new(format!("tenant_{id}")).expect("valid name"),
             username: "u".to_owned(),
             password: Secret::new("p"),
+            engine: None,
         },
     }
 }
@@ -256,14 +257,17 @@ fn only_the_configured_header_is_collected_and_every_duplicate_is_kept() {
 #[test]
 fn tenant_headers_are_added_and_a_handler_cache_control_is_kept() {
     let plain = apply_tenant_headers(Response::new("x"), "X-Org");
-    assert_eq!(plain.headers()["vary"], "Host, X-Org");
+    assert_eq!(plain.headers()["vary"], "Host, X-Forwarded-Host, X-Org");
     assert_eq!(plain.headers()["cache-control"], "private, no-cache");
 
     let handler = Response::new("x")
         .with_header("vary", "Accept")
         .with_header("cache-control", "no-store");
     let merged = apply_tenant_headers(handler, "X-Org");
-    assert_eq!(merged.headers()["vary"], "Accept, Host, X-Org");
+    assert_eq!(
+        merged.headers()["vary"],
+        "Accept, Host, X-Forwarded-Host, X-Org"
+    );
     assert_eq!(merged.headers()["cache-control"], "no-store");
 }
 
@@ -292,7 +296,7 @@ fn create() -> Application {
 async fn a_tenant_response_carries_the_cache_headers_and_a_central_one_does_not(app: Application) {
     let tenant = app.get("/acme/ping").await;
     tenant.assert_status(200);
-    tenant.assert_header("vary", "Host, X-Org");
+    tenant.assert_header("vary", "Host, X-Forwarded-Host, X-Org");
     tenant.assert_header("cache-control", "private, no-cache");
 
     let central = app.get("/central/ping").await;

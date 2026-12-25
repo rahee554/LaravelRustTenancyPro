@@ -1,6 +1,7 @@
 //! The logic behind `tenant:migrate`, `tenancy:check`, `tenant:backup` and `tenant:restore`,
-//! scheduled deletion in [`delete`],
-//! independent of the framework. Backup and restore are in [`backup`] and [`restore`]; the
+//! scheduled deletion in [`delete`], a rebuild of one tenant in [`fresh`],
+//! independent of the framework. Backup and restore of a tenant on any engine are in
+//! [`tenant_backup`], over the MySQL ones in [`backup`] and [`restore`]; the
 //! administration commands are in [`admin`].
 //!
 //! D-007: only pending work runs, one domain at a time. A dry run and a check never call
@@ -10,9 +11,19 @@ use std::fmt;
 
 pub mod admin;
 pub mod backup;
+#[cfg(feature = "laravel")]
+pub(crate) mod bounded;
 pub mod delete;
+pub mod fresh;
 pub mod maintenance;
+#[cfg(feature = "laravel")]
+pub(crate) mod new_tenant;
 pub mod restore;
+pub mod tenant_backup;
+#[cfg(feature = "laravel")]
+pub(crate) mod tenant_start;
+#[cfg(feature = "laravel")]
+pub mod usage;
 
 use crate::backend::{BackendError, TenancyBackend};
 use crate::domain::{Domain, DomainError};
@@ -20,6 +31,7 @@ use crate::plan::{MigrationStatus, Target, migration_status};
 
 /// Why a command could not run.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum OpsError {
     /// The `--domain` value is not a valid host.
     Domain(DomainError),
@@ -115,7 +127,7 @@ fn list(names: &[String]) -> String {
     }
 }
 
-async fn pending_of(
+pub(crate) async fn pending_of(
     backend: &dyn TenancyBackend,
     target: &Target,
 ) -> Result<MigrationStatus, OpsError> {
@@ -178,15 +190,23 @@ pub async fn check(
     };
     let mut entries = Vec::new();
     for target in targets {
-        let migrations = pending_of(backend, &target).await?;
-        let seeders = backend.pending_seeders(&target).await?;
-        entries.push(CheckEntry {
-            target,
-            migrations,
-            seeders,
-        });
+        entries.push(check_target(backend, target).await?);
     }
     Ok(entries)
+}
+
+/// The [`CheckEntry`] of one target, for `tenancy:check` and `tenant:doctor`. Read only.
+pub(crate) async fn check_target(
+    backend: &dyn TenancyBackend,
+    target: Target,
+) -> Result<CheckEntry, OpsError> {
+    let migrations = pending_of(backend, &target).await?;
+    let seeders = backend.pending_seeders(&target).await?;
+    Ok(CheckEntry {
+        target,
+        migrations,
+        seeders,
+    })
 }
 
 #[cfg(test)]

@@ -1,9 +1,7 @@
 //! The create steps of ADR-0008, one method each, and the rollback steps.
 //!
 //! `ops::admin::create_tenant` decides the order and the rollback. Each function here does one
-//! thing, with one exception that ADR-0005 names: `finish_create` also makes the limited database
-//! user when the operator opted in, because the port has no later step and the user must exist
-//! before the tenant is activated. It drops that user again if recording it fails.
+//! thing. The last step is in [`super::finish`].
 
 use laravel::db::{AssertSqlSafe, Connection};
 
@@ -14,20 +12,21 @@ use crate::plan::Target;
 use crate::tenant::{DatabaseName, TenantId};
 
 use crate::mysql::backend::MysqlBackend;
-use crate::mysql::central::{connection, fail, fetch_row};
+use crate::mysql::central::{connection, fail};
+use crate::mysql::engine::ensure_placeable;
 use crate::mysql::settings::MysqlSettings;
 use crate::mysql::sql;
-use crate::mysql::user::{create_limited_user, detached, drop_user, refuse_mariadb};
+use crate::mysql::user::refuse_mariadb;
 
-use super::endpoint::admin_endpoint;
-use super::guard::{
-    creating, database_on_admin_server, mark_database_made, on_admin_server, unmark_database_made,
-};
+use super::guard::{creating, database_on_admin_server, mark_database_made};
 use super::plan::{plan_create, wants_user};
+use super::target::{AdminTarget, admin_target, registered_engine};
+use super::unfinished::drop_while_unfinished;
 
 const INSERT_TENANT: &str = "INSERT INTO tenants \
-    (id, `database`, status, database_mode, db_host, db_username, db_password, provisioning, \
-     created_at, updated_at) VALUES (?, ?, 'inactive', ?, ?, ?, ?, 1, NOW(), NOW())";
+    (id, `database`, status, database_mode, db_host, db_engine, db_username, db_password, \
+     provisioning, created_at, updated_at) \
+     VALUES (?, ?, 'inactive', ?, ?, ?, ?, ?, 1, NOW(), NOW())";
 
 const INSERT_DOMAIN: &str =
     "INSERT INTO domains (domain, tenant_id, created_at, updated_at) VALUES (?, ?, NOW(), NOW())";
@@ -37,13 +36,17 @@ fn dedicated(settings: &MysqlSettings) -> bool {
     settings.new_tenant_mode == DatabaseMode::Dedicated
 }
 
-/// Runs `f` with a detached admin connection and closes it afterwards.
-async fn with_admin<T>(
+/// Runs `f` with a detached admin connection to `target` and closes it afterwards.
+pub(super) async fn with_admin<T>(
     settings: &MysqlSettings,
+    target: &AdminTarget,
     f: impl AsyncFnOnce(&Connection) -> BackendResult<T>,
 ) -> BackendResult<T> {
-    let admin = detached(&settings.admin_connection)?;
-    let out = f(&admin).await;
+    let admin = target.connect(settings)?;
+    let out = match target.confirm(&admin).await {
+        Ok(()) => f(&admin).await,
+        Err(refused) => Err(refused),
+    };
     admin.close().await;
     out
 }
@@ -51,26 +54,52 @@ async fn with_admin<T>(
 /// Step 1. Validates, then inserts the inactive, provisioning row and its first domain in one
 /// transaction. The unique keys are the authority on duplicates; a violation leaves nothing.
 pub(super) async fn reserve(settings: &MysqlSettings, new: &NewTenant) -> BackendResult<()> {
-    let admin = if dedicated(settings) {
-        Some(admin_endpoint(settings)?)
+    let target = if dedicated(settings) {
+        let server = new.host.as_deref().unwrap_or(&settings.server.host);
+        Some(admin_target(settings, server).await?)
     } else {
         None
     };
-    let plan = plan_create(settings, new, admin.as_ref())?;
+    // The engine of the registered server the tenant is placed on; `None` keeps the
+    // application's default. Refused here when the tenant would be on another engine than MySQL or
+    // MariaDB, or on one the application has not configured.
+    let engine = match &target {
+        Some(target) => registered_engine(settings, &target.endpoint).await,
+        None => None,
+    };
+    if target.is_some() {
+        ensure_placeable(engine).await?;
+    }
+    let plan = plan_create(settings, new, target.as_ref().map(|t| &t.endpoint))?;
     // MariaDB cannot make the per-tenant user (ADR-0005 amendment). Refused here, before the row,
     // the database or any migration is written, so a refused create leaves nothing behind.
-    if wants_user(settings, plan.mode, plan.username.as_deref()) {
-        with_admin(settings, async |admin| refuse_mariadb(admin).await).await?;
+    if let Some(target) = &target
+        && wants_user(settings, plan.mode, plan.username.as_deref())
+    {
+        with_admin(settings, target, async |admin| refuse_mariadb(admin).await).await?;
     }
+    let registered = target.as_ref().and_then(AdminTarget::registered_address);
     let database = (plan.mode == DatabaseMode::Dedicated).then(|| new.database.as_str().to_owned());
     let password = plan.password.as_ref().map(|p| p.expose().to_owned());
     let conn = connection(&settings.central_connection)?;
     conn.transaction(async |tx| {
+        // Holds the server's row until the tenant is stored, so it cannot be removed meanwhile.
+        if let Some(address) = &registered {
+            let server = tx
+                .query("SELECT name FROM database_servers WHERE address = ? FOR UPDATE")
+                .bind(address.as_str())
+                .select_one()
+                .await?;
+            if server.is_none() {
+                return Err(laravel::Error::msg("the database server was removed"));
+            }
+        }
         tx.query(INSERT_TENANT)
             .bind(new.id.as_str())
             .bind(database.clone())
             .bind(plan.mode.as_str())
             .bind(plan.host.clone())
+            .bind(engine.map(|engine| engine.as_str().to_owned()))
             .bind(plan.username.clone())
             .bind(password.clone())
             .insert()
@@ -116,8 +145,8 @@ pub(super) async fn database_exists(
     if !dedicated(settings) {
         return Ok(false);
     }
-    database_on_admin_server(settings, name).await?;
-    with_admin(settings, async |admin| {
+    let target = database_on_admin_server(settings, name).await?;
+    with_admin(settings, &target, async |admin| {
         admin
             .query("SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?")
             .bind(name.as_str())
@@ -140,8 +169,8 @@ pub(super) async fn create_database(
     if !dedicated(settings) {
         return Ok(());
     }
-    creating(settings, new).await?;
-    with_admin(settings, async |admin| {
+    let target = creating(settings, new).await?;
+    with_admin(settings, &target, async |admin| {
         admin
             .query(AssertSqlSafe(sql::create_database(&new.database)))
             .statement()
@@ -150,6 +179,19 @@ pub(super) async fn create_database(
             .map_err(|e| fail("creating the tenant database failed", e))
     })
     .await?;
+    mark_database_made(settings, new).await
+}
+
+/// Step 2 for a pre-created database (`src/pending/`): no `CREATE DATABASE`, only the record in the
+/// row that this create made the database its own, after the same checks as
+/// [`create_database`].
+pub(super) async fn adopt_database(settings: &MysqlSettings, new: &NewTenant) -> BackendResult<()> {
+    if !dedicated(settings) {
+        return Err(BackendError::new(
+            "refusing: a default-mode tenant has no database of its own",
+        ));
+    }
+    creating(settings, new).await?;
     mark_database_made(settings, new).await
 }
 
@@ -173,77 +215,9 @@ pub(super) async fn migrate_database(
     backend.apply_migrations(&target, &pending).await
 }
 
-/// Step 4. Makes the limited user when opted in, stores its credentials with the row and clears the
-/// provisioning marker, in one statement. The tenant stays `inactive`.
-pub(super) async fn finish_create(settings: &MysqlSettings, id: &TenantId) -> BackendResult<()> {
-    let conn = connection(&settings.central_connection)?;
-    let row = fetch_row(&conn, id.as_str())
-        .await?
-        .ok_or_else(|| BackendError::new("the tenant row to finish does not exist"))?;
-    let mode = row
-        .mode()
-        .map_err(|e| fail("tenant cannot be finished", e))?;
-    let name = row.database.as_deref().map(DatabaseName::new).transpose();
-    let name = name.map_err(|_| BackendError::new("the stored database name is invalid"))?;
-
-    let mut user = None;
-    if let (true, Some(name)) = (wants_user(settings, mode, row.username.as_deref()), &name) {
-        on_admin_server(settings, &row)?;
-        user = Some(
-            with_admin(settings, async |admin| {
-                create_limited_user(admin, name, &settings.db_users).await
-            })
-            .await?,
-        );
-    }
-    // The account host is stored with the account, so `tenant:drop` removes exactly that account
-    // (security review M2). An operator-supplied user has no stored host and is never dropped.
-    let (username, password, user_host) = match &user {
-        Some(u) => (
-            Some(u.user.as_str().to_owned()),
-            Some(u.password.expose().to_owned()),
-            Some(u.host.as_str().to_owned()),
-        ),
-        None => (
-            row.username.clone(),
-            row.password.clone(),
-            row.user_host.clone(),
-        ),
-    };
-    let saved = conn
-        .query(
-            "UPDATE tenants SET db_username = ?, db_password = ?, db_user_host = ?, \
-             provisioning = 0, updated_at = NOW() WHERE id = ?",
-        )
-        .bind(username)
-        .bind(password)
-        .bind(user_host)
-        .bind(id.as_str())
-        .update()
-        .await
-        .map_err(|e| fail("clearing the provisioning marker failed", e));
-    match (saved, user) {
-        (Ok(_), _) => Ok(()),
-        (Err(e), Some(u)) => {
-            let undone = with_admin(settings, async |admin| {
-                drop_user(admin, &u.user, &u.host).await
-            })
-            .await;
-            Err(match undone {
-                Ok(()) => e,
-                Err(_) => BackendError::new(format!(
-                    "{e}; the database user `{}` was left behind, drop it by hand",
-                    u.user.as_str()
-                )),
-            })
-        }
-        (Err(e), None) => Err(e),
-    }
-}
-
 /// Rollback. `DROP DATABASE IF EXISTS`, then the row stops recording it as made (L8); nothing to do
 /// for a default-mode tenant. Refused unless the row naming the database lives on the admin server
-/// (H1); the database is then reported as left.
+/// (H1) and is still provisioning; the database is then reported as left.
 pub(super) async fn drop_database(
     settings: &MysqlSettings,
     name: &DatabaseName,
@@ -251,17 +225,20 @@ pub(super) async fn drop_database(
     if !dedicated(settings) {
         return Ok(());
     }
-    database_on_admin_server(settings, name).await?;
-    with_admin(settings, async |admin| {
-        admin
-            .query(AssertSqlSafe(sql::drop_database(name)))
-            .statement()
-            .await
-            .map(|_| ())
-            .map_err(|e| fail("dropping the tenant database failed", e))
+    let target = database_on_admin_server(settings, name).await?;
+    // The connection is opened before the row is locked and is not part of that transaction.
+    with_admin(settings, &target, async |admin| {
+        drop_while_unfinished(settings, name, async || {
+            admin
+                .query(AssertSqlSafe(sql::drop_database(name)))
+                .statement()
+                .await
+                .map(|_| ())
+                .map_err(|e| fail("dropping the tenant database failed", e))
+        })
+        .await
     })
-    .await?;
-    unmark_database_made(settings, name).await
+    .await
 }
 
 /// Rollback. Removes the row `reserve` wrote, but only while it is still provisioning, so a

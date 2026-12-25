@@ -19,6 +19,7 @@ pub const PG_RESERVED_DATABASES: [&str; 3] = ["postgres", "template0", "template
 
 /// Why a PostgreSQL identifier was refused. The message never repeats the rejected text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PgIdentifierError {
     /// The crate allow-list refused it (empty, too long, a character outside `[A-Za-z0-9_]`, or a
     /// MySQL system schema).

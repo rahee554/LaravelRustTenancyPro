@@ -73,6 +73,18 @@ fn a_pool_of_another_engine_is_refused_leased_or_idle() {
 }
 
 #[test]
+fn mysql_and_mariadb_never_share_a_pool() {
+    let budget = PoolBudget::new(PoolLimits::new(3, 30, 10).unwrap());
+    let mysql = EngineSink::new(ConnectionEngine::MySql);
+    let mariadb = EngineSink::new(ConnectionEngine::MariaDb);
+    for (name, first, other) in [("m", &mysql, &mariadb), ("n", &mariadb, &mysql)] {
+        drop(budget.acquire(&tenant(name), first).unwrap());
+        let refused = budget.acquire(&tenant(name), other).unwrap_err();
+        assert_eq!(refused, PoolError::EngineMismatch);
+    }
+}
+
+#[test]
 fn the_other_engine_registers_after_an_explicit_eviction() {
     let budget = PoolBudget::new(PoolLimits::new(3, 30, 10).unwrap());
     let postgres = EngineSink::new(ConnectionEngine::Postgres);

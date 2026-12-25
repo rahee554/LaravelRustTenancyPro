@@ -94,6 +94,17 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
+/// The second role name of `database`, used by rotation (`tenant:db-users`): the name of
+/// [`tenant_role_name`] with `tq_` instead of `tr_`, so it is never another database's first name.
+///
+/// # Errors
+///
+/// As [`tenant_role_name`].
+pub fn tenant_role_twin(database: &str) -> Result<PgRole, PgIdentifierError> {
+    let first = tenant_role_name(database)?;
+    PgRole::new(format!("tq_{}", &first.as_str()[ROLE_PREFIX.len()..]))
+}
+
 /// A role created for one tenant database. The password is a [`Secret`], redacted in `Debug`.
 #[derive(Debug, Clone)]
 pub struct ProvisionedRole {
@@ -213,6 +224,16 @@ mod tests {
         assert!(ra.as_str().starts_with(ROLE_PREFIX));
         let near = "a".repeat(61);
         assert_eq!(tenant_role_name(&near).unwrap().as_str().len(), 63);
+    }
+
+    #[test]
+    fn the_twin_differs_only_in_its_prefix() {
+        for database in ["acme".to_owned(), "a".repeat(63)] {
+            let first = tenant_role_name(&database).unwrap();
+            let twin = tenant_role_twin(&database).unwrap();
+            assert_eq!(first.as_str()[3..], twin.as_str()[3..]);
+            assert!(twin.as_str().starts_with("tq_"));
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The guard over HTTP, in the framework's real `web` group (`EncryptCookies`, `StartSession`,
 //! `PreventRequestForgery`). The test environment's `memory` session driver
-//! (`laravel-rust-0.3.0/src/foundation/mod.rs:446`) is one store for every tenant, so without the
+//! (`laravel-rust-0.5.0/src/foundation/mod.rs:453`) is one store for every tenant, so without the
 //! guard a cookie copied from one tenant would carry its session to another: the guard alone
 //! stops it here.
 

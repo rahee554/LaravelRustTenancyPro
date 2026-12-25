@@ -133,6 +133,7 @@ mod tests {
             username: None,
             password: None,
             user_host: None,
+            engine: None,
         }
     }
 

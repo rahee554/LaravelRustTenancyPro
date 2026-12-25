@@ -13,6 +13,7 @@ pub struct PoolLimits {
 
 /// Why a set of pool limits was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PoolLimitsError {
     /// `TENANCY_PRO_POOL_MAX_CONNECTIONS` is 0.
     NoConnectionsPerPool,

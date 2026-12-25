@@ -59,15 +59,36 @@ mod tests {
     /// the dependency. Instead this fails if any `serde` dependency is added to the manifest, since
     /// `Secret` can only gain `Serialize` through it (and it has no manual impl).
     #[test]
-    fn crate_has_no_serde_dependency_so_secret_cannot_be_serialize() {
+    fn serde_stays_optional_and_secret_has_no_serialize_code() {
         let manifest = include_str!("../Cargo.toml");
-        assert!(
-            !manifest.to_lowercase().contains("serde"),
-            "serde added to Cargo.toml: review that Secret still does not implement Serialize"
-        );
+        for line in manifest.lines().filter(|l| l.starts_with("serde")) {
+            assert!(
+                line.contains("optional = true"),
+                "must stay optional: {line}"
+            );
+        }
         let source = include_str!("secret.rs");
-        let needle = ["impl", " Serialize", " for Secret"].concat();
-        assert!(!source.contains(&needle));
+        for needle in [
+            ["impl serde::", "Serialize for Secret"].concat(),
+            ["impl ", "Serialize for Secret"].concat(),
+            ["derive(", "Serialize"].concat(),
+        ] {
+            assert!(!source.contains(&needle), "found: {needle}");
+        }
+    }
+
+    /// Does not compile if `Secret` ever implements `Serialize`: `check` would then be ambiguous.
+    #[cfg(feature = "central-console")]
+    #[test]
+    fn secret_does_not_implement_serialize() {
+        struct WhenSerialize;
+        trait NotSerialize<Marker> {
+            fn check() {}
+        }
+        impl<T: ?Sized> NotSerialize<()> for T {}
+        impl<T: ?Sized + serde::Serialize> NotSerialize<WhenSerialize> for T {}
+
+        <Secret as NotSerialize<_>>::check();
     }
 
     #[test]

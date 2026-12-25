@@ -1,6 +1,6 @@
 # ADR-0006: Database mode (default and dedicated)
 
-Status: accepted; the logic is implemented and tested (task DBMODE-001 done), the `database_mode` column exists and `tenant:create` stores the mode, but default mode cannot be served yet (not wired into `TenantConnection`). Extends ADR-0004 (isolation scope). Supersedes nothing. ADR-0005 stays reserved for per-tenant database users (task ISO-DBUSER-001); this file does not change it.
+Status: accepted; the logic is implemented and tested (task DBMODE-001 done), the `database_mode` column exists and `tenant:create` stores the mode, but it is off by default. ADR-0014 serves it on PostgreSQL only, with row-level security in place of the application-side filters of section 5. Extends ADR-0004 (isolation scope). Supersedes nothing. ADR-0005 stays reserved for per-tenant database users (task ISO-DBUSER-001); this file does not change it.
 
 Written for: engineers implementing and reviewing where tenant data lives. Code: `src/database_mode.rs`. Tests: `tests/database_mode.rs`.
 
@@ -65,7 +65,7 @@ Out of scope here. A move from `default` to `dedicated` copies the tenant's rows
 ## What is implemented, and what is not
 Implemented (this task): the `DatabaseMode`, `DefaultConnection`, `DatabaseModePolicy`, `DatabasePlacement`, `ConnectionTarget` types and `resolve_target`, framework-independent, with tests that cover R1 to R6 and the default and dedicated resolution.
 
-Not implemented (named so nobody assumes it):
+Not implemented by this task (named so nobody assumes it; ADR-0014 later added `Tenant::shared`, the loader and the middleware for PostgreSQL):
 - `Tenant` still always carries a `TenantDatabase`, and the registry, `TenantConnection` middleware, `ConnectionSettings` and `PoolBudget` still treat every tenant as dedicated. A `default`-mode tenant cannot be loaded through the registry yet. That needs a breaking change to `Tenant` (a placement in place of `database`) across files outside this task: `src/middleware/*`, `src/pool/*`, and many tests.
 - The column exists and is nullable. The column is added to the `create_tenants_table` migration in place, not in a new migration, because the project is local and pre-release (owner direction; nothing has been released or applied elsewhere).
 - No config key for the default connection (planned `TENANCY_PRO_DEFAULT_CONNECTION`) and no provider code that reads the framework's default connection name.

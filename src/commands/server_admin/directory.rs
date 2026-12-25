@@ -16,6 +16,10 @@ use crate::backend::{BackendError, BackendResult, BoxFuture};
 use crate::database::endpoint::{join_host_port, split_endpoint};
 use crate::tenant::TenantId;
 
+mod registered;
+
+pub use registered::RegisteredServer;
+
 /// How many tenant ids a line names before it gives only the count (as the reference does).
 const SHOWN: usize = 20;
 
@@ -48,6 +52,17 @@ pub trait ServerDirectory: Send + Sync {
 
     /// One round trip on the admin connection. Writes nothing.
     fn ping_admin(&self) -> BoxFuture<'_, BackendResult<()>>;
+
+    /// The registered servers. None unless the application keeps a registry.
+    fn registered(&self) -> BoxFuture<'_, BackendResult<Vec<RegisteredServer>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Whether the registered server `name` is trusted and shows its trusted identity now; the
+    /// error is safe to print.
+    fn check_registered<'a>(&'a self, _name: &'a str) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Err("this directory cannot check a registered server".to_owned()) })
+    }
 }
 
 /// `raw` in one spelling: the host lower-cased, the default port left out. `None` when it is not a
@@ -69,6 +84,8 @@ pub(super) struct KnownServer {
     pub(super) is_admin: bool,
     /// The tenants on it, sorted.
     pub(super) tenants: Vec<TenantId>,
+    /// Its registry entry, if it has one.
+    pub(super) registered: Option<RegisteredServer>,
 }
 
 impl KnownServer {
@@ -78,6 +95,7 @@ impl KnownServer {
             is_default: false,
             is_admin: false,
             tenants: Vec::new(),
+            registered: None,
         }
     }
 
@@ -86,8 +104,14 @@ impl KnownServer {
             (true, true) => "default, admin",
             (true, false) => "default",
             (false, true) => "admin",
+            (false, false) if self.tenants.is_empty() => "registered",
             (false, false) => "tenants only",
         }
+    }
+
+    /// A trusted registered server: `tenant:create` and `tenant:drop` work there.
+    fn is_trusted(&self) -> bool {
+        self.registered.as_ref().is_some_and(|r| r.trusted)
     }
 }
 
@@ -104,7 +128,10 @@ pub(super) struct Directory {
 /// Reads the directory through the port.
 pub(super) async fn gather(port: &dyn ServerDirectory) -> BackendResult<Directory> {
     let placements = port.placements().await?;
-    build(&port.default_server(), port.admin_server(), placements)
+    let registered = port.registered().await?;
+    let mut dir = build(&port.default_server(), port.admin_server(), placements)?;
+    dir.attach(registered);
+    Ok(dir)
 }
 
 fn slot<'m>(map: &'m mut BTreeMap<String, KnownServer>, key: &str) -> &'m mut KnownServer {
@@ -178,12 +205,17 @@ pub(super) fn list_lines(dir: &Directory) -> Vec<String> {
         .servers
         .iter()
         .map(|s| {
-            format!(
+            let mut line = format!(
                 "{}\t{}\t{} tenant(s)",
                 s.address,
                 s.roles(),
                 s.tenants.len()
-            )
+            );
+            if let Some(r) = &s.registered {
+                let trust = if r.trusted { "trusted" } else { "not trusted" };
+                line.push_str(&format!("\t{} ({}, {trust})", r.name, r.engine));
+            }
+            line
         })
         .collect();
     if let Some(why) = &dir.admin_unknown {
@@ -203,8 +235,15 @@ const H1_NOTE: &str = "Note: this is not the admin connection's server, so `tena
 
 /// `tenancy:server-show`: one server, or why it cannot be shown.
 pub(super) fn show_lines(dir: &Directory, server: &str) -> Result<Vec<String>, String> {
-    let key = server_key(server)
-        .ok_or_else(|| "the server is not a valid host or host:port".to_owned())?;
+    let named = dir
+        .servers
+        .iter()
+        .find(|s| s.registered.as_ref().is_some_and(|r| r.name == server));
+    let key = match named {
+        Some(s) => s.address.clone(),
+        None => server_key(server)
+            .ok_or_else(|| "the server is not a valid host or host:port".to_owned())?,
+    };
     let s = dir
         .servers
         .iter()
@@ -217,7 +256,11 @@ pub(super) fn show_lines(dir: &Directory, server: &str) -> Result<Vec<String>, S
         format!("Tenants: {}", s.tenants.len()),
         format!("Tenant ids: {}", ids(&s.tenants)),
     ];
-    if !s.is_admin && !s.tenants.is_empty() {
+    if let Some(r) = &s.registered {
+        lines.push(format!("Registered as: {} ({})", r.name, r.engine));
+        lines.push(format!("Trusted: {}", yes_no(r.trusted)));
+    }
+    if !s.is_admin && !s.is_trusted() && !s.tenants.is_empty() {
         lines.push(H1_NOTE.to_owned());
     }
     Ok(lines)
@@ -257,7 +300,10 @@ pub(super) fn status_report(dir: &Directory, ping: &BackendResult<()>) -> Status
             lines.push(format!("FAIL: the admin connection: {WITHHELD}"));
         }
     }
-    let default_elsewhere = dir.servers.iter().find(|s| s.is_default && !s.is_admin);
+    let default_elsewhere = dir
+        .servers
+        .iter()
+        .find(|s| s.is_default && !s.is_admin && !s.is_trusted());
     if let (Some(a), Some(d)) = (admin, default_elsewhere) {
         lines.push(format!(
             "WARN: the default server `{}` is not the admin connection's server `{}`: a \
@@ -268,7 +314,7 @@ pub(super) fn status_report(dir: &Directory, ping: &BackendResult<()>) -> Status
     for s in dir
         .servers
         .iter()
-        .filter(|s| !s.is_admin && !s.tenants.is_empty())
+        .filter(|s| !s.is_admin && !s.is_trusted() && !s.tenants.is_empty())
     {
         lines.push(format!(
             "WARN: `{}` is not the admin connection's server; `tenant:create` and `tenant:drop` \

@@ -9,6 +9,7 @@ use std::fmt;
 
 use laravel::db::{AssertSqlSafe, Connection};
 
+use super::retry::server_code;
 use super::role::PgRole;
 use super::role_sql;
 use crate::backend::{BackendError, BackendResult};
@@ -21,14 +22,19 @@ pub(super) trait RoleAdmin {
     async fn role_exists(&self, role: &PgRole) -> BackendResult<bool>;
     /// The database this connection is on.
     async fn current_database(&self) -> BackendResult<String>;
-    /// Runs the `CREATE ROLE` statement. `Err`: the statement failed. The error never holds the
-    /// statement's verifier.
+    /// Runs the `CREATE ROLE` statement at most once. `Err`: it failed, or its outcome is unknown
+    /// because the connection was lost. The error never holds the statement's verifier.
     async fn create_role(&self, statement: Secret) -> BackendResult<()>;
     /// Runs one statement that holds no secret (`GRANT`, `REVOKE`, `DROP ROLE`).
     async fn execute(&self, sql: String) -> BackendResult<()>;
     /// Whether `role` holds the privilege `sql` (one of the `*_HELD` lookups in `role_sql`) reads
     /// on `object`. Both values are bound, never spliced.
     async fn holds(&self, sql: &'static str, role: &PgRole, object: &str) -> BackendResult<bool>;
+    /// The role's comment (empty when it has none), or `None` when there is no such role. The
+    /// recorders of the tests have no comments.
+    async fn role_comment(&self, _role: &PgRole) -> BackendResult<Option<String>> {
+        Ok(None)
+    }
 }
 
 impl RoleAdmin for Connection {
@@ -52,16 +58,19 @@ impl RoleAdmin for Connection {
     }
 
     /// Unprepared (simple query protocol), so the statement is never cached as a prepared
-    /// statement. The framework error quotes the failing SQL, so it is scrubbed.
+    /// statement. In a transaction, because the framework runs any other statement again when its
+    /// connection is lost (`laravel-rust-database-0.5.0/src/db/query.rs:1130-1143`): the second
+    /// run would report "already exists" for the role the first one made and leave it behind. The
+    /// framework error quotes the failing SQL, so it is scrubbed.
     async fn create_role(&self, statement: Secret) -> BackendResult<()> {
-        self.query(AssertSqlSafe(statement.expose().to_owned()))
-            .unprepared()
-            .await
-            .map(|_| ())
-            .map_err(|e| {
-                let cause = scrub(&e.to_string(), statement.expose());
-                BackendError::new(format!("creating the tenant role failed: {cause}"))
-            })
+        self.transaction(async |tx| {
+            tx.query(AssertSqlSafe(statement.expose().to_owned()))
+                .unprepared()
+                .await?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| create_role_failed(server_code(&e), &e.to_string(), statement.expose()))
     }
 
     async fn execute(&self, sql: String) -> BackendResult<()> {
@@ -82,6 +91,27 @@ impl RoleAdmin for Connection {
             .map(|held| held != Some(0))
             .map_err(|e| fail("reading the tenant role's privileges failed", e))
     }
+
+    async fn role_comment(&self, role: &PgRole) -> BackendResult<Option<String>> {
+        self.query(role_sql::ROLE_COMMENT)
+            .bind(role.as_str())
+            .use_write_connection()
+            .scalar::<String>()
+            .await
+            .map_err(|e| fail("reading the tenant role's comment failed", e))
+    }
+}
+
+/// The error of a failed `CREATE ROLE`, without the verifier in `statement`. With no answer from the
+/// server (`code` is `None`) the commit may still have happened, so the error says so.
+fn create_role_failed(code: Option<&str>, message: &str, statement: &str) -> BackendError {
+    let cause = scrub(message, statement);
+    let unknown = if code.is_none() {
+        " (the server did not answer, so the role may exist; if it does, drop it before retrying)"
+    } else {
+        ""
+    };
+    BackendError::new(format!("creating the tenant role failed{unknown}: {cause}"))
 }
 
 /// `message` with every SCRAM verifier removed: each `SCRAM-SHA-256$...` token up to the next
@@ -123,12 +153,26 @@ fn fail(context: &str, cause: impl fmt::Display) -> BackendError {
     BackendError::new(format!("{context}: {cause}"))
 }
 
+#[cfg(all(test, feature = "sqlite"))]
+mod replay_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const STATEMENT: &str = "CREATE ROLE \"tr_a\" WITH LOGIN PASSWORD \
         'SCRAM-SHA-256$4096:c2FsdHNhbHRzYWx0c2FsdA==$U3RvcmVkS2V5U3RvcmVkS2V5:U2VydmVyS2V5U2VydmVyS2V5'";
+
+    #[test]
+    fn a_failed_create_role_says_when_the_role_may_exist() {
+        let message = format!("connection reset running {STATEMENT}");
+        let unknown = create_role_failed(None, &message, STATEMENT).to_string();
+        assert!(unknown.contains("the role may exist"), "{unknown}");
+        let refused = create_role_failed(Some("42710"), &message, STATEMENT).to_string();
+        assert!(!refused.contains("may exist"), "{refused}");
+        for text in [unknown, refused] {
+            assert!(!text.contains("SCRAM-SHA-256$"), "{text}");
+        }
+    }
 
     #[test]
     fn scrub_removes_the_verifier_and_its_parts() {

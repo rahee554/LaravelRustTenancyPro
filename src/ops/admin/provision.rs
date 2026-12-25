@@ -3,40 +3,28 @@
 //! Order: validate and refuse (no writes), `reserve` the row (inactive, provisioning), create the
 //! database, migrate it, clear the provisioning marker. A failure after `reserve` rolls back in
 //! reverse: a database is dropped only if this call created it (its `create_database` succeeded;
-//! a failed create never drops), and the row is released only if this call reserved it. A row left in the provisioning state by an interrupted run is resumed by
-//! the same command, never reported as a duplicate; it adopts an existing database only when the
-//! row records that its own run made it. The password never reaches an error text.
+//! a failed create never drops), and the row is released only if this call reserved it. A row left
+//! in the provisioning state by an interrupted run is resumed by the same command, never reported
+//! as a duplicate; it adopts an existing database only when the row records that its own run made
+//! it. The row says on which server a resumed create goes on, so asking for another one is
+//! refused. The password never reaches an error text.
 
-use std::fmt;
-
+use super::create_step::{CreateStep, StepReport};
+use super::same_server::same_server;
 use super::{AdminError, NewTenant, TenantAdmin, is_central};
 use crate::backend::BackendError;
 use crate::domain::Domain;
 use crate::secret::Secret;
 use crate::tenant::{DatabaseName, TenantId};
 
-/// The step of `tenant:create` that failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CreateStep {
-    /// Inserting the provisioning row.
-    Reserve,
-    /// Creating the database.
-    CreateDatabase,
-    /// Running the tenant migrations.
-    Migrate,
-    /// Clearing the provisioning marker.
-    Finish,
-}
-
-impl fmt::Display for CreateStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Reserve => "reserve",
-            Self::CreateDatabase => "create-database",
-            Self::Migrate => "migrate",
-            Self::Finish => "finish",
-        })
-    }
+/// The input of [`create_tenant`], as text.
+pub(crate) struct Wanted<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) domain: &'a str,
+    pub(crate) database: &'a str,
+    pub(crate) host: Option<String>,
+    pub(crate) username: Option<String>,
+    pub(crate) password: Secret,
 }
 
 fn redact(err: BackendError, password: &Secret) -> String {
@@ -71,6 +59,17 @@ fn kept_row(new: &NewTenant) -> Vec<String> {
     vec![format!("row for tenant {} (provisioning)", new.id)]
 }
 
+/// What stays when the last step failed and the row cannot be read either. The tenant may be
+/// finished, so nothing of it is dropped.
+fn unknown_finish(new: &NewTenant) -> Vec<String> {
+    vec![format!(
+        "tenant {} with database {} (kept: whether the create finished is unknown; run \
+         tenant:show {0}, and the same tenant:create again if it is still provisioning)",
+        new.id,
+        new.database.as_str()
+    )]
+}
+
 /// Rollback after `create_database` failed. The database counts as made only once that call
 /// succeeds, so it is never dropped here: the failure may be "it already exists" (MySQL 1007),
 /// someone else's database created after the existence check. When the database is known not to
@@ -96,6 +95,7 @@ async fn run_steps(
     admin: &dyn TenantAdmin,
     new: &NewTenant,
     reserved: bool,
+    report: &dyn StepReport,
 ) -> Result<(), AdminError> {
     let fail = |step, e: BackendError, left| AdminError::CreateFailed {
         step,
@@ -131,6 +131,7 @@ async fn run_steps(
         }
     }
     if !exists {
+        report.begins(CreateStep::CreateDatabase).await;
         if let Err(e) = admin.create_database(new).await {
             // Never dropped: this call made the database only if `create_database` succeeded.
             let left = after_create_failed(admin, new, reserved).await;
@@ -138,12 +139,19 @@ async fn run_steps(
         }
         made_db = true;
     }
+    report.begins(CreateStep::Migrate).await;
     if let Err(e) = admin.migrate_database(new).await {
         let left = roll_back(admin, new, made_db, reserved).await;
         return Err(fail(CreateStep::Migrate, e, left));
     }
+    report.begins(CreateStep::Finish).await;
     if let Err(e) = admin.finish_create(&new.id).await {
-        let left = roll_back(admin, new, made_db, reserved).await;
+        let left = match admin.provisioning(&new.id).await {
+            Ok(true) => roll_back(admin, new, made_db, reserved).await,
+            // The write applied and only its reply was lost.
+            Ok(false) if matches!(admin.find(&new.id).await, Ok(Some(_))) => return Ok(()),
+            _ => unknown_finish(new),
+        };
         return Err(fail(CreateStep::Finish, e, left));
     }
     Ok(())
@@ -167,6 +175,31 @@ pub async fn create_tenant(
     username: Option<String>,
     password: Secret,
 ) -> Result<TenantId, AdminError> {
+    let wanted = Wanted {
+        id,
+        domain,
+        database,
+        host,
+        username,
+        password,
+    };
+    create_tenant_reported(admin, wanted, &()).await
+}
+
+/// [`create_tenant`], telling `report` each step as it begins.
+pub(crate) async fn create_tenant_reported(
+    admin: &dyn TenantAdmin,
+    wanted: Wanted<'_>,
+    report: &dyn StepReport,
+) -> Result<TenantId, AdminError> {
+    let Wanted {
+        id,
+        domain,
+        database,
+        host,
+        username,
+        password,
+    } = wanted;
     let id = TenantId::new(id)?;
     let domain = Domain::parse(domain).map_err(AdminError::Domain)?;
     let database = DatabaseName::new(database)?;
@@ -194,6 +227,10 @@ pub async fn create_tenant(
                 .any(|d| d.trim().eq_ignore_ascii_case(domain.as_str()));
         if !(same && admin.provisioning(&id).await?) {
             return Err(AdminError::Exists(id.to_string()));
+        }
+        // The steps go to the stored server, so another one must not look accepted.
+        if host.as_deref().is_some_and(|h| !same_server(h, &row.host)) {
+            return Err(AdminError::OtherServer(id.to_string()));
         }
         resume = true;
     }
@@ -225,6 +262,7 @@ pub async fn create_tenant(
         password,
     };
     if !resume {
+        report.begins(CreateStep::Reserve).await;
         admin
             .reserve(&new)
             .await
@@ -234,7 +272,7 @@ pub async fn create_tenant(
                 leftovers: Vec::new(),
             })?;
     }
-    run_steps(admin, &new, !resume).await?;
+    run_steps(admin, &new, !resume, report).await?;
     #[cfg(feature = "laravel")]
     let _ = crate::lifecycle::fire(crate::lifecycle::TenantCreated::new(
         &id,

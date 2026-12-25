@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use crate::scope::TenantScope;
 use crate::secret::Secret;
+use crate::tenant_folder::{DEFAULT_TENANTS_BASE, TenantFolders};
 
-/// Default parent of per-tenant local roots, relative to the application base path.
-pub const DEFAULT_LOCAL_BASE: &str = "storage/tenants";
+/// Default parent of the tenant folders, relative to the application base path.
+pub const DEFAULT_LOCAL_BASE: &str = DEFAULT_TENANTS_BASE;
 
 /// The tenant's own S3 credentials. Every field is a [`Secret`], so `Debug` never prints a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +23,7 @@ pub struct S3Keys {
 
 /// Why storage settings were refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StorageSettingsError {
     /// The bucket name is empty.
     EmptyBucket,
@@ -46,10 +48,10 @@ impl std::error::Error for StorageSettingsError {}
 /// Where one tenant's files live. There is no variant for the default disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StorageSettings {
-    /// A local directory `<base>/<tenant id>`. A relative `base` resolves against the application
-    /// base path.
+    /// A local directory `<base>/<tenant id>/files` ([`TenantFolders::files`]). A relative `base`
+    /// resolves against the application base path.
     Local {
-        /// Parent of the tenant roots.
+        /// Parent of the tenant folders.
         base: PathBuf,
     },
     /// One S3 bucket per tenant, with the tenant's own credentials. Credentials are required so a
@@ -101,12 +103,12 @@ impl StorageSettings {
         })
     }
 
-    /// The local root for the scope's tenant, or `None` for S3 settings. The id was validated by
-    /// [`TenantId`](crate::tenant::TenantId) (`[a-z0-9][a-z0-9_-]{0,63}`), so it is a single plain
-    /// path segment.
+    /// The local root for the scope's tenant, or `None` for S3 settings: the `files` folder of the
+    /// tenant's folder. The tenant's SQLite file and backups are beside it, in `database` and
+    /// `backups`, so no path on the disk reaches them.
     pub fn local_root(&self, scope: &TenantScope) -> Option<PathBuf> {
         match self {
-            Self::Local { base } => Some(base.join(scope.tenant_id().as_str())),
+            Self::Local { base } => Some(TenantFolders::new(base).files(scope.tenant_id())),
             Self::S3 { .. } => None,
         }
     }

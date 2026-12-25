@@ -2,14 +2,15 @@
 //! (security re-review L2). Used by [`TenantEngine::serves`](super::TenantEngine::serves) before
 //! a caller reuses a registration it did not make.
 //!
-//! Framework facts (`laravel-rust-core-0.4.0/src/config/database.rs`): `ConnectionConfig` has
+//! Framework facts (`laravel-rust-core-0.5.0/src/config/database.rs`): `ConnectionConfig` has
 //! public `source`, `init_sql`, `write`, `read`, `password_provider`, `time_precision`, `sticky`
 //! and `max_lifetime` fields (`:194-228`); `MySqlOptions` has public `host`, `port`, `socket`,
 //! `username`, `password`, `database`, `ssl_mode`, `ssl_root_cert`, `ssl_client_cert`,
 //! `ssl_client_key`, `enable_cleartext_plugin`, `charset` and `statement_cache_capacity`
 //! (`:815-844`); `SqliteOptions` has public `filename`, `in_memory`, `create_if_missing`,
 //! `read_only`, `shared_cache`, `journal_mode`, `synchronous`, `foreign_keys`, `busy_timeout` and
-//! `statement_cache_capacity` (`:1064-1085`). None of them implements `PartialEq`, so the fields
+//! `statement_cache_capacity` (`:1064-1085`); `PostgresOptions` has the public fields compared below
+//! (`:652-683`). None of them implements `PartialEq`, so the fields
 //! are compared one by one. Nothing here formats a field.
 
 use laravel::config::database::{ConnectionConfig, Source};
@@ -38,7 +39,8 @@ fn plain(config: &ConnectionConfig) -> bool {
 
 fn same_source(registered: &Source, expected: &Source) -> bool {
     match (registered, expected) {
-        (Source::MySql(have), Source::MySql(want)) => {
+        (Source::MySql(have), Source::MySql(want))
+        | (Source::MariaDb(have), Source::MariaDb(want)) => {
             have.host == want.host
                 && have.port == want.port
                 && have.socket == want.socket
@@ -68,6 +70,23 @@ fn same_source(registered: &Source, expected: &Source) -> bool {
                 && have.synchronous == want.synchronous
                 && have.foreign_keys == want.foreign_keys
                 && have.busy_timeout == want.busy_timeout
+                && have.statement_cache_capacity == want.statement_cache_capacity
+        }
+        #[cfg(feature = "postgres")]
+        (Source::Postgres(have), Source::Postgres(want)) => {
+            have.host == want.host
+                && have.port == want.port
+                && have.socket == want.socket
+                && have.username == want.username
+                && have.password == want.password
+                && have.database.is_some()
+                && have.database == want.database
+                && have.ssl_mode == want.ssl_mode
+                && have.ssl_root_cert == want.ssl_root_cert
+                && have.ssl_client_cert == want.ssl_client_cert
+                && have.ssl_client_key == want.ssl_client_key
+                && have.application_name == want.application_name
+                && have.options == want.options
                 && have.statement_cache_capacity == want.statement_cache_capacity
         }
         // A URL, another engine, or a pair of different engines.

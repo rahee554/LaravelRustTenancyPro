@@ -2,31 +2,23 @@
 //!
 //! They need a registered [`DeletionSchedule`] next to the [`TenantAdmin`] (`mysql::MysqlTenancy`
 //! registers both). Scheduling drops nothing. `tenant:purge-due` is a dry run unless `--execute` is
-//! given, and an execute run takes a backup first unless `--no-backup` is given; the backup holds
+//! given, and an execute run takes a backup first, on any engine, unless `--no-backup` is given. A
+//! tenant whose backup fails, or could not be restored by `tenant:restore`, is not dropped, and the
+//! drop leaves the backups in place. A backup holds
 //! routines, triggers and events when `TENANCY_PRO_BACKUP_ROUTINES` says so, as `tenant:backup`
-//! does. Exit code is non-zero when any tenant failed.
-
-use std::time::{SystemTime, UNIX_EPOCH};
+//! does. Exit code is non-zero when any tenant failed. Ctrl-C, SIGTERM and SIGHUP stop an execute run: a
+//! running backup is killed, a drop that has started is finished, and no other tenant is dropped.
 
 use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
 
-use super::backup::backup_settings;
-use crate::backend::TenancyBackend;
+use super::backup::{now, stop_on_signal};
 use crate::ops::admin::TenantAdmin;
-use crate::ops::backup::{ProcessRunner, TenantConnections};
+use crate::ops::backup::StopFlag;
 use crate::ops::delete::{
-    BackupBeforeDrop, BeforeDrop, DEFAULT_GRACE_DAYS, DeleteError, DeletionSchedule, NoBackup,
-    cancel_deletion, purge_due, schedule_deletion,
+    DEFAULT_GRACE_DAYS, DeleteError, DeletionSchedule, NoBackup, StopBeforeDrop, cancel_deletion,
+    purge_due, schedule_deletion,
 };
-
-/// Refuses a clock before 1970: a schedule made with it would be due at once when it is corrected.
-fn now() -> laravel::Result<u64> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .map_err(|_| laravel::Error::msg("the system clock is before 1970"))
-}
 
 fn failure(err: DeleteError) -> laravel::Error {
     laravel::Error::msg(err.to_string())
@@ -100,27 +92,26 @@ impl TenantPurgeDue {
         self,
         admin: Inject<dyn TenantAdmin>,
         schedule: Inject<dyn DeletionSchedule>,
-        backend: Inject<dyn TenancyBackend>,
-        connections: Inject<dyn TenantConnections>,
-        runner: Inject<dyn ProcessRunner>,
         console: &mut Console,
     ) -> laravel::Result<()> {
         let at = now()?;
-        let entries = if self.execute && !self.no_backup {
-            let settings = backup_settings()?;
-            let hook = BackupBeforeDrop {
-                backend: &*backend,
-                connections: &*connections,
-                runner: &*runner,
-                settings: &settings,
-                unix_secs: at,
-            };
-            purge_due(&*admin, &*schedule, &hook, at, true).await
+        // A dry run drops nothing, so a signal may end it at once.
+        let stop = if self.execute {
+            stop_on_signal(console)?
         } else {
-            let hook: &dyn BeforeDrop = &NoBackup;
-            purge_due(&*admin, &*schedule, hook, at, self.execute).await
-        }
-        .map_err(failure)?;
+            StopFlag::default()
+        };
+        let entries = if self.execute && !self.no_backup {
+            crate::backups::purge_due(&*admin, &*schedule, at, stop).await?
+        } else {
+            let hook = StopBeforeDrop {
+                inner: &NoBackup,
+                stop,
+            };
+            purge_due(&*admin, &*schedule, &hook, at, self.execute)
+                .await
+                .map_err(failure)?
+        };
         if entries.is_empty() {
             console.line("Nothing is due.");
         }

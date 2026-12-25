@@ -38,7 +38,7 @@ impl TenantAdmin for Admin {
         &'a self,
         _id: &'a TenantId,
         _database: &'a DatabaseName,
-    ) -> BoxFuture<'a, Result<(), BackendError>> {
+    ) -> BoxFuture<'a, Result<bool, BackendError>> {
         Box::pin(async { Err(BackendError::new("not used")) })
     }
 }

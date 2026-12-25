@@ -2,9 +2,9 @@
 //! in-process requests.
 //!
 //! Test-request helper: `MakesHttpRequests::get` returns a `TestRequest` whose
-//! `header(name, value)` replaces a header (`laravel-rust-0.3.0/src/testing/request.rs:196`); a
+//! `header(name, value)` replaces a header (`laravel-rust-0.5.0/src/testing/request.rs:196`); a
 //! `Host` header sends the request to that host (`testing/request.rs:41-42`, `:169`). Handlers read
-//! it through `Request::host` (`laravel-rust-http-0.3.0/src/http/request.rs:487`).
+//! it through `Request::host` (`laravel-rust-http-0.5.0/src/http/request.rs:554`).
 
 use std::sync::{Arc, LazyLock};
 
@@ -69,7 +69,7 @@ fn app() -> Application {
     );
     Application::configure()
         .replace_env(laravel::config::Env::default())
-        // The framework rejects untrusted hosts with 400 (`http/middleware/hosts.rs:17-23`).
+        // The framework rejects untrusted hosts with 400 (`http/middleware/hosts.rs:8-20`).
         .with_middleware(|middleware, _| {
             middleware.trust_hosts(["*.example.com"]);
         })

@@ -120,3 +120,115 @@ fn an_invalid_id_is_refused_before_any_connection_is_used() {
         .unwrap_err();
     assert!(matches!(err, AdminError::Tenant(_)), "{err}");
 }
+
+/// The statements themselves, against a real table.
+#[cfg(all(feature = "laravel", feature = "sqlite"))]
+mod stored {
+    use laravel::config::database::{ConnectionConfig, SqliteOptions};
+    use laravel::db::{AssertSqlSafe, Connection};
+
+    use super::*;
+
+    fn app() -> laravel::Application {
+        let path = std::env::temp_dir().join(format!("tp_status_{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        laravel::Application::configure()
+            .replace_env(laravel::config::Env::default())
+            .with_config(move |config, _| {
+                let options = SqliteOptions::new().filename(&path).create_if_missing(true);
+                let central = ConnectionConfig::sqlite(options);
+                config
+                    .database
+                    .connections
+                    .insert("central".into(), central);
+                config.database.default = "central".into();
+            })
+            .create()
+    }
+
+    async fn run(conn: &Connection, sql: &str) {
+        let query = conn.query(AssertSqlSafe(sql.to_owned()));
+        query.statement().await.unwrap();
+    }
+
+    async fn count(conn: &Connection, sql: &str) -> i64 {
+        let query = conn.query(AssertSqlSafe(sql.to_owned()));
+        query.scalar::<i64>().await.unwrap().unwrap()
+    }
+
+    #[laravel::test]
+    async fn a_status_is_stored_and_refusals_write_nothing() {
+        app()
+            .scope(async || {
+                let conn = laravel::db::connection("central").unwrap();
+                run(
+                    &conn,
+                    "CREATE TABLE tenants (id VARCHAR(255) PRIMARY KEY, status VARCHAR(16) NOT \
+                     NULL, \"database\" VARCHAR(255), provisioning BOOLEAN NOT NULL, updated_at \
+                     TIMESTAMP)",
+                )
+                .await;
+                run(
+                    &conn,
+                    "CREATE TABLE tenant_deletions (tenant_id VARCHAR(255) PRIMARY KEY, \
+                     purge_after BIGINT NOT NULL)",
+                )
+                .await;
+                run(
+                    &conn,
+                    "INSERT INTO tenants (id, status, \"database\", provisioning) VALUES \
+                     ('acme', 'suspended', NULL, FALSE), ('other', 'suspended', 't_other', FALSE), \
+                     ('half', 'inactive', 't_half', TRUE), \
+                     ('central', 'inactive', 'central_db', FALSE)",
+                )
+                .await;
+                run(
+                    &conn,
+                    "INSERT INTO tenant_deletions VALUES ('acme', 5), ('other', 5)",
+                )
+                .await;
+                let central = CentralTenants {
+                    connection: "central",
+                    database: CENTRAL,
+                };
+                let set = |id: &'static str, status| set_status(central, id, status);
+
+                // The other tenant keeps its status and its scheduled deletion.
+                let before = set("acme", TenantStatus::Active).await.unwrap();
+                assert_eq!(before, TenantStatus::Suspended);
+                let active = "SELECT COUNT(*) FROM tenants WHERE status = 'active' AND updated_at \
+                              IS NOT NULL";
+                assert_eq!(count(&conn, active).await, 1);
+                let left = "SELECT COUNT(*) FROM tenant_deletions WHERE tenant_id = 'other'";
+                assert_eq!(count(&conn, left).await, 1);
+                let all = "SELECT COUNT(*) FROM tenant_deletions";
+                assert_eq!(count(&conn, all).await, 1);
+
+                let again = set("acme", TenantStatus::Active).await.unwrap();
+                assert_eq!(again, TenantStatus::Active);
+                let before = set("other", TenantStatus::Blocked).await.unwrap();
+                assert_eq!(before, TenantStatus::Suspended);
+                assert_eq!(count(&conn, left).await, 1, "blocking keeps the schedule");
+
+                assert!(set("half", TenantStatus::Active).await.is_err());
+                assert!(set("central", TenantStatus::Active).await.is_err());
+                assert!(matches!(
+                    set("ghost", TenantStatus::Active).await,
+                    Err(AdminError::Unknown(_))
+                ));
+                assert_eq!(count(&conn, active).await, 1);
+
+                // The write repeats the checks: a row that changed after the read is left alone.
+                for (id, from) in [
+                    ("other", TenantStatus::Suspended),
+                    ("half", TenantStatus::Inactive),
+                    ("central", TenantStatus::Inactive),
+                ] {
+                    let id = TenantId::new(id).unwrap();
+                    let changed = sql::change(&conn, &id, from, CENTRAL, TenantStatus::Active);
+                    assert_eq!(changed.await.unwrap(), 0, "{id}");
+                }
+            })
+            .await;
+    }
+}

@@ -11,6 +11,10 @@ use laravel::testing::MakesConsoleRequests;
 use super::tests::{Ledger, Loader, line};
 use super::*;
 use crate::fake_backend::FakeBackend;
+use crate::middleware::test_support::{
+    every_configuration, every_stored, kind_of, serial, tenant_on,
+};
+use crate::pool::ConnectionEngine;
 use crate::pool::tests::tenant;
 use crate::seeding::SeederFn;
 
@@ -75,6 +79,69 @@ fn app(id: &str, engine: Option<TenantEngine>, runs: Runs) -> laravel::Applicati
             }
         })
         .create()
+}
+
+/// Each seeder run records which engine its connection is registered on, by driver.
+type Engines = Arc<Mutex<Vec<Option<ConnectionEngine>>>>;
+
+fn engine_recorder(seen: Engines) -> SeederFn {
+    Arc::new(move |target: SeedTarget| {
+        let seen = seen.clone();
+        Box::pin(async move {
+            let config = db::manager().configuration(target.connection());
+            let engine = config.ok().and_then(|config| kind_of(&config));
+            seen.lock().unwrap().push(engine);
+            Ok(())
+        })
+    })
+}
+
+/// Every configuration of engines, with every engine the tenant's record can name: the seeder runs
+/// on that engine, or the command fails before any seeder.
+#[allow(clippy::await_holding_lock)]
+#[laravel::test]
+async fn the_engine_stored_with_the_tenant_is_used_or_refused() {
+    let _serial = serial();
+    let id = "seed-stored";
+    for engines in every_configuration() {
+        for stored in every_stored() {
+            let kinds = engines.kinds();
+            let seen = Engines::default();
+            let seeders = ModuleSeeders::new().register("inventory", engine_recorder(seen.clone()));
+            let backend = Arc::new(
+                FakeBackend::default()
+                    .tenant(id, &format!("{id}.example.com"), &[], &[])
+                    .seeders(Target::Tenant(id.to_owned()), &["inventory"]),
+            );
+            let loader = Arc::new(Loader::default());
+            let record = tenant_on(id, stored);
+            loader.0.lock().unwrap().insert(id.to_owned(), record);
+            let engines = engines.clone();
+            let app = laravel::Application::configure()
+                .replace_env(laravel::config::Env::default())
+                .with_services(move |app: &mut Registrar| {
+                    crate::commands::register(app);
+                    app.instance_as::<dyn TenancyBackend>(backend.clone());
+                    app.instance_as::<dyn TenantLoader>(loader.clone());
+                    app.instance_as::<dyn SeedLedger>(Arc::new(Ledger::default()));
+                    app.instance(seeders.clone());
+                    app.instance(engines.clone());
+                })
+                .create();
+            let result = app.command(&line(id, "inventory")).await;
+            let wanted = stored.unwrap_or(kinds[0]);
+            if kinds.contains(&wanted) {
+                result.assert_successful();
+                assert_eq!(*seen.lock().unwrap(), [Some(wanted)]);
+            } else {
+                result
+                    .assert_failed()
+                    .assert_error_output_contains(&format!("`{wanted}`"))
+                    .assert_error_output_missing(id);
+                assert!(seen.lock().unwrap().is_empty(), "no seeder ran");
+            }
+        }
+    }
 }
 
 #[laravel::test]
@@ -244,7 +311,7 @@ mod sqlite {
         }
 
         fn engine(&self) -> TenantEngine {
-            TenantEngine::sqlite(SqliteDirectory::new(&self.0).expect("scratch dir"))
+            TenantEngine::sqlite(SqliteDirectory::flat(&self.0).expect("scratch dir"))
         }
 
         fn file(&self, id: &str) -> PathBuf {

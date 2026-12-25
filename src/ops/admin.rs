@@ -5,14 +5,30 @@
 //! a database is provisioned). Every function here validates first and calls the port only after
 //! all checks pass, so a refusal never writes.
 
+mod create_step;
 mod error;
+#[cfg(feature = "laravel")]
+pub(crate) mod lookup;
 mod port;
 mod provision;
+#[cfg(feature = "admin-console")]
+mod rename;
+#[cfg(any(
+    feature = "postgres",
+    all(feature = "sqlite", feature = "admin-console")
+))]
+pub(crate) mod rows;
+mod same_server;
 mod status;
 
+pub use create_step::CreateStep;
+pub(crate) use create_step::StepReport;
 pub use error::AdminError;
-pub use port::{NewTenant, TenantAdmin, TenantSummary};
-pub use provision::{CreateStep, create_tenant};
+pub use port::{DomainInsert, DomainSet, DueDrop, NewTenant, TenantAdmin, TenantSummary};
+pub use provision::create_tenant;
+pub(crate) use provision::{Wanted, create_tenant_reported};
+#[cfg(feature = "admin-console")]
+pub(crate) use rename::rename_tenant;
 #[cfg(feature = "laravel")]
 pub use status::set_status;
 pub use status::{
@@ -75,7 +91,7 @@ pub async fn show_tenant(admin: &dyn TenantAdmin, id: &str) -> Result<TenantSumm
 /// Requires `confirm` to equal the tenant id exactly, an existing tenant that is not active, and a
 /// database name that is not the central one.
 ///
-/// After a successful drop it sends [`TenantDropped`](crate::lifecycle::TenantDropped) (id and
+/// After a drop that removed the record it sends [`TenantDropped`](crate::lifecycle::TenantDropped) (id and
 /// the status the tenant had when dropped) through `lifecycle::fire` (`laravel` feature only).
 /// It does not touch the request cache: the [`TenantRegistry`](crate::registry::TenantRegistry)
 /// lives in the application's resolution middleware, so the caller must call
@@ -101,7 +117,9 @@ pub async fn drop_tenant(
             tenant.database.as_str().to_owned(),
         ));
     }
-    admin.drop_tenant(&id, &tenant.database).await?;
+    if !admin.drop_tenant(&id, &tenant.database).await? {
+        return Ok(id); // another run removed it meanwhile and sent the event
+    }
     #[cfg(feature = "laravel")]
     let _ = crate::lifecycle::fire(crate::lifecycle::TenantDropped::new(&id, tenant.status)).await;
     Ok(id)

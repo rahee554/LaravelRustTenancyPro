@@ -58,6 +58,7 @@ pub fn database(name: &str, password: &str) -> TenantDatabase {
         name: DatabaseName::new(name).expect("database name"),
         username: format!("{name}_user"),
         password: Secret::new(password),
+        engine: None,
     }
 }
 

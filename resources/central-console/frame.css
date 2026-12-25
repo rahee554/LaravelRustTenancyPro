@@ -1,0 +1,71 @@
+/* The header, the sections and the tabs of every page of the Admin Console. The console serves this
+   file as part of its app.css, the test page as a file of its own, so both have one header. */
+.console-bar { display: flex; align-items: center; gap: 8px 28px; padding: 14px clamp(16px, 3vw, 40px); }
+.console-bar .brand { display: inline-flex; align-items: center; gap: 10px; font: 600 19px/1 var(--plate); text-decoration: none; white-space: nowrap; }
+/* A long host or name is cut, so the header stays one line. The address bar has the host too. */
+.console-bar .host { flex: 0 1 auto; min-width: 0; margin-left: -16px; font-size: 14px; color: var(--soft); }
+.console-bar .host, .who > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.who > span { max-width: 170px; }
+.console-bar form { margin: 0; }
+.console-bar .second { color: var(--soft); }
+.console-menu { position: static; display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 8px 24px; width: auto; height: auto; margin: 0; padding: 0; border: 0; overflow: visible; background: none; color: inherit; }
+.console-menu nav { display: flex; flex-wrap: wrap; gap: 4px; margin-right: auto; }
+.console-menu nav a { padding: 9px 12px; border-radius: 4px; font-weight: 600; font-size: 14px; text-decoration: none; color: var(--soft); }
+.console-menu nav a:hover { color: var(--ink); }
+.console-menu nav a[aria-current] { color: var(--ink); background: var(--surface); }
+.who { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; font-size: 14px; }
+.who a { font-weight: 600; }
+.who a:not([aria-current]) { text-decoration: none; color: var(--soft); }
+.who a:hover { color: var(--ink); }
+.console-bar .open-menu { display: none; margin-left: auto; }
+
+.mark { display: inline-flex; }
+.mark svg { display: block; width: 32px; height: 32px; }
+.mark.dark, :root[data-theme="dark"] .mark.light { display: none; }
+:root[data-theme="dark"] .mark.dark { display: inline-flex; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .mark.light { display: none; }
+  :root:not([data-theme]) .mark.dark { display: inline-flex; }
+}
+
+.skip { position: absolute; left: -100vw; }
+/* Over the page, not in it: a link that moves the page makes the next click miss its button. */
+.skip:focus { left: 8px; top: 8px; z-index: 30; padding: 10px 14px; border-radius: 4px; background: var(--surface); }
+
+/* The second level: the pages of one tenant, the views of the test page. */
+.tabs, .top nav { display: flex; flex-wrap: wrap; gap: 0 24px; }
+.tabs a, .top nav a { padding: 9px 0 7px; border-radius: 0; border-bottom: 3px solid transparent; font-weight: 600; font-size: 14px; text-decoration: none; color: var(--soft); }
+.tabs a:hover, .top nav a:hover { color: var(--ink); }
+.tabs a[aria-current], .top nav a[aria-current] { border-color: var(--ink); background: none; color: var(--ink); }
+
+@media (max-width: 1500px) {
+  .console-bar { gap: 8px 20px; }
+  .console-menu nav a { padding-inline: 9px; }
+}
+@media (max-width: 1420px) {
+  .console-bar .host { display: none; }
+}
+/* Narrow: the sections and the sign-out open from a button. The browser does that by itself
+   (`popover`); one that cannot shows them all, wrapped. */
+@supports selector(:popover-open) {
+  @media (min-width: 1321px) {
+    .console-menu { flex: 1 0 auto; }
+    .console-menu, .who { flex-wrap: nowrap; }
+  }
+  @media (max-width: 1320px) {
+    .who > span { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+    .console-bar .open-menu { display: inline-flex; }
+    .console-menu { position: absolute; inset: 62px 16px auto auto; z-index: 20; width: min(360px, calc(100vw - 32px)); padding: 10px; border: 1px solid var(--edge); border-radius: 6px; background: var(--surface); }
+    .console-menu:not(:popover-open) { display: none; }
+    .console-menu nav { display: grid; grid-template-columns: 1fr 1fr; width: 100%; margin: 0; }
+    .console-menu nav a { padding: 11px 12px; }
+    .console-menu nav a[aria-current] { background: var(--well); }
+    .who { width: 100%; padding: 12px 12px 4px; border-top: 1px solid var(--line); }
+    .who form { margin-left: auto; }
+  }
+}
+@media (max-width: 600px) {
+  .console-bar { gap: 12px; }
+  .tabs { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 0 16px; }
+  .top nav { gap: 0 16px; }
+}

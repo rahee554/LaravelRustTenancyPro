@@ -11,6 +11,9 @@ use std::net::Ipv6Addr;
 /// The MySQL default port, used when a host carries none.
 pub const DEFAULT_PORT: u16 = 3306;
 
+/// The PostgreSQL default port, used when the host of a PostgreSQL tenant carries none.
+pub(crate) const POSTGRES_PORT: u16 = 5432;
+
 /// The host text is not a usable `host[:port]`. The message never repeats the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EndpointError;
@@ -35,6 +38,12 @@ impl std::error::Error for EndpointError {}
 ///
 /// [`EndpointError`] for any refused input.
 pub fn split_endpoint(raw: &str) -> Result<(&str, u16), EndpointError> {
+    split_endpoint_or(raw, DEFAULT_PORT)
+}
+
+/// [`split_endpoint`] for an engine whose default port is `default`: only a text without a port
+/// gets it.
+pub(crate) fn split_endpoint_or(raw: &str, default: u16) -> Result<(&str, u16), EndpointError> {
     let (host, port) = if let Some(rest) = raw.strip_prefix('[') {
         let (host, tail) = rest.split_once(']').ok_or(EndpointError)?;
         ipv6(host)?;
@@ -60,7 +69,7 @@ pub fn split_endpoint(raw: &str) -> Result<(&str, u16), EndpointError> {
     }
     let port = match port {
         Some(text) => parse_port(text)?,
-        None => DEFAULT_PORT,
+        None => default,
     };
     Ok((host, port))
 }
@@ -72,17 +81,34 @@ pub fn split_endpoint(raw: &str) -> Result<(&str, u16), EndpointError> {
 ///
 /// [`EndpointError`] when `host` is not a valid bare host.
 pub fn join_host_port(host: &str, port: u16) -> Result<String, EndpointError> {
-    let probe = split_endpoint(host)?;
-    if probe.0 != host || probe.1 != DEFAULT_PORT {
+    if port != DEFAULT_PORT {
+        return host_with_port(host, port);
+    }
+    let v6 = bare(host)?;
+    Ok(if v6 {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    })
+}
+
+/// `host:port`, with the port written whatever it is. For an engine whose default port is not
+/// [`DEFAULT_PORT`], where leaving 3306 out would mean another port.
+pub(crate) fn host_with_port(host: &str, port: u16) -> Result<String, EndpointError> {
+    Ok(if bare(host)? {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    })
+}
+
+/// Refuses a `host` that is not a valid bare host; tells whether it is an IPv6 literal.
+fn bare(host: &str) -> Result<bool, EndpointError> {
+    // Port 0 is never written, so it can only be the default given here.
+    if split_endpoint_or(host, 0)? != (host, 0) {
         return Err(EndpointError);
     }
-    let v6 = host.contains(':');
-    Ok(match (port == DEFAULT_PORT, v6) {
-        (true, false) => host.to_owned(),
-        (true, true) => format!("[{host}]"),
-        (false, false) => format!("{host}:{port}"),
-        (false, true) => format!("[{host}]:{port}"),
-    })
+    Ok(host.contains(':'))
 }
 
 fn ipv6(text: &str) -> Result<(), EndpointError> {
@@ -160,6 +186,24 @@ mod tests {
         assert_eq!(join_host_port("db:3307", 3308), Err(EndpointError));
         assert_eq!(join_host_port("", 3306), Err(EndpointError));
         assert_eq!(join_host_port("-h", 3306), Err(EndpointError));
+    }
+
+    /// Every port with every default: a written port is kept, and only a text without one gets the
+    /// default.
+    #[test]
+    fn the_default_port_is_used_only_when_none_is_written() {
+        for default in [3306, 5432] {
+            for (raw, host) in [("db", "db"), ("[::1]", "::1"), ("::1", "::1")] {
+                assert_eq!(split_endpoint_or(raw, default), Ok((host, default)));
+                for port in 1..=u16::MAX {
+                    let written = host_with_port(host, port).unwrap();
+                    assert_eq!(split_endpoint_or(&written, default), Ok((host, port)));
+                }
+            }
+        }
+        for bad in ["", "db:1", "[::1]", "-h", "[::1]:1"] {
+            assert_eq!(host_with_port(bad, 3306), Err(EndpointError), "{bad:?}");
+        }
     }
 
     #[test]

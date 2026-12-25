@@ -104,7 +104,7 @@ impl<'a> RestoreRequest<'a> {
 
 /// Pure: the id, the confirmation and the flag combination. Runs before any file or database
 /// access.
-pub(super) fn check_request(request: &RestoreRequest<'_>) -> Result<TenantId, BackupError> {
+pub(crate) fn check_request(request: &RestoreRequest<'_>) -> Result<TenantId, BackupError> {
     let id = TenantId::new(request.id).map_err(|_| BackupError::InvalidTenantId)?;
     if request.confirm != Some(id.as_str()) {
         return Err(BackupError::ConfirmationRequired(id.as_str().to_owned()));
@@ -116,7 +116,7 @@ pub(super) fn check_request(request: &RestoreRequest<'_>) -> Result<TenantId, Ba
 }
 
 /// Reads the tenant record and refuses a target the restore must not overwrite.
-pub(super) async fn check_target(
+pub(crate) async fn check_target(
     admin: &dyn TenantAdmin,
     tenant: &TenantId,
     db: &TenantDatabase,

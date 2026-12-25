@@ -1,14 +1,14 @@
 //! Router helpers that declare the three route scopes (feature `laravel`).
 //!
-//! Framework facts (laravel-rust-http 0.3.0, verified in the registry source):
-//! - `Router::domain` / `RouteGroup::domain` / `RouteGroup::group` (`src/routing/router.rs:338`,
-//!   `:441`, `:526`). A domain pattern of literal labels matches one host exactly
-//!   (`src/routing/domain.rs:46-59`), and a route with a domain wins over one without
-//!   (`router.rs:326-327`).
-//! - `Router::middleware` (`router.rs:343`) takes any `Middleware` (`IntoMiddleware` blanket impl,
-//!   `src/http/middleware/pipeline.rs:821`), so `TenantConnection` can be attached to a group.
-//! - `Routing::routes` registers without a middleware group (`src/routing/files.rs:38-42`).
-//! - A route's own middleware runs inside its group's (`src/routing/table.rs:858-859`). The
+//! Framework facts (laravel-rust-http 0.5.0, verified in the registry source):
+//! - `Router::domain` / `RouteGroup::domain` / `RouteGroup::group` (`src/routing/router.rs:340`,
+//!   `:452`, `:543`). A domain pattern of literal labels matches one host exactly
+//!   (`src/routing/domain.rs:46-58`), and a route with a domain wins over one without
+//!   (`router.rs:328-329`).
+//! - `Router::middleware` (`router.rs:345`) takes any `Middleware` (`IntoMiddleware` blanket impl,
+//!   `src/http/middleware/pipeline.rs:828`), so `TenantConnection` can be attached to a group.
+//! - `Routing::routes` registers without a middleware group (`src/routing/files.rs:39-42`).
+//! - A route's own middleware runs inside its group's (`src/routing/table.rs:839-840`). The
 //!   provider puts `TenantConnection` in the `web` and `api` groups (`provider.rs`), so a
 //!   tenant-only group registered there already runs on the tenant connection; `TenantScope`
 //!   then passes through instead of leasing a second time.
@@ -36,7 +36,7 @@ impl Middleware for TenantScope {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
         let entered = request.extension::<TenantContext>().is_some_and(|context| {
             // `default_connection_name` reads the `using_connection` override first
-            // (`laravel-rust-database-0.3.0/src/db.rs:317-321`).
+            // (`laravel-rust-database-0.5.0/src/db.rs:321-323`).
             db::manager().default_connection_name() == connection_name_of(&context.tenant().id)
         });
         if entered {
@@ -49,6 +49,7 @@ impl Middleware for TenantScope {
 
 /// Why a route group could not be declared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RouteGroupError {
     /// No central domain is configured, so a central-only group would match nothing (or, if it
     /// were registered without a domain, every host). Refused instead.

@@ -54,6 +54,7 @@ fn scope(raw: &str) -> TenantScope {
             name: DatabaseName::new("t").unwrap(),
             username: "u".into(),
             password: Secret::new("p"),
+            engine: None,
         },
     };
     let load = |_: TenantId| -> Ready<Result<Option<Tenant>, Infallible>> {

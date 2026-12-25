@@ -57,6 +57,44 @@ fn a_failed_backup_stops_the_restore_and_leaves_no_file() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// A load is not one transaction: a client that fails or is killed part-way leaves some tables new
+/// and some old, so the error must say so and name the file that has the earlier data.
+#[test]
+fn a_load_that_fails_or_is_killed_says_the_database_may_be_partly_restored() {
+    let (d, mut settings) = with_dump("guard-load-fails");
+    settings.timeout = std::time::Duration::from_secs(7200);
+    let failing = FakeRunner::new(DUMP_A).failing("mysql");
+    let late = FakeRunner::new(DUMP_A).too_slow("mysql");
+    for (runner, at, reason) in [
+        (failing, 21, "simulated failure"),
+        (late, 22, "ran longer than 7200 seconds"),
+    ] {
+        let with_backup = request("a", "a.sql").backup(backup_at(at));
+        let err = run(&suspended(), &runner, &settings, &with_backup).unwrap_err();
+        let expected = d.join(format!("a-{at}.sql"));
+        assert!(
+            matches!(&err, BackupError::RestoreFailed { pre_restore_backup: Some(file), .. }
+                if *file == expected),
+            "{err:?}"
+        );
+        let text = err.to_string();
+        for part in [reason, "partly restored", &expected.display().to_string()] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(expected.exists(), "the backup is kept");
+
+        let err = run(&suspended(), &runner, &settings, &request("a", "a.sql")).unwrap_err();
+        let text = err.to_string();
+        assert!(text.contains("No pre-restore backup was taken"), "{text}");
+    }
+    // Without a client nothing was loaded, so nothing is said about the data.
+    let mut missing = FakeRunner::new(DUMP_A);
+    missing.result = Err(());
+    let err = run(&suspended(), &missing, &settings, &request("a", "a.sql")).unwrap_err();
+    assert!(matches!(err, BackupError::ToolMissing(_)), "{err:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn an_existing_backup_name_is_never_overwritten() {
     let (d, settings) = with_dump("guard-backup-exists");

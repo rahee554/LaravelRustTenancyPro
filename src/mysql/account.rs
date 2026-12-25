@@ -14,6 +14,7 @@ pub const MAX_USER_LEN: usize = 32;
 
 /// The account name or host is not allowed. The message never repeats the rejected text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AccountError {
     /// A user must be `[A-Za-z0-9_]{1,32}`.
     InvalidUser,
@@ -106,6 +107,12 @@ pub fn tenant_user_name(database: &DatabaseName) -> DbUser {
     DbUser(name)
 }
 
+/// The second account name of a tenant database, used by rotation (`tenant:db-users`): the name of
+/// [`tenant_user_name`] with `v_` instead of `u_`, so it is never another database's first name.
+pub fn tenant_user_twin(database: &DatabaseName) -> DbUser {
+    DbUser(format!("v{}", &tenant_user_name(database).as_str()[1..]))
+}
+
 fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, b| {
         (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
@@ -152,6 +159,17 @@ mod tests {
         assert_eq!(tenant_user_name(&db).as_str(), "u_tenant_acme");
         let edge = DatabaseName::new("a".repeat(30)).unwrap();
         assert_eq!(tenant_user_name(&edge).as_str().len(), 32);
+    }
+
+    #[test]
+    fn the_twin_differs_only_in_its_prefix() {
+        for name in ["acme".to_owned(), "a".repeat(30), "a".repeat(60)] {
+            let db = DatabaseName::new(name).unwrap();
+            let (first, twin) = (tenant_user_name(&db), tenant_user_twin(&db));
+            assert_eq!(first.as_str()[1..], twin.as_str()[1..]);
+            assert!(twin.as_str().starts_with("v_"));
+            assert!(DbUser::new(twin.as_str()).is_ok());
+        }
     }
 
     #[test]

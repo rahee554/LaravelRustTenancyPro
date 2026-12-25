@@ -224,6 +224,30 @@ fn a_failure_at_each_step_rolls_back_completely_and_a_retry_succeeds() {
     }
 }
 
+/// The last step reports an error although it may have applied (a lost reply).
+#[test]
+fn a_last_step_with_an_unknown_outcome_drops_nothing() {
+    // The row says the tenant is finished, so the create succeeded.
+    let admin = FakeAdmin::default().failing_at("finish_reply");
+    create_acme(&admin).unwrap();
+    // The row cannot be read: everything stays and is reported.
+    for step in ["finish", "finish_reply"] {
+        let admin = FakeAdmin::default()
+            .failing_at(step)
+            .failing_at("provisioning");
+        let err = create_acme(&admin).unwrap_err();
+        let AdminError::CreateFailed { leftovers, .. } = &err else {
+            panic!("{step}: {err:?}")
+        };
+        assert_eq!(leftovers.len(), 1, "{step}: {leftovers:?}");
+        assert!(err.to_string().contains("tenant_acme (kept"), "{err}");
+        assert!(admin.has_record("acme"), "{step}");
+        assert_eq!(*admin.databases.lock().unwrap(), ["tenant_acme"], "{step}");
+        let log = admin.log.lock().unwrap().clone();
+        assert!(!log.iter().any(|l| l.starts_with("rollback")), "{log:?}");
+    }
+}
+
 #[test]
 fn a_database_this_call_did_not_make_is_never_dropped() {
     let admin = FakeAdmin::default();

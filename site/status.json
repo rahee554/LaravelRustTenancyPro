@@ -1,0 +1,502 @@
+{
+  "_how_to_update": [
+    "This is the only place that says how far a feature is. The homepage, the roadmap and the status",
+    "notes on the other pages are written from it.",
+    "1. Edit the feature below. state is one of: achieved, in-progress, planned.",
+    "2. An achieved feature needs proof: the test or run that shows it. The build stops without one.",
+    "3. Set updated to today's date (YYYY-MM-DD).",
+    "4. Run: bash scripts/build-pages.sh    (it builds _site/ and checks every link)",
+    "Commit this file only. The pages are generated and never committed.",
+    "To add a run, append to runs. To show a feature's state on a page, put {{state:ID}} on a line of",
+    "its own in site/pages/. page is the address where the feature is explained, or empty.",
+    "Never write a machine path, a user name or an email address here: this file is published."
+  ],
+  "updated": "2026-12-25",
+  "version": "0.1.0-beta.1",
+  "features": [
+    {
+      "id": "routing",
+      "area": "Requests",
+      "state": "achieved",
+      "page": "/guide/requests/",
+      "name": "One database per tenant, chosen for each request",
+      "what": "The request is matched to a tenant and its handler runs on that tenant's own connection.",
+      "proof": "Two-tenant live tests on MySQL 8.4 and MariaDB 10.4: tests/mysql_integration.rs and tests/concurrency.rs."
+    },
+    {
+      "id": "resolvers",
+      "area": "Requests",
+      "state": "achieved",
+      "page": "/guide/requests/#ways",
+      "name": "Five ways to find the tenant",
+      "what": "Domain, path, header, query or origin. The last three are read only from a proxy you trust.",
+      "proof": "Unit tests, and tests/resolver_headers.rs, resolver_query.rs and resolver_origin.rs."
+    },
+    {
+      "id": "refusal",
+      "area": "Requests",
+      "state": "achieved",
+      "page": "/guide/requests/#refused",
+      "name": "Refusal instead of a guess",
+      "what": "No tenant, an unknown tenant and a tenant that is switched off all get the same 404.",
+      "proof": "Tests under tests/isolation/, and the recorded run of examples/basic."
+    },
+    {
+      "id": "boot-checks",
+      "area": "Requests",
+      "state": "achieved",
+      "page": "/configuration/",
+      "name": "Settings checked at start",
+      "what": "The application does not start on a bad tenancy or session setting. It lists every problem at once.",
+      "proof": "tests/provider_boot.rs and tests/session_boot.rs."
+    },
+    {
+      "id": "homepage",
+      "area": "Requests",
+      "state": "achieved",
+      "page": "/guide/requests/#homepage",
+      "name": "A homepage per tenant",
+      "what": "A page with the tenant's own title, colours and logo, from the tenant's profile.",
+      "proof": "tests/site_http.rs, site_isolation.rs and site_hardening.rs."
+    },
+    {
+      "id": "urls",
+      "area": "Requests",
+      "state": "in-progress",
+      "page": "",
+      "name": "Tenant links and custom domains",
+      "what": "Build and sign links to a tenant, manage its own domains and redirect to the main one.",
+      "proof": "Tenant domain commands (tenant:domain:attach, detach, list, primary) and the admin pages are in the code. Live runs are still to do."
+    },
+    {
+      "id": "more-resolvers",
+      "area": "Requests",
+      "state": "in-progress",
+      "page": "/guide/requests/#ways",
+      "name": "Subdomain resolver",
+      "what": "Read the tenant from a subdomain: one label below a configured base domain. Routes made for a tenant in the path are not finished. The domain, path, header, query and origin resolvers are there too.",
+      "proof": "Subdomain resolver: unit tests, passed on 2026-12-25 with all features. Path tenant routes are not finished."
+    },
+    {
+      "id": "modules",
+      "area": "Tenants and modules",
+      "state": "achieved",
+      "page": "/guide/modules/",
+      "name": "Modules per tenant",
+      "what": "Each tenant has only the modules it enabled, with their migrations and seeders. Disabling one keeps its tables.",
+      "proof": "Unit tests, and the documented setup run live in tests/agent_setup_wiring/."
+    },
+    {
+      "id": "lifecycle",
+      "area": "Tenants and modules",
+      "state": "achieved",
+      "page": "/operations/",
+      "name": "Create, activate, suspend and drop",
+      "what": "Commands that check first and undo what they made when a step fails.",
+      "proof": "tests/commands_admin.rs and commands_admin_rollback.rs, and a live run from an empty server to a dropped tenant."
+    },
+    {
+      "id": "maintenance",
+      "area": "Tenants and modules",
+      "state": "achieved",
+      "page": "/operations/#maintenance",
+      "name": "Maintenance for one tenant, all tenants or the central application",
+      "what": "Answers 503 with your message without changing the tenant's status.",
+      "proof": "Tests in process and on an SQLite central table. Not yet run on a live MySQL server."
+    },
+    {
+      "id": "scheduled-deletion",
+      "area": "Tenants and modules",
+      "state": "achieved",
+      "page": "/operations/#delete",
+      "name": "Deletion after a grace period",
+      "what": "Schedule a deletion, change your mind, or let the purge back the tenant up and drop it.",
+      "proof": "Unit tests and a live MySQL 8.4 run on 2026-12-25."
+    },
+    {
+      "id": "settings-events",
+      "area": "Tenants and modules",
+      "state": "achieved",
+      "page": "/guide/modules/#events",
+      "name": "Settings and lifecycle events",
+      "what": "Settings stored per tenant, and events when a tenant is created, activated, suspended or dropped.",
+      "proof": "Unit tests."
+    },
+    {
+      "id": "all-tenants",
+      "area": "Tenants and modules",
+      "state": "in-progress",
+      "page": "/commands/#tenant-run",
+      "name": "One command for all tenants",
+      "what": "Run a command of your own, or a piece of code, for every tenant or for the ones you name, and get a result for each.",
+      "proof": "tenant:run is in the code with tests in src/run_each and src/commands/tenant_run. Not yet run on a live MySQL server."
+    },
+    {
+      "id": "rolling",
+      "area": "Tenants and modules",
+      "state": "in-progress",
+      "page": "",
+      "name": "Rolling migrations",
+      "what": "Try a few tenants first, then go on in batches. Pause, resume and retry the ones that failed.",
+      "proof": "Code and unit tests in src/rolling; tests/rolling_live.rs exists. Live run not recorded yet."
+    },
+    {
+      "id": "migrate-fresh",
+      "area": "Tenants and modules",
+      "state": "in-progress",
+      "page": "",
+      "name": "A guarded migrate-fresh",
+      "what": "Empty one tenant and migrate it again, with checks that make it hard to do by mistake.",
+      "proof": "tenant:migrate-fresh is in the code with tests in src/commands/tenant_migrate_fresh. Live run not recorded yet."
+    },
+    {
+      "id": "install-doctor",
+      "area": "Tenants and modules",
+      "state": "in-progress",
+      "page": "",
+      "name": "Install and doctor commands",
+      "what": "Set the package up with one command, and find lost databases and wrong settings with another.",
+      "proof": "tenancy:install and tenant:doctor are in the code, with tests in src/commands. Live run not recorded yet."
+    },
+    {
+      "id": "encrypted-settings",
+      "area": "Tenants and modules",
+      "state": "in-progress",
+      "page": "",
+      "name": "Encrypted tenant settings",
+      "what": "Settings that are not readable in the central database.",
+      "proof": "Code in src/tenant_settings. Live run not recorded yet."
+    },
+    {
+      "id": "resources",
+      "area": "Isolation",
+      "state": "achieved",
+      "page": "/guide/resources/",
+      "name": "Cache, sessions, files, logs and channels kept apart",
+      "what": "Helpers that put the tenant in the key, the folder, the log line and the channel name, and fail without one.",
+      "proof": "Tests under tests/isolation/, tests/storage_isolation.rs and session_boot.rs."
+    },
+    {
+      "id": "jobs",
+      "area": "Isolation",
+      "state": "achieved",
+      "page": "/guide/resources/#jobs",
+      "name": "Queued jobs that carry their tenant",
+      "what": "A job enters its own tenant before it runs. A job without a valid tenant never runs.",
+      "proof": "Unit tests with the framework's queue:work on an in-memory queue."
+    },
+    {
+      "id": "mail",
+      "area": "Isolation",
+      "state": "achieved",
+      "page": "/guide/resources/#mail",
+      "name": "Mail with the tenant's own sender",
+      "what": "Sender and server settings per tenant. Your application supplies the part that sends.",
+      "proof": "tests/mail_isolation.rs and mail_sink.rs."
+    },
+    {
+      "id": "limits",
+      "area": "Isolation",
+      "state": "achieved",
+      "page": "/guide/resources/#limits",
+      "name": "Rate and sign-in limits per tenant",
+      "what": "One tenant's traffic cannot use up another tenant's limit.",
+      "proof": "Unit tests of TenantThrottle and tenant_login_key."
+    },
+    {
+      "id": "impersonation",
+      "area": "Isolation",
+      "state": "achieved",
+      "page": "/security/#impersonation",
+      "name": "Sign in to a tenant with a one-time token",
+      "what": "For support staff. It needs your policy and writes an audit record first. Login handoff works the same way and is experimental.",
+      "proof": "Unit tests of every decision. Your application supplies the routes. Handoff has had no independent review."
+    },
+    {
+      "id": "queue-worker",
+      "area": "Isolation",
+      "state": "in-progress",
+      "page": "/guide/resources/#jobs",
+      "name": "Isolation tests with a real queue worker",
+      "what": "The same checks with a separate worker process and a real queue, not one in memory.",
+      "proof": "tests/queue_worker_isolation.rs exists. Its run on a real queue worker is still to record."
+    },
+    {
+      "id": "sign-in",
+      "area": "Isolation",
+      "state": "in-progress",
+      "page": "",
+      "name": "Tenant sign-in checks and ready routes",
+      "what": "Check that a user belongs to the tenant, with routes for impersonation and handoff that you only have to add.",
+      "proof": "Impersonation and handoff are in the code with tests (src/impersonation, src/handoff_tests.rs). Live run not recorded yet."
+    },
+    {
+      "id": "spawned",
+      "area": "Isolation",
+      "state": "in-progress",
+      "page": "",
+      "name": "The tenant in spawned tasks and streams",
+      "what": "Work that goes on after the handler returns stays inside its tenant.",
+      "proof": "Written. No test file found for it yet."
+    },
+    {
+      "id": "workflows",
+      "area": "Isolation",
+      "state": "in-progress",
+      "page": "",
+      "name": "Tenant-aware workflows",
+      "what": "Laravel Rust workflows whose runs belong to one tenant.",
+      "proof": "Code in src/workflows. Live run not recorded yet."
+    },
+    {
+      "id": "mysql",
+      "area": "Databases",
+      "state": "achieved",
+      "page": "/databases/#mysql",
+      "name": "MySQL tenants",
+      "what": "The complete path: tenants, migrations, commands, backup and restore.",
+      "proof": "Eight live suites on MySQL 8.4.13, 2026-12-25."
+    },
+    {
+      "id": "mariadb",
+      "area": "Databases",
+      "state": "achieved",
+      "page": "/databases/#mariadb",
+      "name": "MariaDB tenants",
+      "what": "The same path with MariaDB's own SQL. Per-tenant database users are refused.",
+      "proof": "Six live suites on MariaDB 10.4.32, 2026-12-24."
+    },
+    {
+      "id": "sqlite",
+      "area": "Databases",
+      "state": "achieved",
+      "page": "/databases/#sqlite",
+      "name": "SQLite tenants",
+      "what": "One file per tenant. Your application creates and migrates the files.",
+      "proof": "tests/sqlite_isolation.rs and the recorded run of examples/basic (made before each tenant got its own folder)."
+    },
+    {
+      "id": "postgres",
+      "area": "Databases",
+      "state": "achieved",
+      "page": "/databases/#postgresql",
+      "name": "PostgreSQL tenant connections",
+      "what": "TLS required by default. There is no tenant:create for PostgreSQL yet.",
+      "proof": "Isolation canary on PostgreSQL 17 with laravel-rust 0.5.0 (run reported by the coordinator). Earlier runs on PostgreSQL 16 on 2026-12-21 and 2026-12-23. Versions 13 and 14 have not been run."
+    },
+    {
+      "id": "db-users",
+      "area": "Databases",
+      "state": "achieved",
+      "page": "/security/#database-users",
+      "name": "A database user per tenant",
+      "what": "Opt in. The server itself then refuses one tenant's login on another tenant's database.",
+      "proof": "tests/tenant_user.rs on MySQL 8.4 and tests/postgres_canary.rs on PostgreSQL 16."
+    },
+    {
+      "id": "db-accounts",
+      "area": "Databases",
+      "state": "in-progress",
+      "page": "/security/#database-users",
+      "name": "Commands for database users",
+      "what": "Create, repair and change the password of each tenant's own database user.",
+      "proof": "tenant:db-users is in the code (src/commands/tenant_db_users.rs). Live runs on PostgreSQL are in tests/db_users_live_postgres.rs."
+    },
+    {
+      "id": "pending-databases",
+      "area": "Databases",
+      "state": "in-progress",
+      "page": "",
+      "name": "Databases made ahead of time",
+      "what": "A new tenant takes a database that is already there.",
+      "proof": "tenant:pending-create, -list, -migrate and -clear are in the code, with tests/pending_live.rs. Live run not recorded yet."
+    },
+    {
+      "id": "server-registry",
+      "area": "Databases",
+      "state": "in-progress",
+      "page": "/commands/#servers",
+      "name": "A registry of database servers",
+      "what": "Add servers by name and check them. Today the commands only read.",
+      "proof": "tenancy:server-* commands and src/servers are in the code. Live run not recorded yet."
+    },
+    {
+      "id": "shared-database",
+      "area": "Databases",
+      "state": "in-progress",
+      "page": "/databases/#shared",
+      "name": "Tenants that share one database",
+      "what": "Rows of several tenants in the same tables, with row-level security on PostgreSQL. Refused today: every tenant needs its own database.",
+      "proof": "Code in src/shared_database and tests/shared_database_live.rs. Not served in the default mode (ADR-0006)."
+    },
+    {
+      "id": "backup-mysql",
+      "area": "Backup and data",
+      "state": "achieved",
+      "page": "/backup/",
+      "name": "Backup and restore for MySQL and MariaDB",
+      "what": "One tenant at a time. A dump is read and checked before anything is loaded.",
+      "proof": "tests/backup_live.rs and ops_backup.rs on MySQL 8.4.13 and MariaDB 10.4.32."
+    },
+    {
+      "id": "test-page",
+      "area": "Testing and release",
+      "state": "in-progress",
+      "page": "/test-page/",
+      "name": "A test page inside the package",
+      "what": "A page inside the Admin Console, at /tenancy-pro/tests, for signed-in owners. It shows whether tenants are kept apart. Off by default.",
+      "proof": "Routes, page and tests are in the code, and the library tests passed on 2026-12-25. Demo sign-in was checked by hand on SQLite."
+    },
+    {
+      "id": "backup-files",
+      "area": "Backup and data",
+      "state": "in-progress",
+      "page": "/backup/#other-engines",
+      "name": "Backup and restore for SQLite and PostgreSQL",
+      "what": "The same two commands on the other two engines. Either all of a restore is applied or none of it. Do not use tenant:restore for PostgreSQL tenants yet.",
+      "proof": "SQLite: 13 tests on real files (tests/backup_sqlite.rs). PostgreSQL: tests/postgres_backup_live.rs, not re-run on the final code yet."
+    },
+    {
+      "id": "tenant-folder",
+      "area": "Backup and data",
+      "state": "in-progress",
+      "page": "/backup/#folder",
+      "name": "One folder per tenant",
+      "what": "Files, an SQLite database and backups of a tenant together in storage/tenants/<id>/.",
+      "proof": "The code uses this layout now. The full set of checks has not been run on it yet."
+    },
+    {
+      "id": "copy-convert",
+      "area": "Backup and data",
+      "state": "planned",
+      "page": "",
+      "name": "Copy a tenant, or move it to another database engine",
+      "what": "Between SQLite, MySQL, MariaDB and PostgreSQL. The design is being written.",
+      "proof": "Design in ADR-0012. No copy or conversion command exists in the code yet."
+    },
+    {
+      "id": "admin-console",
+      "area": "Backup and data",
+      "state": "in-progress",
+      "page": "",
+      "name": "The admin console",
+      "what": "A signed-in web console for operators. Off by default: TENANCY_PRO_ADMIN, a central domain and a secret token. Pages for tenants, maintenance, suspend with a reason, create, migrations, modules, homepages, sizes, errors, jobs and the audit log.",
+      "proof": "Pages, sign-in and the owner-only restore, deletion and purge pages are in the code (src/admin_console/routes/danger.rs). They are off until TENANCY_PRO_ADMIN_DANGEROUS=true. Live runs on a real server are still to do."
+    },
+    {
+      "id": "usage",
+      "area": "Backup and data",
+      "state": "in-progress",
+      "page": "",
+      "name": "A usage report",
+      "what": "How much database and file space each tenant uses.",
+      "proof": "tenant:usage is in the code (src/commands/tenant_usage.rs). Live run not recorded yet."
+    },
+    {
+      "id": "sync",
+      "area": "Backup and data",
+      "state": "in-progress",
+      "page": "",
+      "name": "Central rows copied into tenants",
+      "what": "Keep a copy of a central row, such as a user, up to date in every tenant that needs it.",
+      "proof": "tenant:sync is in the code (src/syncing). Live run not recorded yet."
+    },
+    {
+      "id": "testing-helpers",
+      "area": "Testing and release",
+      "state": "in-progress",
+      "page": "",
+      "name": "Test helpers for applications",
+      "what": "Make a tenant in a test, work in it and remove it.",
+      "proof": "The testing feature and src/testing are in the code. Not yet used in a release run."
+    },
+    {
+      "id": "release",
+      "area": "Testing and release",
+      "state": "in-progress",
+      "page": "",
+      "name": "Release 0.1.0-beta.1 on crates.io",
+      "what": "The beta is ready to publish. Install it with the exact version 0.1.0-beta.1.",
+      "proof": "Not yet published. The owner releases it through the release workflow."
+    },
+    {
+      "id": "engine-per-tenant",
+      "area": "Databases",
+      "state": "in-progress",
+      "page": "",
+      "name": "One database engine per tenant",
+      "what": "Each tenant records which engine its database uses, and the crate resolves it for each tenant.",
+      "proof": "Engine per tenant is in the code (src/database_mode and the tenant engine types). Live runs on mixed engines are still to do."
+    },
+    {
+      "id": "row-transfer",
+      "area": "Backup and data",
+      "state": "in-progress",
+      "page": "",
+      "name": "Row transfer values for copy and conversion",
+      "what": "The cells, families, canonical form and digests that move rows between database engines. Part of copying a tenant.",
+      "proof": "Code and tests in src/transfer. No copy or conversion command uses it yet."
+    },
+    {
+      "id": "website",
+      "area": "Testing and release",
+      "state": "in-progress",
+      "page": "",
+      "name": "The documentation website",
+      "what": "The guides, commands, settings and this status page, built from site/ by scripts/build-pages.sh.",
+      "proof": "Not compiled, tested or published yet. Being written."
+    }
+  ],
+  "now": [
+    "Finishing the full test run of the code, and the browser tests, on the final code.",
+    "Backup and restore for SQLite and PostgreSQL: fixing two serious PostgreSQL problems found in review. Do not use tenant:restore for PostgreSQL tenants yet.",
+    "The admin console: pages, sign-in, and the owner-only restore, deletion and purge pages are in the code. They are off by default. Live runs are still to do.",
+    "Copying a tenant and moving it to another database engine: the design is being written (ADR-0012).",
+    "tenant:run: written and tested on SQLite. Not reviewed yet."
+  ],
+  "runs": [
+    {
+      "date": "2026-12-25",
+      "subject": "MySQL 8.4.13",
+      "result": "8 live suites passed",
+      "conditions": "A throw-away server with its data in memory. Tenants, central migrations, the documented setup, backup and restore, dropping a tenant, database users and concurrent tenants."
+    },
+    {
+      "date": "2026-12-25",
+      "subject": "Browser tests of a sample application",
+      "result": "262 passed, 0 failed, 4 could not be tested",
+      "conditions": "Redis, MySQL 8 and PostgreSQL with data in memory. The four that could not run are sessions on the second and third servers. Record: docs/TEST-COVERAGE.md."
+    },
+    {
+      "date": "2026-12-25",
+      "subject": "One minute of mixed load",
+      "result": "35,043 replies, 0 errors, 0 answers from another tenant",
+      "conditions": "14 tenants and 56 clients on MySQL 8, PostgreSQL and SQLite at the same time, on one local computer. Record: docs/TEST-COVERAGE.md."
+    },
+    {
+      "date": "2026-12-25",
+      "subject": "Twenty seconds of mixed load with MariaDB",
+      "result": "11,944 replies, 0 errors, 0 answers from another tenant",
+      "conditions": "The same sample application, with MariaDB added. Record: docs/TEST-COVERAGE.md."
+    },
+    {
+      "date": "2026-12-24",
+      "subject": "MariaDB 10.4.32",
+      "result": "6 live suites passed",
+      "conditions": "The two backup suites were also run with the MySQL 8.4 client tools."
+    },
+    {
+      "date": "2026-12-24",
+      "subject": "Tests that need no server",
+      "result": "1,059 passed, 0 failed, 14 skipped",
+      "conditions": "Features mysql and sqlite on Laravel Rust 0.5.0. The 14 need a live server."
+    },
+    {
+      "date": "2026-12-21",
+      "subject": "PostgreSQL 16",
+      "result": "Isolation canary passed",
+      "conditions": "Two tenant databases and roles, each refused by the other. Versions 13 and 14 have not been run."
+    }
+  ],
+  "runs_note": "All runs listed here were made before per-tenant folders, SQLite and PostgreSQL backups and the package's own test page were added. The records are in docs/TEST-COVERAGE.md. The full set has to run again on the finished code. These checks have not run on GitHub's servers yet, and line coverage has not been measured."
+}

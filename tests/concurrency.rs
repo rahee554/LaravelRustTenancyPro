@@ -23,6 +23,7 @@ fn tenant(i: usize) -> Tenant {
             name: DatabaseName::new(format!("tenant_t{i}")).unwrap(),
             username: "app".into(),
             password: Secret::new("stress-test-password"),
+            engine: None,
         },
     }
 }
@@ -109,6 +110,7 @@ fn stress(tenants: usize, threads: usize) {
                         Err(PoolError::SettingsChanged | PoolError::EngineMismatch) => {
                             sink.violations.fetch_add(1, Ordering::SeqCst);
                         }
+                        Err(other) => panic!("unexpected refusal: {other}"),
                     }
                 }
             })
@@ -283,6 +285,7 @@ mod live {
                     name: DatabaseName::new(db_name("tp_t002", i)).unwrap(),
                     username: server.user.clone(),
                     password: Secret::new(server.password.clone()),
+                    engine: None,
                 },
             })
             .collect();

@@ -133,3 +133,13 @@ fn hostile_host_or_user_is_refused() {
     d.username = "a b".to_owned();
     assert!(dump_command(&settings, &d).is_err());
 }
+
+/// `mysqldump` and `mysql` are never pointed at a tenant that is stored on another engine.
+#[test]
+fn a_tenant_of_another_engine_gets_no_command() {
+    for engine in crate::ConnectionEngine::ALL {
+        let command = connection_args(&db("pw").on_engine(*engine));
+        let own = ["mysql", "mariadb"].contains(&engine.as_str());
+        assert_eq!(command.is_ok(), own, "{engine}");
+    }
+}

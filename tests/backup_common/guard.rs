@@ -106,7 +106,7 @@ impl TenantAdmin for Admin {
         &'a self,
         _: &'a TenantId,
         _: &'a DatabaseName,
-    ) -> BoxFuture<'a, BackendResult<()>> {
+    ) -> BoxFuture<'a, BackendResult<bool>> {
         Box::pin(async { Err(BackendError::new("not used")) })
     }
 }

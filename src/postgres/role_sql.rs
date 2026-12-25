@@ -17,10 +17,11 @@ use super::scram::ScramVerifier;
 use crate::secret::Secret;
 
 /// Whether a role named `$1` exists. `pg_roles` is readable by every role.
-pub(super) const ROLE_EXISTS: &str = "SELECT 1::bigint FROM pg_roles WHERE rolname = $1::text";
+pub(super) const ROLE_EXISTS: &str =
+    "SELECT 1::bigint FROM pg_catalog.pg_roles WHERE rolname = $1::text";
 
 /// The database a connection is on, to check a tenant connection before granting through it.
-pub(super) const CURRENT_DATABASE: &str = "SELECT current_database()::text";
+pub(super) const CURRENT_DATABASE: &str = "SELECT pg_catalog.current_database()::text";
 
 /// Login only, with every server-wide power refused explicitly.
 pub(super) const ROLE_ATTRIBUTES: &str =
@@ -49,20 +50,29 @@ pub(super) fn create_role(
     ))
 }
 
+/// The comment on role `$1`: no row when there is no such role, empty when it has none.
+pub(super) const ROLE_COMMENT: &str = "SELECT COALESCE(pg_catalog.shobj_description(oid, 'pg_authid'), '') \
+     FROM pg_catalog.pg_roles WHERE rolname = $1::text";
+
+/// `COMMENT ON ROLE`. `comment` must hold no quote: it is this crate's mark and a validated name.
+pub(super) fn comment_role(role: &PgRole, comment: &str) -> String {
+    format!("COMMENT ON ROLE {} IS '{comment}'", role.quoted())
+}
+
 /// Whether role `$1` may create objects in the schema named `$2`; false when no such schema exists
 /// (a dropped `public`). Bound, never spliced. One privilege per call: given a list, PostgreSQL
 /// answers true when any one of them is held.
 pub(super) const SCHEMA_CREATE_HELD: &str = "SELECT COALESCE((SELECT \
-     has_schema_privilege($1::text::name, n.oid, 'CREATE') FROM pg_namespace n \
+     pg_catalog.has_schema_privilege($1::text::name, n.oid, 'CREATE') FROM pg_catalog.pg_namespace n \
      WHERE n.nspname = $2::text), false)::int::bigint";
 
 /// Whether role `$1` may create temporary tables in database `$2` (an error if it is missing).
 pub(super) const DATABASE_TEMPORARY_HELD: &str =
-    "SELECT has_database_privilege($1::text::name, $2::text, 'TEMPORARY')::int::bigint";
+    "SELECT pg_catalog.has_database_privilege($1::text::name, $2::text, 'TEMPORARY')::int::bigint";
 
 /// Whether role `$1` may create schemas in database `$2` (an error if it is missing).
 pub(super) const DATABASE_CREATE_HELD: &str =
-    "SELECT has_database_privilege($1::text::name, $2::text, 'CREATE')::int::bigint";
+    "SELECT pg_catalog.has_database_privilege($1::text::name, $2::text, 'CREATE')::int::bigint";
 
 /// A privilege the new role must not hold once the grants ran: the lookup, the object it is bound
 /// to (`$2`) and a fixed description for the error.
@@ -107,7 +117,7 @@ pub(super) fn forbidden(database: &str, schema: &str) -> Vec<Forbidden> {
 /// Revokes `PUBLIC`'s `CREATE` on schema `public` when that schema exists (an application may have
 /// dropped it). Fixed text: nothing is spliced.
 pub(super) const REVOKE_PUBLIC_SCHEMA_CREATE: &str = "DO $tp_public$ BEGIN IF EXISTS \
-     (SELECT 1 FROM pg_namespace WHERE nspname = 'public') THEN \
+     (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'public') THEN \
      REVOKE CREATE ON SCHEMA public FROM PUBLIC; END IF; END $tp_public$";
 
 /// `GRANT CONNECT ON DATABASE "db" TO "role"`. `PUBLIC`'s `CONNECT` and `TEMPORARY` on this

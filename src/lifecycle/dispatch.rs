@@ -15,8 +15,8 @@
 //! # Framework wiring (`laravel` feature)
 //!
 //! `fire` hands the event to the framework's own dispatcher, `laravel::event::dispatch`
-//! (laravel-rust 0.4.0: `laravel-rust-events-0.4.0/src/event/mod.rs:466`, re-exported at
-//! `laravel-rust-0.4.0/src/event.rs:49`). Applications listen with
+//! (laravel-rust 0.5.0: `laravel-rust-events-0.5.0/src/event/mod.rs:466`, re-exported at
+//! `laravel-rust-0.5.0/src/event.rs:49`). Applications listen with
 //! `Dispatcher::listen` or `#[listener]` on an `Event<TenantSuspended>` and so on. That dispatcher
 //! accepts any `Send + Sync + 'static` type, which [`TenantEvent`] already requires, so the
 //! events need no derive. Inside a database transaction the framework holds the listeners until
@@ -24,10 +24,10 @@
 //!
 //! The transition has already happened when the event is sent, so `fire` never returns a
 //! listener's error to the caller. It reports it through `laravel::report`
-//! (`laravel-rust-core-0.4.0/src/error.rs:1217`) and returns `Delivery::Failed`. Outside an
+//! (`laravel-rust-core-0.5.0/src/error.rs:1217`) and returns `Delivery::Failed`. Outside an
 //! application context, where the framework's `dispatch` would panic, it sends nothing and returns
 //! `Delivery::OutsideApplication`; the check is `laravel::context::Context::current`
-//! (`laravel-rust-core-0.4.0/src/context/mod.rs:499`).
+//! (`laravel-rust-core-0.5.0/src/context/mod.rs:508`).
 //!
 //! Without the `laravel` feature the events are plain data. Send them over whatever channel the
 //! application uses.

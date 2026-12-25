@@ -4,6 +4,7 @@ use super::MAX_DOMAIN_LEN;
 
 /// Why a host was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DomainError {
     /// The input is empty.
     Empty,

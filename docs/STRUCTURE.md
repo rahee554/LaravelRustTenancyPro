@@ -49,10 +49,13 @@ Generated from the source tree. Line counts are measured (`wc -l`, 2026-12-20), 
 | src/session/ | 6 | 806 | Boot checks, session guard, tests |
 | src/site/ | 4 | 527 | Profile file source, renderer, assets, routes |
 | src/storage/ | 4 | 491 | `TenantDisk`, path rules, settings |
+| src/tenant_auth/ | 19 | 2976 | Tenant users: impersonation and handoff routes, session guard, member check, central table `tenancy_sign_ins` |
 | src/mail/ | 2 | 324 | Includes `tests.rs`; `framework.rs` builds a framework `Message` and `MailerConfig` |
-| src/database/migrations/ | 5 | 313 | `000001` tenants, `000002` domains, `000003` tenant_seed_ledger, `000004` tenant_modules, `000005` tenant_deletions |
+| src/central_console/ | 93 | 12000 | The test page of the Admin Console (ADR-0011, feature `central-console`); its routes and gate are in `src/admin_console/test_page/`. `provider.rs`, `mounting.rs` and `gate.rs` (switches), `call.rs` (what the console may ask), `guard.rs`, `access.rs`, `door.rs` (tenant probes), `options.rs`; `central/` runs the checks, `probes/` answers on tenant hosts, `operations/` maintenance, backup and restore, `demo/` the demo tenants; pages in `resources/central-console/` and `resources/tenant-console/` |
+| src/rolling/ | 14 | 2420 | Rolling tenant migrations: `state.rs` (pure state machine), `store.rs` (central tables), `control.rs` (start, pause, resume, cancel, retry), `claim.rs` and `work.rs` (the worker), `status.rs`; the command is `src/commands/tenant_rollout.rs` |
+| src/database/migrations/ | 9 | 536 | `000001` tenants, `000002` domains, `000003` tenant_seed_ledger, `000004` tenant_modules, `000005` tenant_deletions, `000006` the `db_engine` column of tenants, `2026_12_25_000001` tenant_rollouts and tenant_rollout_tenants, `2026_12_25_000009` tenant_pending_databases, `2026_12_25_000020` database_servers |
 
-Rule: one concern per file, split before about 300 lines (D-012). Files over the limit today, tests apart: `src/tenant.rs` (363) and `src/tenant_settings.rs` (378).
+Rule: one concern per file, split before about 300 lines (D-012). Files over the limit today, tests apart: `src/tenant.rs` (403) and `src/tenant_settings.rs` (381).
 
 ## Outside `src/`
 | Path | Concern |
@@ -62,6 +65,6 @@ Rule: one concern per file, split before about 300 lines (D-012). Files over the
 | fuzz/ | Fuzz targets (PKG-QUALITY-001) |
 | scripts/ | `check-framework-version.sh`, `build-pages.sh` |
 | docs/ | These Markdown files, `docs/DECISIONS/`, and the static site (`index.html`, `site/`) |
-| plan/DECISIONS.md, plan.md | Decision log and the task list generated from AxonLoop |
+| plan/DECISIONS.md | Decision log |
 | assets/ | Brand files (logo, mark, banner, brand kit) |
 | .github/workflows/ | `ci.yml`, `pages.yml` |

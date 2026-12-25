@@ -18,6 +18,7 @@ fn db() -> TenantDatabase {
         name: DatabaseName::new("tenant_a").unwrap(),
         username: "app".to_owned(),
         password: Secret::new("s3cret-pw"),
+        engine: None,
     }
 }
 

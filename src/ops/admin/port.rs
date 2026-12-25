@@ -22,6 +22,17 @@ pub struct NewTenant {
     pub password: Secret,
 }
 
+/// How [`TenantAdmin::drop_due_tenant`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DueDrop {
+    /// This call removed the tenant.
+    Dropped,
+    /// The tenant was already gone.
+    Gone,
+    /// Its scheduled deletion was cancelled or moved: nothing was dropped.
+    NotDue,
+}
+
 /// What `tenant:list` and `tenant:show` may reveal. It has no credential field by design.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TenantSummary {
@@ -35,6 +46,26 @@ pub struct TenantSummary {
     pub host: String,
     /// Database name.
     pub database: DatabaseName,
+}
+
+/// One tenant's stored domains.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DomainSet {
+    /// Every domain that resolves to the tenant.
+    pub all: Vec<String>,
+    /// The one marked primary, if any.
+    pub primary: Option<String>,
+}
+
+/// What [`TenantAdmin::insert_domain`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DomainInsert {
+    /// The domain is now the tenant's.
+    Added,
+    /// The tenant already had it; nothing changed.
+    AlreadyOwn,
+    /// Another tenant has it; nothing changed.
+    Taken,
 }
 
 /// What the admin commands need from the application. Implemented by the application.
@@ -76,6 +107,8 @@ pub struct TenantSummary {
 /// The console prints this guidance after a failed drop or create.
 /// - **No secrets in errors.** Implementations must never put the password or a connection string
 ///   into a returned [`BackendError`]; errors reach the console and logs.
+/// - **Migrations of a create.** An application's own admin cannot run them through the package's
+///   `ModuleBackend`, which refuses an unfinished tenant; the admin runs them itself.
 pub trait TenantAdmin: Send + Sync {
     /// Name of the central database. A tenant database must never equal it.
     fn central_database(&self) -> &str;
@@ -151,6 +184,22 @@ pub trait TenantAdmin: Send + Sync {
         Box::pin(async { Err(not_implemented()) })
     }
 
+    /// Create step 2 for a pre-created database (`crate::pending`), in place of
+    /// [`create_database`](Self::create_database): the database already exists, so this only records
+    /// in the reserved row that it is this create's own, as [`owns_database`](Self::owns_database)
+    /// reads it. Only needed with a [`PendingPool`](crate::pending::PendingPool).
+    #[allow(unused_variables)]
+    fn adopt_database<'a>(
+        &'a self,
+        tenant: &'a NewTenant,
+    ) -> BoxFuture<'a, Result<(), BackendError>> {
+        Box::pin(async {
+            Err(BackendError::new(
+                "this TenantAdmin cannot take a pre-created database",
+            ))
+        })
+    }
+
     /// Create step 3: runs the tenant migrations on the new database. Must be safe to repeat.
     #[allow(unused_variables)]
     fn migrate_database<'a>(
@@ -182,8 +231,54 @@ pub trait TenantAdmin: Send + Sync {
         Box::pin(async { Err(not_implemented()) })
     }
 
+    /// The stored domains of `id`, or `None` when there is no such tenant. Read by
+    /// [`crate::urls`] to build a tenant's URLs and to redirect to its primary domain.
+    #[allow(unused_variables)]
+    fn tenant_domains<'a>(
+        &'a self,
+        id: &'a TenantId,
+    ) -> BoxFuture<'a, Result<Option<DomainSet>, BackendError>> {
+        Box::pin(async { Err(no_domain_support()) })
+    }
+
+    /// Gives `domain` to the tenant. The store enforces atomically that a domain has one owner
+    /// (a unique index), and never takes it from another tenant.
+    #[allow(unused_variables)]
+    fn insert_domain<'a>(
+        &'a self,
+        id: &'a TenantId,
+        domain: &'a Domain,
+    ) -> BoxFuture<'a, Result<DomainInsert, BackendError>> {
+        Box::pin(async { Err(no_domain_support()) })
+    }
+
+    /// Removes `domain` from the tenant, only when it is that tenant's. `false` when it was not.
+    #[allow(unused_variables)]
+    fn delete_domain<'a>(
+        &'a self,
+        id: &'a TenantId,
+        domain: &'a Domain,
+    ) -> BoxFuture<'a, Result<bool, BackendError>> {
+        Box::pin(async { Err(no_domain_support()) })
+    }
+
+    /// Marks `domain` as the tenant's only primary domain, atomically. `false`, changing
+    /// nothing, when the domain is not that tenant's.
+    #[allow(unused_variables)]
+    fn set_primary_domain<'a>(
+        &'a self,
+        id: &'a TenantId,
+        domain: &'a Domain,
+    ) -> BoxFuture<'a, Result<bool, BackendError>> {
+        Box::pin(async { Err(no_domain_support()) })
+    }
+
     /// Drops this tenant's own database, then removes the tenant record, in that order.
     /// `database` is the tenant's validated database, never the central one.
+    ///
+    /// Returns `true` when this call removed the record (also when it finishes an earlier half-done
+    /// drop), and `false` when the record was already gone, so that of two concurrent drops only one
+    /// is reported.
     ///
     /// Must be idempotent: when the database is already gone it must still remove the record and
     /// succeed. It must re-check inside its own transaction that the tenant is not active, and
@@ -193,7 +288,35 @@ pub trait TenantAdmin: Send + Sync {
         &'a self,
         id: &'a TenantId,
         database: &'a DatabaseName,
-    ) -> BoxFuture<'a, Result<(), BackendError>>;
+    ) -> BoxFuture<'a, Result<bool, BackendError>>;
+
+    /// [`drop_tenant`](Self::drop_tenant), but only while the row of the package's own
+    /// `tenant_deletions` table still makes the tenant due at `now`. The row must be read inside
+    /// the drop's transaction, after the tenant's record is locked, so a cancel that has returned
+    /// always counts. Used by `tenant:purge-due` when the schedule is in that table.
+    ///
+    /// The default does not read the row: with it a cancel between the purge's last look at the
+    /// schedule and the drop is still lost. An implementation whose central database holds that
+    /// table should override it.
+    #[allow(unused_variables)]
+    fn drop_due_tenant<'a>(
+        &'a self,
+        id: &'a TenantId,
+        database: &'a DatabaseName,
+        now: u64,
+    ) -> BoxFuture<'a, Result<DueDrop, BackendError>> {
+        Box::pin(async move {
+            Ok(if self.drop_tenant(id, database).await? {
+                DueDrop::Dropped
+            } else {
+                DueDrop::Gone
+            })
+        })
+    }
+}
+
+fn no_domain_support() -> BackendError {
+    BackendError::new("this TenantAdmin does not implement tenant domain management")
 }
 
 fn not_implemented() -> BackendError {

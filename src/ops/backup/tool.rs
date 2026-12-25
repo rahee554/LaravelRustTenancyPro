@@ -1,11 +1,12 @@
 //! The external-program types shared by backup and restore.
 
 use std::fs::File;
+use std::time::Duration;
 
 use crate::backend::BoxFuture;
 use crate::secret::Secret;
 
-use super::BackupError;
+use super::{BackupError, StopFlag};
 
 /// One external program invocation. No shell: `args` are passed as separate arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +25,12 @@ pub struct ToolCommand {
     /// module). An empty password writes a file with no password line. `None`: no option file,
     /// for a program that is not a MySQL client.
     pub client_password: Option<Secret>,
+    /// How long the tool may run before the runner kills it and the run fails with
+    /// [`BackupError::Timeout`].
+    pub timeout: Duration,
+    /// Ends the run early once it is set: nothing is started, or the tool is killed, and the run
+    /// fails with [`BackupError::Cancelled`]. [`super::StoppableRunner`] sets it.
+    pub stop: Option<StopFlag>,
 }
 
 /// The files wired to the tool's streams. They are open handles, never paths: the file the caller
@@ -50,9 +57,10 @@ pub struct ToolOutput {
 /// Runs a [`ToolCommand`]. Real code uses [`super::SystemRunner`]; tests use a fake.
 ///
 /// The call is async so a real runner can wait for the child without blocking an async worker.
-/// A real runner enforces a deadline and kills the child when the call is dropped. It must honour
-/// [`ToolCommand::client_password`]: the commands this crate builds carry no `--no-defaults`,
-/// because the `--defaults-file` the runner puts first takes its place.
+/// A real runner kills the child when the call is dropped. It must honour
+/// [`ToolCommand::client_password`], [`ToolCommand::timeout`] and [`ToolCommand::stop`]: the
+/// commands this crate builds carry no `--no-defaults`, because the `--defaults-file` the runner
+/// puts first takes its place.
 pub trait ProcessRunner: Send + Sync {
     /// Runs the command to completion.
     fn run<'a>(

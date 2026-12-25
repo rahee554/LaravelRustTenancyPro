@@ -22,7 +22,7 @@
 //! matched no tenant is remembered for `TENANCY_PRO_NEGATIVE_CACHE_TTL`, so repeating an unknown
 //! host does not reach the central database either. A negative entry only ever answers "unknown";
 //! the only way into the positive cache is a lookup that returned the tenant it was asked for.
-//! Lookup failures are never cached. Id keys (path, header, query) are not cached: the registry
+//! Lookup failures are never cached. Id keys (subdomain, path, header, query) are not cached: the registry
 //! is keyed by host.
 //!
 //! **Invalidation.** Every hit is status-checked, but the status is the one cached. After a
@@ -30,7 +30,8 @@
 //! [`TenantRegistry::invalidate_tenant`] (or [`TenantRegistry::forget_host`] for a new host) on the
 //! registry from [`InitializeTenancy::registry`] (or the one passed to
 //! [`InitializeTenancy::with_registry`]). Other processes keep their entries until
-//! `TENANCY_PRO_CACHE_TTL` ends, which bounds how long a suspended tenant can still be served.
+//! `TENANCY_PRO_CACHE_TTL` ends, which bounds how long a suspended tenant can still be served. A
+//! record that the pool budget refuses because the tenant has moved since is dropped by itself.
 //!
 //! **Maintenance.** With [`InitializeTenancy::with_maintenance`], a resolved tenant that is in
 //! maintenance (its own entry or the all-tenants one, see [`crate::maintenance`]) gets the
@@ -46,6 +47,8 @@ use laravel::http::{Middleware, Next, Request, Response};
 
 use super::maintenance::tenant_refusal;
 use super::not_found::not_found;
+use super::outdated::CachedIn;
+use super::suspension::refused;
 use super::unavailable::refusal;
 use crate::backend::TenancyBackend;
 use crate::config::TenancyConfig;
@@ -57,6 +60,7 @@ use crate::resolver::{RequestParts, TenantResolver, tenant_response_headers};
 /// Why a request did not resolve to a tenant. Internal: the client sees a 404, or a 503 for
 /// [`Lookup`](Self::Lookup).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ResolveRequestError {
     /// The resolver refused the request (bad host, invalid path segment, untrusted header).
     Refused,
@@ -70,8 +74,10 @@ pub enum ResolveRequestError {
     Lookup,
 }
 
+mod host;
 mod lookup;
 
+pub(crate) use host::request_host;
 pub use lookup::{resolve_cached, resolve_request};
 
 /// The request as the resolver sees it. The peer is the direct connection's IP address (IPv4 stays
@@ -95,7 +101,7 @@ pub fn request_parts(request: &Request, tenant_header: &str) -> RequestParts {
         crate::resolver::ORIGIN_HEADER,
     ));
     RequestParts {
-        host: Some(request.host()),
+        host: request_host(request),
         path: request.path().to_owned(),
         headers,
         peer: direct_peer(request),
@@ -123,9 +129,10 @@ pub(crate) fn tenant_header_values<'a>(
 
 /// Adds the tenant cache headers. `Vary` is merged with any the handler set; `Cache-Control` is
 /// set only when the handler set none, so a stricter handler choice such as `no-store` stays.
-pub(crate) fn apply_tenant_headers(response: Response, tenant_header: &str) -> Response {
+/// `vary_on` is the tenant header, with the resolver's own header when it reads another one.
+pub(crate) fn apply_tenant_headers(response: Response, vary_on: &str) -> Response {
     let mut response = response;
-    for (name, value) in tenant_response_headers(tenant_header) {
+    for (name, value) in tenant_response_headers(vary_on) {
         if name == "Vary" {
             let existing: Vec<String> = response
                 .headers()
@@ -152,6 +159,8 @@ pub struct InitializeTenancy {
     backend: Arc<dyn TenancyBackend>,
     loader: Arc<dyn TenantLoader>,
     tenant_header: String,
+    /// The request headers besides `Host` that tenant responses vary on.
+    vary_on: String,
     registry: TenantRegistry,
     /// `TENANCY_PRO_ENABLED`. When off, every request is refused before any lookup.
     enabled: bool,
@@ -191,11 +200,19 @@ impl InitializeTenancy {
         tenant_header: impl Into<String>,
         config: &TenancyConfig,
     ) -> Self {
+        let tenant_header = tenant_header.into();
+        let vary_on = match resolver.vary_header() {
+            Some(name) if !name.eq_ignore_ascii_case(&tenant_header) => {
+                format!("{tenant_header}, {name}")
+            }
+            _ => tenant_header.clone(),
+        };
         Self {
             resolver,
             backend,
             loader,
-            tenant_header: tenant_header.into(),
+            tenant_header,
+            vary_on,
             registry: TenantRegistry::new(config.registry_config()),
             enabled: config.enabled,
             maintenance: None,
@@ -235,7 +252,7 @@ impl InitializeTenancy {
 impl Middleware for InitializeTenancy {
     async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
         if !self.enabled {
-            return Ok(apply_tenant_headers(not_found(), &self.tenant_header));
+            return Ok(apply_tenant_headers(not_found(), &self.vary_on));
         }
         let parts = request_parts(&request, &self.tenant_header);
         let response = match resolve_cached(
@@ -255,14 +272,17 @@ impl Middleware for InitializeTenancy {
                 match refused {
                     Some(response) => response,
                     None => {
+                        let cached_in = CachedIn(self.registry.clone());
+                        request.extensions_mut().insert(cached_in);
                         request.extensions_mut().insert(context);
                         next.run(request).await
                     }
                 }
             }
+            Err(ResolveRequestError::NotServable) => refused(self.resolver.as_ref(), &parts).await,
             Err(err) => refusal(err),
         };
-        Ok(apply_tenant_headers(response, &self.tenant_header))
+        Ok(apply_tenant_headers(response, &self.vary_on))
     }
 }
 
@@ -271,8 +291,18 @@ mod bypass_tests;
 #[cfg(test)]
 mod cache_tests;
 #[cfg(test)]
+mod exhaustive_tests;
+#[cfg(test)]
+mod host_tests;
+#[cfg(test)]
 mod maintenance_tests;
+#[cfg(all(test, feature = "sqlite"))]
+mod moved_tests;
+#[cfg(test)]
+mod old_login_tests;
 #[cfg(test)]
 mod refusal_tests;
+#[cfg(test)]
+mod reserved_tests;
 #[cfg(test)]
 mod tests;

@@ -16,6 +16,8 @@ fn define(table: &mut Blueprint) {
     table.increments("id");
     table.string("domain");
     table.string("tenant_id");
+    // The host a tenant's other domains redirect to (`crate::urls`). At most one row per tenant.
+    table.boolean("is_primary").default(false);
     table.timestamp("created_at").nullable().precision(0);
     table.timestamp("updated_at").nullable().precision(0);
 

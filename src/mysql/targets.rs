@@ -3,24 +3,21 @@
 use std::time::Duration;
 
 use laravel::config::database::ConnectionConfig;
-use laravel::db::{self, Connection, Migrations};
-use laravel_database::db::migrations::MigrationsInternals as _;
+use laravel::db::{self, Connection, Driver, Migrations};
 
 use crate::backend::BackendResult;
+use crate::middleware::as_mariadb;
 use crate::modules::TenantModules;
 use crate::plan::Target;
+use crate::pool::ConnectionEngine;
 use crate::tenant::TenantId;
 
 use super::backend::MysqlBackend;
 use super::central::{connection, fail, fetch_row};
+use super::engine::ensure_mysql;
+use super::servers::verify_tenant;
 
-/// Registered migration names, in run order (the migrator sorts by name).
-pub(super) fn names(set: &Migrations) -> Vec<String> {
-    set.by_name()
-        .keys()
-        .map(|name| (*name).to_owned())
-        .collect()
-}
+pub(super) use crate::module_backend::names;
 
 /// How long a locked run waits for another run on the same target.
 pub(super) const LOCK_WAIT: Duration = Duration::from_secs(30);
@@ -59,7 +56,8 @@ impl MysqlBackend {
     }
 
     /// A connection configuration for `target`: the central connection's own, or the tenant's
-    /// built from its row. `max_connections` applies to tenants only.
+    /// built from its row. `max_connections` applies to tenants only. A tenant that is not on MySQL
+    /// or MariaDB is refused.
     pub(super) async fn config_for(
         &self,
         target: &Target,
@@ -78,23 +76,39 @@ impl MysqlBackend {
                 let tenant = row
                     .into_tenant(&self.settings)
                     .map_err(|e| fail("tenant cannot be loaded", e))?;
-                self.settings
+                let engine = tenant.database.engine;
+                ensure_mysql(engine).await?;
+                verify_tenant(&self.settings, &tenant.database).await?;
+                let config = self
+                    .settings
                     .connections
                     .connection_config(&tenant, max_connections)
-                    .map_err(|e| fail("tenant database settings are invalid", e))
+                    .map_err(|e| fail("tenant database settings are invalid", e))?;
+                let driver = match engine {
+                    Some(ConnectionEngine::MariaDb) => Driver::MariaDb,
+                    Some(_) => Driver::MySql,
+                    None => self.tenant_driver(&conn),
+                };
+                Ok(with_sql_of(driver, config))
             }
         }
     }
 
-    /// An unregistered connection to `target`. The caller closes it.
-    pub(super) async fn open(
-        &self,
-        target: &Target,
-        max_connections: u32,
-    ) -> BackendResult<Connection> {
-        let config = self.config_for(target, max_connections).await?;
-        db::manager()
-            .connect(config)
-            .map_err(|e| fail("opening the database connection failed", e))
+    /// Which SQL a tenant whose row names no engine needs. It lives on the admin connection's
+    /// server, so its driver decides; the central one's when this process has no admin connection.
+    fn tenant_driver(&self, central: &Connection) -> Driver {
+        connection(&self.settings.admin_connection)
+            .map_or_else(|_| central.driver(), |admin| admin.driver())
     }
 }
+
+/// `config` with the SQL of `driver`: MariaDB's differs from MySQL's in places.
+fn with_sql_of(driver: Driver, config: ConnectionConfig) -> ConnectionConfig {
+    match driver {
+        Driver::MariaDb => as_mariadb(config),
+        _ => config,
+    }
+}
+
+#[cfg(test)]
+mod tests;

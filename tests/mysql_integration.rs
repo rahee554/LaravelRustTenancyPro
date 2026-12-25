@@ -67,8 +67,8 @@ async fn scenario() -> Result<(), String> {
         migrations: &set,
     };
     check(
-        m.migrate(|_| {}).await.map_err(|e| e.to_string())? == 5,
-        "five central migrations",
+        m.migrate(|_| {}).await.map_err(|e| e.to_string())? == 10,
+        "ten central migrations",
     )?;
     check(
         m.migrate(|_| {}).await.map_err(|e| e.to_string())? == 0,

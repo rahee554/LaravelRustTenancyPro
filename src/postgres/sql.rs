@@ -22,7 +22,16 @@ use super::identifier::{
 /// is always compatible; any role with `CREATEDB` may copy it (`datistemplate`).
 pub(crate) fn create_database(name: &str) -> Result<String, PgIdentifierError> {
     Ok(format!(
-        "CREATE DATABASE {} TEMPLATE template0",
+        "CREATE DATABASE {} TEMPLATE template0 ALLOW_CONNECTIONS false",
+        quoted_pg_identifier(name)?
+    ))
+}
+
+/// `ALTER DATABASE "name" WITH ALLOW_CONNECTIONS true CONNECTION LIMIT -1`: opens a database that
+/// [`create_database`] made, once it is closed to `PUBLIC`.
+pub(crate) fn open_database(name: &str) -> Result<String, PgIdentifierError> {
+    Ok(format!(
+        "ALTER DATABASE {} WITH ALLOW_CONNECTIONS true CONNECTION LIMIT -1",
         quoted_pg_identifier(name)?
     ))
 }
@@ -72,4 +81,4 @@ pub(crate) fn grant_if_role_exists(
 
 /// Whether a database named `name` exists. Bind the name as `$1`.
 pub(crate) const DATABASE_EXISTS: &str =
-    "SELECT 1::bigint FROM pg_database WHERE datname = $1::text";
+    "SELECT 1::bigint FROM pg_catalog.pg_database WHERE datname = $1::text";

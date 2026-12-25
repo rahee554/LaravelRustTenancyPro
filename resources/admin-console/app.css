@@ -1,0 +1,149 @@
+/* The pages of the Admin Console. The console serves one file: the colours, type, buttons and
+   fields of central-console/base.css, the header of central-console/frame.css, then this. */
+body { overflow-wrap: break-word; }
+main { display: grid; gap: 20px; align-content: start; padding: 10px clamp(16px, 3vw, 40px) 56px; }
+main > * { min-width: 0; }
+h1 { font-size: 28px; overflow-wrap: anywhere; }
+h1 + .tabs { margin-top: -10px; }
+.second, .hint { color: var(--soft); }
+code { padding: 2px 5px; border-radius: 3px; background: var(--well); }
+p code { white-space: normal; }
+
+/* White panels. A page is one, unless it brings its own. */
+.sheet { padding: 24px clamp(16px, 2vw, 28px); border-radius: 6px; background: var(--surface); }
+.sheet > * + *, .sheet section > * + * { margin-top: 16px; }
+.sheet > h2:not(:first-child) { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--line); }
+.sheet > h2 + p { margin-top: 6px; }
+.sheet p { max-width: 76ch; }
+.sheet ul { margin-bottom: 0; padding-left: 20px; }
+.sheet li + li { margin-top: 4px; }
+summary { width: fit-content; border-radius: 4px; font-weight: 600; cursor: pointer; }
+details > * + * { margin-top: 10px; }
+
+/* What went wrong or needs attention: words first, colour second. */
+.message, .notice { padding: 12px 16px; border-left: 4px solid var(--run-fill); border-radius: 0 4px 4px 0; background: var(--well); }
+.message[role="alert"] { border-color: var(--fail); background: var(--fail-tint); }
+.problem { color: var(--fail); }
+
+/* Names and values: a list, or with the class a grid of pairs, each in a `div`. */
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 24px; margin: 0; }
+dl.facts { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 18px 28px; }
+dt { font-size: 13px; color: var(--soft); }
+dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+/* A state is a word; its mark differs in shape as well as in colour. */
+.status { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; white-space: nowrap; text-transform: capitalize; }
+.status::before { content: ""; flex: none; width: 9px; height: 9px; border: 2px solid var(--soft); border-radius: 50%; }
+.status.good { color: var(--pass); }
+.status.good::before { border-color: currentColor; background: currentColor; }
+.status.bad { color: var(--fail); }
+.status.bad::before { border-color: currentColor; border-radius: 1px; background: currentColor; rotate: 45deg; }
+.status.busy { color: var(--run); }
+.status.busy::before { border-color: currentColor; border-right-color: transparent; }
+
+/* Forms: one field under another, all with the same left edge and width. */
+form { margin: 0; }
+:is(form, fieldset) > :not([type="hidden"], [hidden], legend) ~ * { margin-top: 14px; }
+label[for] { display: block; width: fit-content; margin-bottom: 5px; }
+:is(form, fieldset) > label[for] + * { margin-top: 0; }
+form p:has(> button) { display: flex; flex-wrap: wrap; gap: 10px 14px; }
+:is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="number"], [type="color"], [type="hidden"]) { width: 100%; max-width: 440px; }
+textarea { min-height: 96px; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 4px; background: var(--surface); color: var(--ink); font: 400 15px/1.5 var(--text); }
+textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+label:not([for], .tick) { display: flex; width: 100%; max-width: 440px; }
+/* A box to tick stands before its words, at its natural size. */
+:is(label.tick, label:has(> :is([type="checkbox"], [type="radio"]))) { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 38px; font-size: 14px; color: var(--ink); }
+/* Fields that belong together. The float keeps the legend below the line, not on it. */
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+form > fieldset { max-width: 440px; padding: 18px 0 8px; border-top: 1px solid var(--line); }
+legend { float: left; width: 100%; margin-bottom: 10px; padding: 0; font-weight: 600; }
+legend ~ * { clear: both; }
+.hint, .field-error { display: block; max-width: 440px; margin-top: 5px; font-size: 13px; }
+:is(form, fieldset) > :is(.hint, .field-error) { margin-top: 5px; }
+.field-error { font-weight: 600; color: var(--fail); }
+[aria-invalid="true"] { border-color: var(--fail); }
+button.danger { border-color: var(--fail); color: var(--fail); }
+button.danger:hover:not(:disabled) { border-color: var(--fail); background: var(--fail-tint); }
+a.primary { border-color: var(--action); background: var(--action); color: var(--action-ink); }
+.row, .toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
+.row > *, .toolbar > * { margin: 0; }
+.toolbar { justify-content: space-between; }
+form.search { display: flex; flex: 1; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
+form.search > :not([type="hidden"]) { margin: 0; }
+form.search > div { flex: 1 1 160px; max-width: 300px; }
+
+/* One action a line: what it does, then its form. Every form starts at the same edge. */
+.group { display: grid; grid-template-columns: minmax(180px, 320px) minmax(0, 1fr); gap: 10px 40px; padding: 18px 0; border-top: 1px solid var(--line); }
+.sheet > .group { margin-top: 0; }
+.sheet > h2 + .group { margin-top: 16px; }
+.sheet > .group:last-child { padding-bottom: 0; }
+.sheet > .group:first-child { padding-top: 0; border-top: 0; }
+.group > div > * + * { margin-top: 6px; }
+.group > div > p { font-size: 14px; }
+.group > .forms > * + * { margin-top: 14px; }
+form.line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
+form.line > :not([type="hidden"]) { margin: 0; }
+form.line > label:not(.tick), form.line > .field { flex: 0 1 440px; }
+/* Beside the field itself, not beside the hint or the error below it. */
+form.line > .field ~ button { align-self: flex-start; margin-top: 24.5px; }
+
+.sheet .domains { margin: 0; padding: 0; list-style: none; }
+.sheet .domains li { margin: 0; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.sheet .domains li:first-child { padding-top: 0; }
+.domains [role="group"] { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.domains [role="group"] > span:first-child { flex: 1 1 200px; font-weight: 600; overflow-wrap: anywhere; }
+
+table.data th, table.data td { vertical-align: top; padding: 10px 18px 10px 0; }
+table.data td { min-width: 7ch; max-width: 420px; white-space: normal; font-variant-numeric: tabular-nums; }
+table.data td:first-child { font-weight: 600; }
+table.data td:first-child :is(.second, ul, p) { font-weight: 400; }
+/* A row that needs attention. Its words say why; the tint and the mark only lead the eye there. */
+table.data tr.attention { background: linear-gradient(90deg, var(--fail) 4px, var(--fail-tint) 4px); }
+@supports (color: color-mix(in srgb, red, blue)) {
+  table.data tr.attention { background: linear-gradient(90deg, var(--fail) 4px, color-mix(in srgb, var(--fail-tint) 55%, var(--surface)) 4px); }
+}
+table.data tr.attention td:first-child { padding-left: 14px; }
+.status.paused { color: var(--run); }
+.status.paused::before { height: 11px; border-width: 0 3px; border-color: currentColor; border-radius: 0; }
+.problem a { color: inherit; font-weight: 600; }
+.row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; }
+@media (min-width: 1321px) { .row-actions { flex-wrap: nowrap; white-space: nowrap; } }
+.row-actions button { min-height: 30px; padding: 5px 9px; font-size: 13px; }
+.scroll:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.moment { white-space: nowrap; }
+meter { width: 100%; max-width: 160px; }
+meter::-webkit-meter-optimum-value { background: var(--action); }
+.pager { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 14px; }
+.pager a { font-weight: 600; }
+
+main.alone { justify-content: center; grid-template-columns: minmax(0, 400px); min-height: 100vh; align-content: center; padding-block: 32px; }
+.alone .mark svg { width: 56px; height: 56px; }
+.alone button { width: 100%; margin-top: 20px; }
+
+@media (max-width: 700px) {
+  main { gap: 16px; }
+  .sheet { padding: 18px 16px; }
+  dl { grid-template-columns: 116px minmax(0, 1fr); gap: 8px 12px; }
+  dl.facts { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  dl.facts > div { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 12px; }
+  dt { padding-top: 2px; }
+  .group { grid-template-columns: minmax(0, 1fr); }
+  form.line > .field ~ button { margin-top: 0; }
+  .toolbar form.search { flex-basis: 100%; }
+  form.search > div { max-width: none; }
+
+  /* A row becomes a short list: each value beside the name of its column. */
+  table.data, table.data tbody, table.data tr, table.data td { display: block; }
+  table.data thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.data tr { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  table.data tr:first-child { padding-top: 0; }
+  table.data tr:last-child { padding-bottom: 0; border-bottom: 0; }
+  table.data td { display: flow-root; max-width: none; padding: 3px 0 3px 128px; border: 0; overflow-wrap: anywhere; }
+  table.data td::before { content: attr(data-label); float: left; width: 116px; margin-left: -128px; font-size: 13px; font-weight: 400; color: var(--soft); }
+  table.data td:first-child { padding-left: 0; font-size: 15px; }
+  table.data tr.attention { padding-inline: 14px 8px; }
+  table.data tr.attention:first-child { padding-top: 12px; }
+  table.data tr.attention:last-child { padding-bottom: 12px; }
+  table.data tr.attention td:first-child { padding-left: 0; }
+  table.data td:first-child::before, table.data td:empty { display: none; }
+}

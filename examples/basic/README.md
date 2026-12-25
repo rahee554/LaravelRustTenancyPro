@@ -5,7 +5,7 @@ external database. One run:
 
 1. boots the app with `TenancyServiceProvider` (domain resolver and `TenantConnection::with_sqlite_directory`, ADR-0009);
 2. runs the central migrations on `storage/central.sqlite`;
-3. creates two tenants (`acme`, `globex`) and runs the tenant migrations on each tenant's own file in `storage/tenants/`;
+3. creates two tenants (`acme`, `globex`) and runs the tenant migrations on each tenant's own file, `storage/tenants/<id>/database/<name>.sqlite`;
 4. serves on `127.0.0.1:9191` and sends one request per tenant domain, plus one for an unknown domain, then exits.
 
 `storage/` is created in the working directory and is git-ignored. Running again is safe: migrations
@@ -35,7 +35,7 @@ returned only their own JSON, and that the unknown domain got a 404. Port 9191 m
 
 ## Recorded output
 
-Fresh `storage/`, `cargo run` on Windows, framework `laravel-rust` 0.4.0:
+Fresh `storage/`, `cargo run` on Windows, framework `laravel-rust` 0.4.0. This is the last recorded run. The example now targets 0.5.0, and no run on 0.5.0 is recorded yet:
 
 ```text
 central: ran 2 migration(s): 2026_01_01_000001_create_tenants_table, 2026_01_01_000002_create_domains_table

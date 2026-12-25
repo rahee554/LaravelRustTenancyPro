@@ -179,6 +179,7 @@ pub fn now_unix_seconds() -> u64 {
 
 /// Why a maintenance value was refused. The message text is never repeated.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MaintenanceError {
     /// The message is blank, too long or has control characters (the reason says which).
     InvalidMessage(&'static str),

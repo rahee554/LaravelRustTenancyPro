@@ -13,6 +13,7 @@ pub const MAX_ASSET_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Why an asset was not served. Callers map every variant to the same 404.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AssetError {
     /// The path failed validation (traversal, absolute, control characters).
     Path(StoragePathError),

@@ -48,6 +48,7 @@ impl Registry {
                 name: DatabaseName::new("t").unwrap(),
                 username: "u".into(),
                 password: Secret::new("p"),
+                engine: None,
             };
             let tenant = Tenant {
                 id: id(raw),

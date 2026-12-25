@@ -6,18 +6,22 @@ use laravel::container::Registrar;
 
 use crate::backend::TenancyBackend;
 use crate::commands::{ServerDirectory, TenantModuleStore};
+use crate::db_users::DbUsers;
 use crate::laravel::ModuleMigrations;
 use crate::modules::ModuleCatalog;
 use crate::ops::admin::TenantAdmin;
 use crate::ops::backup::TenantConnections;
 use crate::ops::delete::{DeletionSchedule, SqlDeletionSchedule};
+use crate::pending::{PendingPool, SqlPendingStore};
 use crate::queue::TenantLoader;
 use crate::seeding::{ModuleSeeders, SeedLedger};
+use crate::servers::ServerRegistry;
 
-use super::admin::MysqlTenantAdmin;
+use super::admin::{MysqlDbAccounts, MysqlPendingEngine, MysqlTenantAdmin};
 use super::backend::MysqlBackend;
 use super::ledger::MysqlSeedLedger;
 use super::loader::{MysqlTenantConnections, MysqlTenantLoader};
+use super::servers::registry;
 use super::settings::MysqlSettings;
 
 /// Every MySQL port over one [`MysqlSettings`]. Cloning shares the same parts.
@@ -30,6 +34,9 @@ pub struct MysqlTenancy {
     ledger: Arc<MysqlSeedLedger>,
     deletions: Arc<SqlDeletionSchedule>,
     seeders: ModuleSeeders,
+    db_users: DbUsers,
+    servers: ServerRegistry,
+    pending: PendingPool,
 }
 
 impl MysqlTenancy {
@@ -47,10 +54,23 @@ impl MysqlTenancy {
             Arc::new(modules),
             Arc::new(seeders.clone()),
         ));
+        let pending = PendingPool::new(
+            Arc::new(SqlPendingStore::new(settings.central_connection.as_str())),
+            Arc::new(MysqlPendingEngine {
+                settings: settings.clone(),
+                backend: backend.clone(),
+            }),
+        );
         Self {
+            servers: registry(&settings),
+            pending,
             deletions: Arc::new(SqlDeletionSchedule::new(
                 settings.central_connection.as_str(),
             )),
+            db_users: DbUsers::new(
+                settings.central_connection.as_str(),
+                Arc::new(MysqlDbAccounts::new(settings.clone())),
+            ),
             admin: Arc::new(MysqlTenantAdmin::new(settings.clone(), backend.clone())),
             loader: Arc::new(MysqlTenantLoader::new(settings.clone())),
             connections: Arc::new(MysqlTenantConnections::new(settings.clone())),
@@ -70,9 +90,35 @@ impl MysqlTenancy {
         self.loader.clone()
     }
 
+    /// The tenant admin, for `PostgresTenancy::in_front_of`.
+    pub fn admin(&self) -> Arc<dyn TenantAdmin> {
+        self.admin.clone()
+    }
+
+    /// The backup code's connection lookup, for `PostgresTenancy::in_front_of`.
+    pub fn connections(&self) -> Arc<MysqlTenantConnections> {
+        self.connections.clone()
+    }
+
+    #[cfg(feature = "postgres")]
+    pub(crate) fn catalog(&self) -> Arc<ModuleCatalog> {
+        self.backend.catalog.clone()
+    }
+
+    #[cfg(feature = "postgres")]
+    pub(crate) fn migrations(&self) -> Arc<ModuleMigrations> {
+        self.backend.modules.clone()
+    }
+
+    #[cfg(feature = "postgres")]
+    pub(crate) fn seeders(&self) -> ModuleSeeders {
+        self.seeders.clone()
+    }
+
     /// Registers every port the crate's commands read from the container. Call it from
     /// `Application::with_services`.
     pub fn register(&self, app: &mut Registrar) {
+        crate::module_backend::mysql_registered(app);
         app.instance_as::<dyn TenancyBackend>(self.backend.clone());
         app.instance_as::<dyn TenantModuleStore>(self.backend.clone());
         app.instance_as::<dyn TenantAdmin>(self.admin.clone());
@@ -82,6 +128,10 @@ impl MysqlTenancy {
         app.instance_as::<dyn DeletionSchedule>(self.deletions.clone());
         app.instance_as::<dyn TenantLoader>(self.loader.clone());
         app.instance(self.seeders.clone());
+        app.instance((*self.backend.modules).clone());
+        app.instance(self.db_users.clone());
+        app.instance(self.servers.clone());
+        app.instance(self.pending.clone());
     }
 }
 
@@ -120,6 +170,9 @@ mod tests {
             resolve::<dyn DeletionSchedule>().await.expect("schedule");
             resolve::<dyn TenantLoader>().await.expect("loader");
             resolve::<ModuleSeeders>().await.expect("seeders");
+            resolve::<DbUsers>().await.expect("db users");
+            resolve::<ServerRegistry>().await.expect("server registry");
+            resolve::<PendingPool>().await.expect("pending pool");
         })
         .await;
     }

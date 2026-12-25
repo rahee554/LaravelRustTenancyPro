@@ -45,6 +45,7 @@ fn tenant(id: &str, status: TenantStatus) -> Tenant {
             name: DatabaseName::new(format!("tenant_{id}")).expect("valid name"),
             username: "u".to_owned(),
             password: Secret::new("p"),
+            engine: None,
         },
     }
 }
@@ -128,7 +129,7 @@ async fn a_tenant_in_maintenance_gets_the_503_and_never_reaches_the_pool() {
     response.assert_status(503);
     response.assert_header("cache-control", "no-store");
     response.assert_header("retry-after", "120");
-    response.assert_header("vary", "Host, X-Org");
+    response.assert_header("vary", "Host, X-Forwarded-Host, X-Org");
     // The 503 body is the message, so the handler ("pong") never answered.
     assert_eq!(response.text(), "Back at noon");
     let acme = TenantId::new("acme").unwrap();

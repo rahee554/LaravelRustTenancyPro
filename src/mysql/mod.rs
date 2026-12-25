@@ -18,6 +18,10 @@
 //! database-settings columns); the application registers them with
 //! [`crate::migrations::register`].
 //!
+//! The central tables may name tenants on other engines (`tenants.db_engine`, ADR-0012). The loader
+//! and the connection lookup read them all; the backend and the admin refuse to migrate, create or
+//! drop anything that is not on MySQL or MariaDB.
+//!
 //! Credentials: tenant passwords are [`Secret`](crate::Secret)s end to end. No SQL text holds a
 //! password, and nothing here logs one. See ADR-0005 for per-tenant database users.
 
@@ -25,19 +29,21 @@ mod account;
 mod admin;
 mod backend;
 mod central;
+mod engine;
 mod ledger;
 mod loader;
 mod migrate;
 mod modules;
 mod row;
 mod schema;
-mod settings;
+mod servers;
+pub(crate) mod settings;
 mod sql;
 mod targets;
 mod user;
 mod wiring;
 
-pub use account::{AccountError, DbHost, DbUser, MAX_USER_LEN, tenant_user_name};
+pub use account::{AccountError, DbHost, DbUser, MAX_USER_LEN, tenant_user_name, tenant_user_twin};
 pub use admin::MysqlTenantAdmin;
 pub use backend::MysqlBackend;
 pub use ledger::MysqlSeedLedger;

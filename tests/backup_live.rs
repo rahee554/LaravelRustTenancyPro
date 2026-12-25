@@ -39,6 +39,7 @@ fn parse(url: &str) -> TenantDatabase {
         name: DatabaseName::new(name).expect("a plain database name"),
         username: user.to_owned(),
         password: Secret::new(password),
+        engine: None,
     }
 }
 
@@ -243,7 +244,11 @@ fn a_backup_with_routines_round_trips() {
     let admin = Admin::with(&[("live", &name, TenantStatus::Suspended)]);
     let drop = "DROP TABLE IF EXISTS `af_routines`; DROP PROCEDURE IF EXISTS af_p; \
                 DROP FUNCTION IF EXISTS af_f; DROP EVENT IF EXISTS af_e;\n";
-    let create = "CREATE TABLE `af_routines` (`id` int, `label` varchar(32));\n\
+    // The server stores the creating client's character set with each routine, and the restore check
+    // accepts only the utf8 family. A MySQL 8 client gets the server's default from a MariaDB server
+    // that does not know its collation, so the set is named here.
+    let create = "SET NAMES utf8mb4;\n\
+        CREATE TABLE `af_routines` (`id` int, `label` varchar(32));\n\
         DELIMITER ;;\n\
         CREATE TRIGGER af_t BEFORE INSERT ON af_routines FOR EACH ROW BEGIN SET NEW.label = 'from-trigger'; END ;;\n\
         CREATE PROCEDURE af_p() BEGIN SELECT 'from-procedure'; SELECT 2; END ;;\n\

@@ -29,7 +29,7 @@ impl Scratch {
     }
 
     fn directory(&self) -> SqliteDirectory {
-        SqliteDirectory::new(&self.0).expect("scratch dir is a directory")
+        SqliteDirectory::flat(&self.0).expect("scratch dir is a directory")
     }
 
     /// Creates the (empty) file of each named tenant database.

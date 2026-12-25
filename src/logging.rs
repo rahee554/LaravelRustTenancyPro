@@ -1,10 +1,10 @@
 //! Tenant id in structured logs, and redaction of secrets in log text (ISO-LOG-001).
 //!
-//! Framework hook (laravel-rust 0.3.0, verified in the cargo registry): `laravel::context::add`
-//! (`laravel-rust-core-0.3.0/src/context/values.rs:44`) stores a value in the request's context,
+//! Framework hook (laravel-rust 0.5.0, verified in the cargo registry): `laravel::context::add`
+//! (`laravel-rust-core-0.5.0/src/context/values.rs:49`) stores a value in the request's context,
 //! and the framework's log formatter writes every such value on every line logged in that context
-//! (`laravel-rust-0.3.0/src/foundation/logging.rs:351-356` text, `:798-801` JSON). `forget`
-//! removes it (`values.rs:117`). The framework has no redaction hook, so this module adds one for
+//! (`laravel-rust-0.5.0/src/foundation/logging.rs:376-381` text, `:824-828` JSON). `forget`
+//! removes it (`values.rs:122`). The framework has no redaction hook, so this module adds one for
 //! text this crate formats itself: [`Redactor`] and [`render_line`].
 //!
 //! - The tenant id comes only from the immutable [`TenantContext`] (set by the resolver), never
@@ -180,7 +180,7 @@ fn escape(text: &str, strict: bool) -> String {
 /// Puts the request's tenant id into the framework log context, or removes it for central work.
 ///
 /// Must run inside the application (a request, command or job context); the framework panics
-/// otherwise (`values.rs:41-43`).
+/// otherwise (`values.rs:46-48`).
 #[cfg(feature = "laravel")]
 pub fn bind_tenant(context: Option<&TenantContext>) {
     match tenant_log_id(context) {

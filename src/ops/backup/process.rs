@@ -5,7 +5,9 @@
 //!
 //! A MySQL client gets its password in a private option file ([`OptionFile`]) passed as the first
 //! argument, never in the environment: `MYSQL_PWD` is removed from what the child inherits. The
-//! file is created just before the child starts and removed after it has exited, on every path.
+//! file is created just before the child starts and removed after it has exited, whenever
+//! [`run_blocking_in`] returns. A signal that ends this process skips that, so the console commands
+//! trap Ctrl-C and SIGTERM and set [`ToolCommand::stop`]; `option_file` states the limit.
 
 use std::fs::{File, OpenOptions};
 use std::future::Future;
@@ -21,28 +23,41 @@ use std::time::{Duration, Instant};
 use crate::backend::BoxFuture;
 
 use super::option_file::OptionFile;
-use super::{BackupError, ProcessRunner, ToolCommand, ToolIo, ToolOutput};
+use super::{BackupError, ProcessRunner, StopFlag, ToolCommand, ToolIo, ToolOutput};
 
 const MAX_STDERR: usize = 500;
 const KEEP_STDERR: usize = 64 * 1024;
 const POLL: Duration = Duration::from_millis(25);
 
-/// How long a dump or restore may run before the child is killed.
+/// How long a dump or restore may run before the child is killed, unless
+/// [`BackupSettings::timeout`](super::BackupSettings::timeout) says otherwise.
 pub const TOOL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Variables a tool would read for its password or target, for a login file, or to allow sending
 /// the password in clear text. Removed after the command's own
 /// variables are set, so neither the parent's environment nor the command can supply them.
-const CLEARED_ENV: [&str; 6] = [
+///
+/// The `PG*` ones would send `pg_dump` or `pg_restore` to another server, database or login than the
+/// arguments say (`PGHOSTADDR` wins over `--host`), or change the session (`PGOPTIONS`).
+const CLEARED_ENV: [&str; 15] = [
     "MYSQL_PWD",
     "MYSQL_HOST",
     "MYSQL_TCP_PORT",
     "MYSQL_UNIX_PORT",
     "MYSQL_TEST_LOGIN_FILE",
     "LIBMYSQL_ENABLE_CLEARTEXT_PLUGIN",
+    "PGPASSWORD",
+    "PGHOST",
+    "PGHOSTADDR",
+    "PGPORT",
+    "PGDATABASE",
+    "PGUSER",
+    "PGSERVICE",
+    "PGSERVICEFILE",
+    "PGOPTIONS",
 ];
 
-/// Runs [`ToolCommand`]s as child processes, with a deadline of [`TOOL_TIMEOUT`].
+/// Runs [`ToolCommand`]s as child processes, each with its own [`ToolCommand::timeout`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemRunner;
 
@@ -115,7 +130,8 @@ pub(crate) fn build_process(command: &ToolCommand, option_file: Option<&OptionFi
 }
 
 /// Blocking: starts the child with `io` as its streams and polls it until it exits. Past
-/// `timeout`, or once `cancel` is set, the child is killed and reaped.
+/// `timeout`, or once `cancel` or the command's own stop flag is set, the child is killed and
+/// reaped. A flag that is set before the start means that nothing is created or started.
 pub(crate) fn run_blocking(
     command: &ToolCommand,
     io: ToolIo,
@@ -134,6 +150,12 @@ pub(crate) fn run_blocking_in(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<ToolOutput, BackupError> {
+    let stopped = || {
+        cancel.load(Ordering::Relaxed) || command.stop.as_ref().is_some_and(StopFlag::is_stopped)
+    };
+    if stopped() {
+        return Err(BackupError::Cancelled);
+    }
     let option_file = match &command.client_password {
         Some(password) => Some(OptionFile::create_in(base, password)?),
         None => None,
@@ -142,12 +164,17 @@ pub(crate) fn run_blocking_in(
     process.stdout(io.stdout.map_or_else(Stdio::null, Stdio::from));
     process.stdin(io.stdin.map_or_else(Stdio::null, Stdio::from));
     process.stderr(Stdio::piped());
+    // Making the option file takes a while on Windows, where it runs two system tools.
+    if stopped() {
+        return Err(BackupError::Cancelled);
+    }
     let mut child = process.spawn().map_err(|e| match e.kind() {
         ErrorKind::NotFound => BackupError::ToolMissing(command.program.clone()),
         kind => BackupError::Io(kind.to_string()),
     })?;
     let stderr = child.stderr.take().map(drain_stderr);
-    let deadline = Instant::now() + timeout;
+    // `None`: a timeout past what the clock can count, so no deadline.
+    let deadline = Instant::now().checked_add(timeout);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -158,12 +185,12 @@ pub(crate) fn run_blocking_in(
                 return Err(BackupError::Io(e.kind().to_string()));
             }
         }
-        let cancelled = cancel.load(Ordering::Relaxed);
-        if cancelled || Instant::now() >= deadline {
+        let cancelled = stopped();
+        if cancelled || deadline.is_some_and(|at| Instant::now() >= at) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(if cancelled {
-                BackupError::Io("cancelled".to_owned())
+                BackupError::Cancelled
             } else {
                 BackupError::Timeout(timeout)
             });
@@ -219,7 +246,7 @@ impl ProcessRunner for SystemRunner {
             .name("tenancy-pro-tool".to_owned())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run_blocking(&command, io, TOOL_TIMEOUT, &flag)
+                    run_blocking(&command, io, command.timeout, &flag)
                 }))
                 .unwrap_or_else(|_| Err(BackupError::Io("tool thread panicked".to_owned())));
                 let mut slot = worker.lock().unwrap_or_else(|p| p.into_inner());

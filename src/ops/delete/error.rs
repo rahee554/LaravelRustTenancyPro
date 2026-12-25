@@ -7,6 +7,7 @@ use crate::ops::admin::AdminError;
 
 /// Why a scheduled-deletion command refused or failed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum DeleteError {
     /// A refusal or failure shared with the admin commands.
     Admin(AdminError),

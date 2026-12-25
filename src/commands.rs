@@ -15,14 +15,24 @@ use crate::ops;
 
 mod backup;
 mod server_admin;
+mod tenancy_install;
 mod tenant_admin;
+mod tenant_db_users;
 mod tenant_delete;
+mod tenant_doctor;
+pub(crate) mod tenant_domain;
 mod tenant_maintenance;
+mod tenant_migrate_fresh;
 mod tenant_module;
-mod tenant_seed;
+mod tenant_pending;
+mod tenant_rollout;
+pub(crate) mod tenant_run;
+pub(crate) mod tenant_seed;
 mod tenant_status;
+pub(crate) mod tenant_sync;
+mod tenant_usage;
 
-pub use server_admin::{ServerDirectory, TenantPlacement};
+pub use server_admin::{RegisteredServer, ServerDirectory, TenantPlacement};
 pub use tenant_module::TenantModuleStore;
 
 fn failure(err: ops::OpsError) -> laravel::Error {
@@ -93,11 +103,21 @@ pub fn register(app: &mut Registrar) {
     tenant_seed::register_command(app);
     backup::register(app);
     tenant_admin::register(app);
+    tenant_db_users::register(app);
     tenant_delete::register(app);
+    tenant_domain::register(app);
     tenant_status::register(app);
     tenant_maintenance::register(app);
+    tenant_migrate_fresh::register(app);
     tenant_module::register(app);
+    tenant_pending::register(app);
+    tenant_rollout::register(app);
+    tenant_run::register(app);
+    tenant_sync::register(app);
+    tenant_usage::register(app);
     server_admin::register(app);
+    tenancy_install::register(app);
+    tenant_doctor::register(app);
 }
 
 #[cfg(test)]
@@ -170,16 +190,6 @@ mod tests {
             .await
             .assert_failed();
         assert_eq!(store.writes(), 0);
-    }
-
-    /// Stub for the live-database checks. It fails loudly until FEAT-004-F3 provides MySQL.
-    #[test]
-    #[ignore = "needs live MySQL: FEAT-004-F3 blocked"]
-    fn live_mysql_tenant_migrate_and_dry_run_row_counts() {
-        panic!(
-            "not implemented: needs a live MySQL database (FEAT-004-F3 is blocked); it must run \
-             tenant:migrate and check that a dry run leaves the migrations row count unchanged"
-        );
     }
 
     #[laravel::test]

@@ -67,6 +67,7 @@ fn row(user: Option<&str>, user_host: Option<&str>) -> TenantRow {
         username: user.map(str::to_owned),
         password: Some("pw".into()),
         user_host: user_host.map(str::to_owned),
+        engine: None,
     }
 }
 

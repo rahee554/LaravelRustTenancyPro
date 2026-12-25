@@ -1,14 +1,16 @@
 # ADR-0011: Package-owned central test console (opt-in, local only)
 
-Status: **accepted** (owner answers below, 2026-12-21). Phase 1 (gate, guard, provider, one page) is built in `src/central_console/`; phases 2 to 6 are `(planned)`.
+Status: **accepted; build in progress** (owner answers below, 2026-12-21). The code so far is in `src/central_console/`, with `resources/central-console/` and `resources/tenant-console/`. The owner's decisions of 2026-12-25 at the end change two points of the original text: the demo tenants are the crate's too, and the page has tenant operations. Where the sections below differ from them, the later section counts.
 
 Written for: maintainers who move the central test console out of the test app (`LaravelRustTenancyTestApp`, git-ignored) into the crate, and reviewers who must check that the move does not ship an attack surface to production. Related: ADR-0001 (framework package model), ADR-0004 (isolation scope), D-012 (one concern per file, about 300 lines).
 
 ## Summary
-The crate will own the console's routes, pages, assets and generic logic. An application gets it by turning on one cargo feature and adding one provider, with no app code. The console stays off unless four independent switches all allow it: the cargo feature, the provider, an explicit env flag, and a local or testing `APP_ENV`. When mounted, it answers only on loopback, on one configured host, and only to same-origin requests that carry a console header. The 14-tenant fixtures, the MySQL, PostgreSQL and Redis test servers and the test app's `.env` stay in the test app.
+The crate will own the console's routes, pages, assets and generic logic. An application gets it by turning on one cargo feature and adding one provider, with no app code. The console stays off unless four independent switches all allow it: the cargo feature, the provider, an explicit env flag, and a local or testing `APP_ENV`. When mounted, it answers only on loopback, on one configured host, and only to same-origin requests that carry a console header. (Until 2026-12-25 the demo tenants stayed in the test app; see the end.)
 
 ## Context
 The owner wants the crate to work like a Laravel PHP package: whoever installs it gets its routes and UI without copying code. Today the console lives in the test app: 14 files in `src/central/`, 18 in `src/http/handlers/tenancy_test/`, 7 in `src/tenancy/`, 7 files in `resources/central-console/` and 1 in `resources/tenancy-test/`, plus `src/http/middleware/trace.rs`.
+
+**Update 2026-12-24.** The test app's pages were redesigned. `resources/central-console/` now has 10 files (`panels.js` is gone; `tests.js`, `board.js`, `inspector.js`, `ramp.js` and `matrix.js` are new), and `resources/tenancy-ui/base.css` holds the colours and type that both pages share. `src/central/page.rs` serves them from one table. The app has browser tests in `tests/browser/` (`npm run test:browser`). Phase 2 starts from these files; the largest script is still under 300 lines.
 
 ### Framework facts (laravel-rust 0.4.0, read from the registry source)
 | Fact | Evidence |
@@ -46,7 +48,7 @@ Mounted on a reachable host, the console and its tenant probes can do the follow
 - **Deny service.** Each `run/start` spawns up to 2000 operations at concurrency 64, and the number of concurrent jobs has no cap (`jobs.rs:27-45` bounds only stored results). That exhausts the pool budget for real tenants.
 - **Accept forged requests.** Every action is a `GET` today, so any web page the developer opens can trigger it cross-site, and DNS rebinding can reach it through a hostname the attacker controls.
 
-The console has no drop, delete, backup or restore action. Under this ADR it never gets one: lifecycle commands stay CLI-only.
+The console has no action that drops a tenant. Backup, restore, maintenance, status and scheduled deletion were added on 2026-12-25 under narrow rules; see the end.
 
 ## Decision
 1. **Cargo feature `central-console`, default off**, implies `laravel`. Without it no console code, page or asset is compiled. Code lives in `src/central_console/` behind `#[cfg(feature = "central-console")]`.
@@ -134,3 +136,67 @@ Q1 yes, strict mode refuses the console. Q2 yes, exactly `local` or `testing`. Q
 - Routes are host-less under `routing().routes()` with `prefix("/_tenancy-pro")`, not `domain(host)`: a wrong host must get the crate's canonical 404, and a non-matching domain route would give the framework's 404 instead. The guard's host check is the DNS-rebinding defence (`TrustHosts` is off in `local` and `testing`).
 - Two guard kinds. The page (`GET /_tenancy-pro`) needs loopback, the console host, `Sec-Fetch-Site` absent, `none` or `same-origin`, and a safe method, but no header, because a typed URL cannot carry one. The API (`GET /_tenancy-pro/api/ping`) also needs `X-Tenancy-Console: 1`. Any `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host` or `X-Real-IP` header that reaches the guard refuses. The framework strips `Forwarded` and `X-Forwarded-*` from an untrusted peer before routing (`laravel-rust-http-0.4.0/src/http/middleware/proxies.rs:95-106`), so in practice `X-Real-IP` is the one that catches a local reverse proxy. **Residual risk:** an untrusted local reverse proxy that sets none of these makes remote clients look like loopback; the `APP_ENV` allowlist and strict-mode refusal are the boundary there.
 - The page is `resources/central-console/index.html`, compiled in with `include_str!`.
+
+## Owner decisions of 2026-12-25
+The owner asked for a test application that is again a normal, freshly created Laravel Rust application, with everything about tenancy made and registered by the crate; and for backup, restore, maintenance and the other tenant operations on the page.
+
+### 1. The demo is the crate's
+`TenancyConsoleProvider::demo()` replaces the row "**stays in the test app**" of the file map. It needs the same four switches as the console and makes nothing when any of them is off. It cannot be used beside an application's own `TenancyServiceProvider`: boot fails with the reason.
+
+| It makes | Where | How it is recognised as the demo's |
+|---|---|---|
+| its registry (tenants, domains, maintenance, deletions, a queue, a cache table) | `storage/framework/tenancy-pro-demo/central.sqlite`, connection `tenancy-pro-demo`; never the application's database | its own file |
+| ten SQLite tenants (`TENANCY_TEST_TENANTS`) | the crate's default folders, `storage/tenants/tenantN/` | a file `.tenancy-pro-demo` with the tenant's id |
+| two MySQL or MariaDB tenants, when `TP_MYSQL_ROOT_PASSWORD` is set | databases and logins `tenancy_pro_demo_*` | a table `tenancy_pro_demo_owner` with the tenant's id |
+| two PostgreSQL tenants, when `TP_PG_ADMIN_PASSWORD` is set | databases and roles `tenancy_pro_demo_*` | a comment on the database and the role |
+
+The mark decides, not the name. A folder, database or login with the right name and no mark belongs to someone else: it is left alone, its tenant is left out, and the page says why. Every name the demo uses comes from a fixed list (`demo/roster.rs`), never from a request.
+
+An application keeps one dependency line and one provider line. No lines at all is not possible: the framework has no package auto-discovery (facts above).
+
+### 2. Tenant operations, and one narrow change to "no destructive actions"
+The view "Operations" and two squares ("Maintenance", "Backup and restore") call the same functions as the commands (`src/ops`, `src/backups.rs`).
+
+| Operation | The application's own tenants | Tenants the demo made |
+|---|---|---|
+| Look | yes | yes |
+| Maintenance, back up, activate, suspend, migrate, cancel a deletion | only with `ConsoleOptions::with_tenant_operations()` (off by default) | yes |
+| **Restore, schedule a deletion** | **never: the page shows the command** | yes, with the tenant's id typed |
+| Delete now | never: `tenant:purge-due --execute` | never: the same command |
+
+- "Made by the demo" is read on the server for every request from the marks above, never from the id or from what the page sends.
+- Every action is a `POST` behind the guard, runs as one of the console's bounded background jobs, and only one runs per tenant at a time.
+- Answers name files, never folders, and never a credential.
+- An active demo tenant is restored live, so the restore always writes a backup of the current data first. Stored routines in a backup are never accepted from the page.
+
+### 3. What the load runs may do
+A run inside a request stops starting work after 20 seconds, because the framework ends a request after 30, and reports what it really did. Stopping early is not a failure; an error, an answer of another tenant or no finished operation is. The page's limits are 50,000 requests with 256 at once, and a test table of 200,000 rows (1,000 for an application's own tenants). That table (`tenancy_pro_console_rows`) is removed after the run unless the person asks to keep it.
+
+### As built, where it differs from the plan
+- Traits: `ConsoleDirectory` has a ready implementation over the crate's central tables (`CentralDirectory`, the default). `ConsoleFixtures` is off by default; `with_probe_tables()` turns the crate's own on. It creates tables that start with `tenancy_pro_console_` in tenant databases and nothing else.
+- Impersonation (Q3) is in: its token store is in memory.
+- The trace marks are added by the provider through `TenancyServiceProvider`'s own steps, only when the console mounts, so the application passes nothing.
+- The tenant pages and probes answer on the tenants' hosts, behind the same guard with "already resolved to a tenant" in the place of the host check.
+- The worker test starts a second process of the same application (`queue:work`) and reads what its jobs wrote into a temporary folder.
+- Pages load only their own files. The content security policy allows no inline script.
+- `scripts/tenancy-*.mjs` and the saved "many tenants" table of the test app were dropped: the load view does the same live.
+
+## Part of the Admin Console (owner decision of 2026-12-25)
+
+The owner decided: the test page is a section of the Admin Console (ADR-0013), nobody but a signed-in admin may run a test, and the addresses are `/tenancy-pro/<name>`. Where the sections above differ, this one counts.
+
+**One table, one gate.** The page is `/tenancy-pro/tests`; its files, reads and starts are below it. They are entries of the Admin Console's route table (`src/admin_console/test_page/routes.rs`), so they pass every check of ADR-0013: host, network, session, role `owner`, and for every `POST` the CSRF token and the exact `Origin`. Reads and changes are different types (`src/central_console/call.rs`), so a `GET` entry cannot name a start. Without a session every address answers like an unknown page. `/_tenancy-pro` is not mounted any more, and nothing for people is served on tenant hosts.
+
+**The own switches stay.** The session is an extra condition, not a replacement. The page needs the feature, the provider, `TENANCY_PRO_CONSOLE=true`, `APP_ENV` exactly `local` or `testing`, strict mode off, a loopback caller with no forwarding header, and `Sec-Fetch-Site` `none` or `same-origin`. A refused switch still fails boot. The feature `central-console` turns `admin-console` on. `TENANCY_PRO_CONSOLE_HOST` is gone: the host is the Admin Console's. With `TENANCY_PRO_ADMIN` off there is no page; boot warns and goes on, so that the commands can still run.
+
+**The link stays while the page is off.** Owners always see "Tests". While the page is off, `/tenancy-pro/tests` is a normal console page with one sentence that says how to turn it on; everything below it is unknown. The sentence names settings, never values.
+
+**Audit.** Each `POST` writes `started` first and a second row afterwards (`tests.start`, `tests.stop`, `tests.reset`, `tests.render`). For a run, `done` means that it was started; its result is on the page. A start that finds no free place (429) starts nothing and leaves no row. "Run every test" writes two rows for each square.
+
+**Sessions and long runs.** The page's own reads never extend the idle limit; opening a page and every `POST` do. When the session ends during a run, the run goes on and the server keeps its row. Admission comes before the row is read, so an ended session cannot use it up. The open page asks again every few seconds and receives the row after a new sign-in in the same browser. A run belongs to the operator who started it: only that name can read its row or stop it, and everybody else gets the answer of a number that was never given. The board, the events and the traffic show what all owners did. At most 256 finished rows are kept, in memory: a restart loses them.
+
+**Tenant probes.** The server calls them on the tenants' own hosts, where the console's cookie does not exist. Their address holds a part, and each request a pass, that are both derived from `TENANCY_PRO_ADMIN_TOKEN` with an HMAC. Without the address there is only the application's unknown page; without the pass a 404. The console asks with a client of its own, which follows no redirect, uses no proxy and has none of the application's client hooks, and sends the pass only to an address of a probe. Shown texts replace the secret part with `probe` and the pass with `pass`.
+
+**The browser.** The page keeps its look and gets the console's header. The console's Content-Security-Policy is unchanged. The scripts read the API address and the CSRF token from attributes of `body`; the token goes in the form field `csrf`, as in every form of the console.
+
+**The demo.** `TenancyConsoleProvider::demo()` brings both providers and keeps the console's tables in its own registry file, so an application still has only the crate line and the provider line. `tenancy:demo-link` prints the missing `.env` lines and, once they are there, a sign-in link for the owner `demo`. The demo turns the second factor off, which ADR-0013 allows only on a loopback host with loopback clients. The command makes the operator `demo` only when the test page is on and is the demo's own; in an application with its own console, and outside `local` and `testing`, it refuses with one sentence and changes nothing.

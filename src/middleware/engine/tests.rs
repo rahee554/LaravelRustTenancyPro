@@ -33,6 +33,26 @@ fn mysql_is_the_default_and_builds_a_mysql_source() {
     ));
 }
 
+#[test]
+fn mariadb_is_an_engine_of_its_own_with_the_same_target() {
+    let (engine, a) = (TenantEngine::MariaDb, tenant("eng-maria"));
+    assert_eq!(engine.kind(), ConnectionEngine::MariaDb);
+    let config = engine.connection_config(&settings(), &a, 4).unwrap();
+    let mysql = TenantEngine::MySql
+        .connection_config(&settings(), &a, 4)
+        .unwrap();
+    let (Source::MariaDb(have), Source::MySql(want)) = (&config.source, &mysql.source) else {
+        panic!("one source per engine");
+    };
+    assert_eq!((&have.host, have.port), (&want.host, want.port));
+    assert_eq!(have.database, want.database);
+    assert!(engine.serves(&config, &a));
+    assert!(!engine.serves(&config, &tenant("eng-b")));
+    // The two write different SQL, so neither takes the other's open connection.
+    assert!(!engine.serves(&mysql, &a) && !TenantEngine::MySql.serves(&config, &a));
+    assert!(!engine.same_as(&TenantEngine::MySql));
+}
+
 /// Applies `change` to the MySQL options of `config`.
 fn with_mysql(
     mut config: ConnectionConfig,

@@ -1,8 +1,9 @@
 //! Checks every admin step repeats against the stored row before it touches the admin server.
 //!
 //! The row, not the command line, says where a tenant lives: a resumed `tenant:create` may be run
-//! with other flags than the first run. So each step that sends a statement to the admin
-//! connection reads the row and refuses unless its server is the admin connection's (H1).
+//! with other flags than the first run. So each step that sends an admin statement reads the row
+//! and takes its server from [`target_of`]: MySQL or MariaDB, on the admin connection's server or
+//! a trusted registered one (H1).
 
 use laravel::db::AssertSqlSafe;
 
@@ -14,7 +15,7 @@ use crate::mysql::central::{connection, fail, fetch_row};
 use crate::mysql::row::{TenantRow, row_from};
 use crate::mysql::settings::MysqlSettings;
 
-use super::endpoint::{admin_endpoint, ensure_same_server};
+use super::target::{AdminTarget, target_of};
 
 /// `tenants.provisioning` while a create runs: the row is reserved, the database not yet made.
 pub(super) const RESERVED: i64 = 1;
@@ -22,19 +23,12 @@ pub(super) const RESERVED: i64 = 1;
 /// existing database only in this state (security review L8).
 pub(super) const DATABASE_MADE: i64 = 2;
 
-/// Refuses unless `row`'s database server is the admin connection's.
-pub(super) fn on_admin_server(settings: &MysqlSettings, row: &TenantRow) -> BackendResult<()> {
-    let admin = admin_endpoint(settings)?;
-    let server = row.server(settings).map_err(|e| fail("refusing", e))?;
-    ensure_same_server(&admin, &server)
-}
-
-/// The row of the tenant being created, checked: it names `new.database` and lives on the admin
-/// server.
+/// The server of the tenant being created, after its row is checked: it names `new.database`, and
+/// its server is one the admin steps may use.
 pub(super) async fn creating(
     settings: &MysqlSettings,
     new: &NewTenant,
-) -> BackendResult<TenantRow> {
+) -> BackendResult<AdminTarget> {
     let conn = connection(&settings.central_connection)?;
     let row = fetch_row(&conn, new.id.as_str()).await?.ok_or_else(|| {
         BackendError::new("refusing: the tenant row of this create does not exist")
@@ -48,8 +42,7 @@ pub(super) async fn creating(
             "refusing: the tenant row names another database",
         ));
     }
-    on_admin_server(settings, &row)?;
-    Ok(row)
+    target_of(settings, &row).await
 }
 
 /// Refuses unless the tenant row that names `database` lives on the admin server. A database no
@@ -57,7 +50,7 @@ pub(super) async fn creating(
 pub(super) async fn database_on_admin_server(
     settings: &MysqlSettings,
     database: &DatabaseName,
-) -> BackendResult<()> {
+) -> BackendResult<AdminTarget> {
     let conn = connection(&settings.central_connection)?;
     let sql = format!(
         "SELECT {} FROM tenants WHERE `database` = ?",
@@ -72,7 +65,7 @@ pub(super) async fn database_on_admin_server(
         .map_err(|e| fail("reading the tenant failed", e))?
         .ok_or_else(|| BackendError::new("refusing: no tenant row names this database"))?;
     let row = row_from(&row).map_err(|e| fail("reading the tenant failed", e))?;
-    on_admin_server(settings, &row)
+    target_of(settings, &row).await
 }
 
 /// Records that this create made the database (`provisioning` = [`DATABASE_MADE`]), then reads it
@@ -101,25 +94,6 @@ pub(super) async fn mark_database_made(
             "recording the new database failed: the row is not provisioning this database",
         ))
     }
-}
-
-/// After a rollback dropped the database: the row no longer owns one, so a later resume never
-/// adopts a database of the same name that someone else made in between.
-pub(super) async fn unmark_database_made(
-    settings: &MysqlSettings,
-    database: &DatabaseName,
-) -> BackendResult<()> {
-    let conn = connection(&settings.central_connection)?;
-    let sql = format!(
-        "UPDATE tenants SET provisioning = {RESERVED}, updated_at = NOW() \
-         WHERE `database` = ? AND provisioning = {DATABASE_MADE}"
-    );
-    conn.query(AssertSqlSafe(sql))
-        .bind(database.as_str())
-        .update()
-        .await
-        .map(|_| ())
-        .map_err(|e| fail("the database was dropped but the row still records it", e))
 }
 
 /// Whether the provisioning row of `id` records that its own create made `database`.

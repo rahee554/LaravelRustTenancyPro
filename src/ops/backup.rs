@@ -8,20 +8,33 @@
 //! dump file, in an error or in a log line.
 
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use crate::backend::{BackendError, BoxFuture, TenancyBackend};
 use crate::identifiers::validate_identifier;
 use crate::tenant::{TenantDatabase, TenantId};
 
 mod error;
-mod option_file;
-mod partial;
-mod process;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(crate) mod files;
+mod location;
+mod lock;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod manifest;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(crate) mod offload;
+pub(crate) mod option_file;
+pub(crate) mod partial;
+pub(crate) mod process;
 mod run;
+mod stop;
 mod tool;
 pub use error::BackupError;
+pub use location::BackupLocation;
+pub(crate) use lock::OperationLock;
 pub use process::{SystemRunner, TOOL_TIMEOUT};
 pub use run::{BackupReport, backup_tenant};
+pub use stop::{StopFlag, StoppableRunner};
 pub use tool::{ProcessRunner, ToolCommand, ToolIo, ToolOutput};
 
 /// Where a tenant's database is. Supplied by the application, next to its [`TenancyBackend`].
@@ -46,16 +59,20 @@ pub struct BackupSettings {
     /// when this is set. Off by default (owner decision Q-0008, 1A): their bodies run later with
     /// the tenant's rights and the restore scan checks them against a deny list only.
     pub routines: bool,
+    /// How long one run of a tool may take before it is killed. A large database needs more than
+    /// the default, [`TOOL_TIMEOUT`]: a restore that is killed leaves the database partly loaded.
+    pub timeout: Duration,
 }
 
 impl BackupSettings {
-    /// Settings with the default tool names; routines, triggers and events off.
+    /// Settings with the default tool names and deadline; routines, triggers and events off.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {
             dir: dir.into(),
             dump_program: "mysqldump".to_owned(),
             client_program: "mysql".to_owned(),
             routines: false,
+            timeout: TOOL_TIMEOUT,
         }
     }
 }
@@ -70,7 +87,7 @@ fn routine_args(routines: bool) -> [&'static str; 3] {
     }
 }
 
-fn plain(value: &str, allowed_extra: &str) -> bool {
+pub(crate) fn plain(value: &str, allowed_extra: &str) -> bool {
     !value.is_empty()
         && value
             .chars()
@@ -89,7 +106,11 @@ fn plain(value: &str, allowed_extra: &str) -> bool {
 ///   when none is stored. The tools do not read `host:port` from `--host`.
 /// - `--protocol=TCP` stops the client from using a local socket for `localhost`, which would
 ///   ignore `--port` and could reach another server.
+/// - A tenant stored on another engine is refused: these are MySQL's tools.
 pub(crate) fn connection_args(db: &TenantDatabase) -> Result<Vec<String>, BackupError> {
+    if db.engine.is_some_and(|engine| !engine.is_mysql_family()) {
+        return Err(BackupError::InvalidConnection("database engine"));
+    }
     validate_identifier(db.name.as_str())
         .map_err(|_| BackupError::InvalidConnection("database name"))?;
     let (host, port) = db
@@ -135,6 +156,8 @@ pub fn dump_command(
         args,
         env: Vec::new(),
         client_password: Some(db.password.clone()),
+        timeout: settings.timeout,
+        stop: None,
     })
 }
 
@@ -143,8 +166,18 @@ pub fn backup_file_name(tenant: &TenantId, unix_secs: u64) -> String {
     format!("{}-{unix_secs}.sql", tenant.as_str())
 }
 
-/// Joins `name` to `dir` only if it is one plain file name: no separator, root, drive, `.` or `..`. Does not touch the disk.
+/// Joins `name` to `dir` only if it is one plain file name: no separator, root, drive, `.` or `..`,
+/// and ends in `.sql`. Does not touch the disk.
 pub fn path_in_dir(dir: &Path, name: &str) -> Result<PathBuf, BackupError> {
+    let path = plain_file_in(dir, name)?;
+    if path.extension().and_then(|e| e.to_str()) != Some("sql") {
+        return Err(BackupError::UnsafePath("file must end in .sql"));
+    }
+    Ok(path)
+}
+
+/// [`path_in_dir`] for a file of any extension.
+pub(crate) fn plain_file_in(dir: &Path, name: &str) -> Result<PathBuf, BackupError> {
     // Reject Windows separators and drive/stream colons on every platform, so behaviour (and the
     // tests) do not depend on the host OS.
     if name.is_empty() || name.contains(['\0', '\\', ':']) {
@@ -157,9 +190,6 @@ pub fn path_in_dir(dir: &Path, name: &str) -> Result<PathBuf, BackupError> {
         return Err(BackupError::UnsafePath(
             "not a single plain file name (traversal, separator or absolute path)",
         ));
-    }
-    if relative.extension().and_then(|e| e.to_str()) != Some("sql") {
-        return Err(BackupError::UnsafePath("file must end in .sql"));
     }
     Ok(dir.join(relative))
 }

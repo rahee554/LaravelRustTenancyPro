@@ -21,6 +21,7 @@ pub const LEVEL: &str = "INFO";
 
 /// Whether the impersonation started or stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AuditKind {
     /// A token was redeemed and the impersonated session began.
     Started,

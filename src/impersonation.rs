@@ -21,8 +21,8 @@
 //!
 //! The caller does the rest, which is not in this crate's pure core: it reads the row by selector,
 //! verifies the secret with `token::verify` (feature `laravel`), marks the row used with one
-//! conditional update so that of two racing requests exactly one wins, finds the user inside the
-//! tenant, and signs it in. The crate cannot know who is a central administrator: the policy is
+//! conditional update, in a transaction (see [`finalize_redeem`]), so that of two racing requests
+//! exactly one wins, finds the user inside the tenant, and signs it in. The crate cannot know who is a central administrator: the policy is
 //! the application's, but it is always asked.
 //!
 //! A tenant that is not servable (suspended, blocked or inactive: the rule of
@@ -73,6 +73,7 @@ const MAX_REDIRECT_LENGTH: usize = 2048;
 
 /// What a token is for. Stored as text in the row's `purpose`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Purpose {
     /// Redeemed by the impersonation consume path, which marks the session impersonated.
     Impersonation,

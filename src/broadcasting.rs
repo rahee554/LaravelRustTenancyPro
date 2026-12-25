@@ -4,12 +4,12 @@
 //! Every channel that carries tenant data is private or presence and is named
 //! `tenant.<id>.<rest>`. This module builds those names and decides subscriptions. It is
 //! framework-independent: a framework handler registered on
-//! `Channels::private("tenant.{tenant}.<rest>", ..)` (`laravel-rust-http-0.3.0/src/broadcast/channels.rs:136`)
+//! `Channels::private("tenant.{tenant}.<rest>", ..)` (`laravel-rust-http-0.5.0/src/broadcast/channels.rs:136`)
 //! passes the `tenant` capture and the request's tenant to [`authorize`]. A `false` answer becomes
 //! a 403 (`channels.rs:147-151`). Reverb itself stays central-only.
 //!
 //! The framework accepts channel names of ASCII letters, digits and `_ - = @ , . ;`, at most 200
-//! bytes including the `presence-` prefix (`laravel-rust-http-0.3.0/src/broadcast/mod.rs:123-137`).
+//! bytes including the `presence-` prefix (`laravel-rust-http-0.5.0/src/broadcast/mod.rs:123-137`).
 //! `presence-` (9) + `tenant.` (7) + id (up to 64) + `.` (1) leaves [`MAX_NAME_LEN`] = 119 bytes
 //! for `<rest>`.
 
@@ -25,6 +25,7 @@ pub const MAX_NAME_LEN: usize = 119;
 
 /// Why a channel name or a subscription was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BroadcastError {
     /// `<rest>` is empty, longer than [`MAX_NAME_LEN`], or has a byte the framework refuses.
     InvalidName,

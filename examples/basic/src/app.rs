@@ -19,7 +19,7 @@ const TENANT_HEADER: &str = "X-Tenant";
 /// Where the central sqlite file lives, relative to the working directory.
 const CENTRAL_URL: &str = "sqlite://storage/central.sqlite?mode=rwc";
 
-/// The directory that holds one sqlite file per tenant, created if missing.
+/// The parent of the tenant folders (`<id>/database/<id>.sqlite`), created if missing.
 pub fn tenants_dir() -> std::io::Result<std::path::PathBuf> {
     let dir = std::env::current_dir()?.join("storage").join("tenants");
     std::fs::create_dir_all(&dir)?;

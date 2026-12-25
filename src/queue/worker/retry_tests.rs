@@ -2,7 +2,7 @@
 //! queue driver, so the framework's own `tries` accounting decides (readiness audit, queue gaps).
 //!
 //! The driver counts each reservation as an attempt, as the built-in drivers do
-//! (`laravel-rust-queue-0.4.0/src/queue/driver.rs:197-201`), makes a released job available at
+//! (`laravel-rust-queue-0.5.0/src/queue/driver.rs:197-201`), makes a released job available at
 //! once (it records the delay instead of waiting it out) and records how each job ended.
 
 use std::collections::HashMap;

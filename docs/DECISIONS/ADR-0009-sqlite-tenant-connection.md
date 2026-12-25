@@ -2,6 +2,8 @@
 
 Status: accepted; amended 2026-12-21 after a security review (one engine for every path, see "Engine selection") and again after its re-review (see "Re-review fixes"). Extends ADR-0006 (a dedicated tenant's database can be a SQLite file). Code: `src/middleware/engine.rs`, `src/middleware/settings/sqlite.rs`, `src/middleware/layer.rs`, `src/queue/worker/runtime.rs`, `src/commands/tenant_seed.rs`, `src/pool/budget.rs`. Tests: `src/middleware/engine/tests.rs`, `src/middleware/settings/sqlite/tests.rs`, `src/middleware/layer/sqlite_tests.rs`, `src/queue/worker/sqlite_tests.rs`, `src/queue/worker/engine_tests.rs`, `src/commands/tenant_seed/engine_tests.rs`, `src/pool/engine_tests.rs`.
 
+**Changed by ADR-0012 (MOVE-001):** the engine can now be stored with each tenant (`tenants.db_engine`). A tenant without one is served as decided here. Where this record says the engine is never read from the tenant record, or that `TenantEngine` has no PostgreSQL, ADR-0012 applies.
+
 ## Context
 
 `TenantConnection` registered every tenant's `tenant:<id>` connection as MySQL. An application whose tenant databases are SQLite files (the test app keeps one file per tenant in `storage/tenants/`) had no way to say so. Anything that ran on the default connection inside the tenant scope, such as the framework's database session store that strict mode requires, went to a MySQL server that does not exist, and the request failed with "couldn't acquire a connection to database `tenant:<id>`". The `sqlite` feature only held path checks (`SqliteDirectory`, `TenantFile`) and did not turn on the framework's SQLite driver.
@@ -9,9 +11,15 @@ Status: accepted; amended 2026-12-21 after a security review (one engine for eve
 ## Decision
 
 - The driver is a deployment choice, written in the application's wiring, as with PostgreSQL (`PostgresTenantConnection`). `TenantConnection::with_sqlite_directory(SqliteDirectory)` (feature `sqlite`) makes every tenant that middleware serves a SQLite file in that directory. It is not read from the tenant record: no host text, user name or empty password means "SQLite". `Tenant` and `TenantDatabase` are unchanged, so no struct literal breaks.
-- The `tenant:<id>` connection is `ConnectionConfig::sqlite` for the tenant's `TenantFile`: `{database name}.sqlite`, directly inside the directory. `ConnectionSettings::sqlite_connection_config` builds it with the same timeouts and pool size as MySQL. The host, user and password are ignored.
+- The `tenant:<id>` connection is `ConnectionConfig::sqlite` for the tenant's `TenantFile`: `{database name}.sqlite`, directly inside the directory (superseded: see the amendment below). `ConnectionSettings::sqlite_connection_config` builds it with the same timeouts and pool size as MySQL. The host, user and password are ignored.
 - Fail closed. The request is refused with the fixed 500 answer ("tenant database settings are invalid"), before any connection is registered, when the directory moved or vanished, the name is a Windows device name, or the path is a link, a directory, a hard-linked file or resolves elsewhere (`TenantFile::new`), and when the file does not exist. `create_if_missing` stays off, so a file deleted after the check is an open error, never a new empty database. Nothing falls back to MySQL, the central database or another tenant's file.
-- Cargo: `sqlite = ["laravel-rust?/database-sqlite"]`. Alone, `sqlite` stays std-only. With `laravel` (or `mysql`) it also turns on the framework's SQLite driver.
+- Cargo: `sqlite = ["laravel-rust?/database-sqlite"]`. Alone, `sqlite` stayed std-only until backups were added (see the folder amendment). With `laravel` (or `mysql`) it also turns on the framework's SQLite driver.
+
+## Tenant folder and backups (amendment, 2026-12-25)
+
+- `SqliteDirectory::new(tenants)` now means one folder per tenant: the file is `<tenants>/<tenant id>/database/<database name>.sqlite` (`TenantFile::for_tenant`). The checks are the same, applied to each step: a tenant folder or `database` folder that is a link, or no directory, is refused, as is a file that is a link or resolves elsewhere. `SqliteDirectory::flat(dir)` is the first layout, every file directly in one directory. Breaking: an application that keeps its files flat changes `new` to `flat`, or moves them.
+- `tenant:backup` and `tenant:restore` work for SQLite through SQLite's online backup API (`src/sqlite/copy.rs`). The live file is never copied or replaced as a file: a plain copy can miss the `-wal` file, and a swapped file leaves open connections writing to the old one, a stale `-wal` beside the new one, and does not work on Windows while the file is open. The copy is one transaction of the live database, so a failure or a crash rolls back.
+- The framework does not offer that API, so `sqlite` now depends on `rusqlite` directly, at the version the framework's driver already uses, and on `sha2` for the backup's checksum. `sqlite` alone is no longer std-only.
 
 ## Engine selection (amendment)
 
@@ -39,6 +47,7 @@ The security re-review of the engine fix found one medium and four low issues. F
 - `main_file_matches` / `MAIN_FILE_SQL` are not run on the connection path. The check would be one query per new pool, and the `file` column SQLite reports is the path as the VFS resolved it, which on Windows may differ in form (`\\?\` prefix) from the canonical path the crate holds, so an exact match is not portable yet. What remains: the file is checked (`TenantFile::new`) and then opened by path, so an attacker who can write inside the SQLite directory could swap the file between check and open. The directory is operator-owned and must not be writable by tenants; `create_if_missing` stays off, so a removed file is an open error.
 - The hard-link check (`nlink > 1`) runs on Unix only. Stable Rust has no safe link count on Windows (`MetadataExt::number_of_links` is unstable), and the crate forbids `unsafe`. On Windows a hard link to another tenant's file inside the directory is not detected; the same directory-ownership rule applies.
 - Creating the tenant file and running tenant migrations into it (including the `sessions` table that the database session driver needs) is the application's job, as for a MySQL database.
+- **Backups (2026-12-25).** `tenant:backup`, `tenant:restore` and the backup of `tenant:purge-due` follow the same rule as the worker and `tenant:seed`: no registered engine is an error, never MySQL. A `BackupEngine` registered beside a `TenantEngine` must be the same databases; for SQLite `SqliteDirectory::identity` is compared, and what cannot be compared is refused (`src/backups/engine.rs`).
 
 ## Alternatives rejected
 

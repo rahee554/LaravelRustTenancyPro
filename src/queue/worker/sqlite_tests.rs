@@ -94,7 +94,7 @@ fn create_with(own: bool) -> Application {
         acquire_timeout: ExactDuration::from(Duration::from_secs(10)),
         idle_timeout: ExactDuration::from(Duration::from_secs(60)),
     };
-    let engine = TenantEngine::sqlite(SqliteDirectory::new(&DIR).expect("scratch dir"));
+    let engine = TenantEngine::sqlite(SqliteDirectory::flat(&DIR).expect("scratch dir"));
     let mut runtime = TenantJobRuntime::new(Arc::new(Loader(tenants)), POOLS.clone(), settings);
     let registered = if own {
         runtime = runtime.with_engine(engine);

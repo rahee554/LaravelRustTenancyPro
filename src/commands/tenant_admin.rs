@@ -10,9 +10,9 @@ use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
 
 use crate::backend::TenancyBackend;
-use crate::ops::admin::{
-    self, AdminError, TenantAdmin, create_tenant, drop_tenant, list_tenants, show_tenant,
-};
+use crate::ops::admin::{self, AdminError, TenantAdmin, drop_tenant, list_tenants, show_tenant};
+use crate::ops::new_tenant::{self, NewTenantError, Order};
+use crate::ops::tenant_start;
 use crate::secret::Secret;
 
 fn failure(err: AdminError) -> laravel::Error {
@@ -44,12 +44,17 @@ struct TenantCreate {
     /// The tenant's first domain.
     #[arg(long)]
     domain: String,
-    /// The tenant's own database name. It must not be the central database.
+    /// The tenant's own database name. It must not be the central database. Without it a
+    /// pre-created database is used when one is ready, else `tenant_<id>`.
     #[arg(long)]
-    database: String,
+    database: Option<String>,
     /// Database host. Defaults to the application's.
     #[arg(long)]
     host: Option<String>,
+    /// A registered server to place the tenant on. It must be trusted and show its trusted
+    /// identity now.
+    #[arg(long, conflicts_with = "host")]
+    server: Option<String>,
     /// Database user. Defaults to the application's (or, when enabled, a generated limited
     /// user). Needs `--password-file`.
     #[arg(long)]
@@ -91,27 +96,36 @@ impl TenantCreate {
         console: &mut Console,
     ) -> laravel::Result<()> {
         let password = credentials(self.username.as_deref(), self.password_file.as_deref())?;
-        let id = create_tenant(
-            &*admin,
-            &self.id,
-            &self.domain,
-            &self.database,
-            self.host,
-            self.username,
+        let order = Order {
+            id: &self.id,
+            domain: &self.domain,
+            database: self.database.as_deref(),
+            host: self.host.clone(),
+            server: self.server.as_deref(),
+            username: self.username.clone(),
             password,
-        )
-        .await
-        .map_err(|e| {
-            let hint = format!(
-                concat!(
-                    "Next: rerun the same `tenant:create {id} ...`; it resumes a row still marked ",
-                    "provisioning. To abandon it, run `tenant:drop {id} --confirm={id}`."
-                ),
-                id = self.id
-            );
-            failure_with_hint(e, hint)
-        })?;
-        console.line(format!("Created tenant: {id} (status inactive)"));
+        };
+        let created = new_tenant::create(&*admin, order, &())
+            .await
+            .map_err(|e| match e {
+                NewTenantError::Server(reason) => laravel::Error::msg(reason),
+                NewTenantError::Create(e) => failure_with_hint(e, new_tenant::next_step(&self.id)),
+            })?;
+        console.line(format!("Created tenant: {} (status inactive)", created.id));
+        if self.database.is_none() {
+            let from = if created.pre_created {
+                " (pre-created)"
+            } else {
+                ""
+            };
+            console.line(format!("Database: {}{from}", created.database.as_str()));
+        }
+        let modules = tenant_start::start_modules(&created.id, None, "console")
+            .await
+            .map_err(laravel::Error::msg)?;
+        if !modules.is_empty() {
+            console.line(format!("Modules: {}", modules.join(", ")));
+        }
         Ok(())
     }
 }

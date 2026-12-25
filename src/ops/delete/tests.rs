@@ -4,8 +4,9 @@ use super::*;
 
 mod during_a_run;
 mod other_database;
+mod stopped;
 
-use crate::ops::admin::{NewTenant, TenantSummary};
+use crate::ops::admin::{DueDrop, NewTenant, TenantSummary};
 use crate::tenant::TenantStatus;
 
 const NOW: u64 = 1_000_000;
@@ -14,6 +15,8 @@ struct Admin {
     rows: Mutex<Vec<TenantSummary>>,
     dropped: Mutex<Vec<String>>,
     fail_drop: bool,
+    /// What `drop_due_tenant` finds in the schedule's row; `None`: it is still due.
+    rechecks: Mutex<Option<DueDrop>>,
 }
 
 fn row(id: &str, status: TenantStatus, db: &str) -> TenantSummary {
@@ -82,14 +85,37 @@ impl TenantAdmin for Admin {
         &'a self,
         id: &'a TenantId,
         _: &'a DatabaseName,
-    ) -> BoxFuture<'a, Result<(), BackendError>> {
+    ) -> BoxFuture<'a, Result<bool, BackendError>> {
         Box::pin(async move {
             if self.fail_drop {
                 return Err(BackendError::new("drop exploded"));
             }
+            let mut rows = self.rows.lock().unwrap();
+            let Some(at) = rows.iter().position(|r| &r.id == id) else {
+                return Ok(false);
+            };
+            rows.remove(at);
             self.dropped.lock().unwrap().push(id.to_string());
-            self.rows.lock().unwrap().retain(|r| &r.id != id);
-            Ok(())
+            Ok(true)
+        })
+    }
+    fn drop_due_tenant<'a>(
+        &'a self,
+        id: &'a TenantId,
+        database: &'a DatabaseName,
+        _: u64,
+    ) -> BoxFuture<'a, Result<DueDrop, BackendError>> {
+        Box::pin(async move {
+            let found = *self.rechecks.lock().unwrap();
+            if let Some(found) = found {
+                return Ok(found);
+            }
+            let dropped = self.drop_tenant(id, database).await?;
+            Ok(if dropped {
+                DueDrop::Dropped
+            } else {
+                DueDrop::Gone
+            })
         })
     }
 }
@@ -156,6 +182,7 @@ fn admin(rows: Vec<TenantSummary>) -> Admin {
         rows: Mutex::new(rows),
         dropped: Mutex::default(),
         fail_drop: false,
+        rechecks: Mutex::default(),
     }
 }
 

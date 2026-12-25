@@ -1,5 +1,7 @@
 # Release-gate security review (2026-12-20)
 
+**Where it stands.** Both High findings (H1, H2) and the Medium findings (M1 to M6) are fixed, and so is L1. L4 is partly fixed: `restore_tenant` is no longer public, but `resolve_request` still is. R1 is an accepted residual risk. Still open, and not yet fixed in the code, are the Low findings L2, L3 and L5 to L12. The live MySQL checks listed in each row are still to run. The review found no remote, unauthenticated cross-tenant path through HTTP.
+
 Read-only review of `src/` by an independent security reviewer. **Verdict at review time: FAIL for 0.1.0 until H1 and H2 are fixed. Both are now fixed (rows below); live-MySQL checks remain.**
 No remote, unauthenticated cross-tenant path through HTTP was found. Both High findings are wrong-database writes or drops in operator/admin paths.
 

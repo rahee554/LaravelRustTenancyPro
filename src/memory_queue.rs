@@ -1,5 +1,5 @@
 //! An in-memory queue driver for the retry tests (worker and mail), registered with `Drivers::extend`
-//! (`laravel-rust-queue-0.4.0/src/queue/driver.rs:497`). Each reservation counts as an attempt,
+//! (`laravel-rust-queue-0.5.0/src/queue/driver.rs:497`). Each reservation counts as an attempt,
 //! as the built-in drivers count it (`driver.rs:197-201`). A released job is available again at
 //! once: the delay is recorded, not waited out. A job that ends keeps its record.
 

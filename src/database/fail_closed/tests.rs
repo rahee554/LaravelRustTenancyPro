@@ -1,7 +1,7 @@
 //! The fail-closed default connection, with the provider's real boot (security review M1).
 //!
 //! Each app registers a `central` MySQL connection as the framework default. Registering a
-//! connection opens nothing (`laravel-rust-database-0.4.0/src/db.rs:292-311`), so no server is
+//! connection opens nothing (`laravel-rust-database-0.5.0/src/db.rs:292-311`), so no server is
 //! needed: the tests only resolve handles and names.
 
 use laravel::Application;

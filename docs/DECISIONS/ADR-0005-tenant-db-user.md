@@ -24,7 +24,7 @@ All dedicated tenants can log in with one shared server account. A bug that pick
    - an account of the generated name already existing on any host is refused before anything is made (it may be an orphan holding grants from an earlier tenant, and its password is unknown);
    - a failed `CREATE USER` makes nothing;
    - after `CREATE USER` succeeds, a missing or short password, or a failed `GRANT`, drops the new account again;
-   - if recording the credentials fails, the account is dropped again (`src/mysql/admin/steps.rs`, `finish_create`);
+   - if recording the credentials fails, the account is dropped again (`src/mysql/admin/finish.rs`, `finish_create`). When it is not known whether they were recorded (the reply was lost and the row cannot be read), the account is kept and named in the error;
    - if a drop fails, the error names the account left behind.
    Any of these fails the create, and `ops::admin::create_tenant` rolls back the database and the row (ADR-0008). A retry after a rollback starts clean. The create is not idempotent in the sense of adopting an existing account; this is deliberate.
 9. **Drop.** `tenant:drop` removes the account only when the stored `db_username` equals the generated name for that database, at the stored `db_user_host` (`src/mysql/admin/remove.rs`). An operator-supplied user is never dropped. `DROP USER IF EXISTS` makes a retry safe.

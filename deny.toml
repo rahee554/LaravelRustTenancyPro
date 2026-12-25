@@ -14,7 +14,8 @@ confidence-threshold = 0.9
 # MIT and Apache-2.0: the Rust ecosystem default; most of the current tree uses them.
 # Apache-2.0 WITH LLVM-exception, BSD-3-Clause, ISC, Zlib: permissive and common in small crates;
 #   not used by the current tree but allowed so a routine dependency update does not break CI.
-# Unicode-3.0: used now by the icu_* crates (pulled in by idna) and unicode-ident.
+# Unicode-3.0: used now by the icu_* crates (pulled in by idna and laravel-rust-core), fixed_decimal
+#   and unicode-ident.
 # Unicode-DFS-2016: older name of the same Unicode data license, kept for older crate releases;
 #   not used by the current tree.
 # CDLA-Permissive-2.0: permissive data license of the Mozilla CA root bundle; used by webpki-roots

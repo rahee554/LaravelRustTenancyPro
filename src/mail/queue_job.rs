@@ -1,31 +1,32 @@
 //! Queued tenant mail on the framework queue (`laravel` feature).
 //!
-//! * Dispatch ([`queue_tenant_mail`]) validates the message and the tenant's settings now, writes
-//!   the tenant marker into the hidden context (`laravel-rust-core-0.4.0/src/context/values.rs:60`,
-//!   copied into the payload at `laravel-rust-queue-0.4.0/src/queue/payload.rs:108-116`), seals the
-//!   message with the application key (`laravel-rust-core-0.4.0/src/crypt/mod.rs:68`) and pushes
-//!   [`TenantMailJob`] to the tenant's queue (`PendingDispatch::on_queue`,
-//!   `laravel-rust-queue-0.4.0/src/queue/dispatch.rs:85`).
-//! * The payload holds the tenant id and the sealed message. It never holds a credential.
-//! * The worker ([`TenantMailJob`]'s `handle`) reads the marker, requires it to equal the job's
-//!   tenant, loads the tenant through [`TenantJobRuntime::scope_for`], refuses a tenant-mismatched
+//! * Dispatch ([`queue_tenant_mail`]) validates the message and the tenant's settings now, seals the
+//!   tenant id and the message together with the application key
+//!   (`laravel-rust-core-0.5.0/src/crypt/mod.rs:68`) and pushes [`TenantMailJob`] to the tenant's
+//!   queue (`PendingDispatch::on_queue`, `laravel-rust-queue-0.5.0/src/queue/dispatch.rs:89`).
+//! * The tenant marker of `queue::stamp_dispatch` is neither read nor written: hidden context values
+//!   are shared by every task spawned from one context
+//!   (`laravel-rust-core-0.5.0/src/context/mod.rs:481`), so two mails queued at the same time for two
+//!   tenants would overwrite each other's.
+//! * The payload holds the tenant id, for display, and the sealed parts. It never holds a credential.
+//! * The worker ([`TenantMailJob`]'s `handle`) opens the seal, requires the sealed tenant to equal the
+//!   one shown, loads the tenant through [`TenantJobRuntime::scope_for`], refuses a tenant-mismatched
 //!   queue and sends through the [`TenantMailService`]. Refusals fail the job (or delete it, as the
 //!   runtime's policy says); a failed tenant lookup releases it with a jittered delay (it fails on
 //!   `sync`); a sink failure is retried with backoff.
 //!
-//! The framework's own `mail::queue` job names a global mailer (`laravel-rust-notifications-0.4.0/
-//! src/mail/pending.rs:408-411`) and cannot carry a tenant mailer, so this job replaces it for
+//! The framework's own `mail::queue` job names a global mailer (`laravel-rust-notifications-0.5.0/
+//! src/mail/pending.rs:461-464`) and cannot carry a tenant mailer, so this job replaces it for
 //! tenant mail rather than wrapping it.
 
 use std::fmt;
 use std::sync::Arc;
 
 use laravel::Error;
-use laravel::context::{Context, add_hidden, get_hidden};
 use laravel::queue::{Attempt, Queueable, job};
 
 use super::{MailError, MailSink, Outgoing, QueuedMail, TenantMailers};
-use crate::queue::{JobRefusal, TENANT_MARKER, TenantJobRuntime, TenantStamp, tenant_queue_name};
+use crate::queue::{JobRefusal, TenantJobRuntime, TenantStamp, tenant_queue_name};
 use crate::scope::TenantScope;
 use release::refuse;
 
@@ -80,7 +81,12 @@ impl TenantMailJob {
     }
 }
 
-/// Validates, stamps, seals and queues `message` on the tenant's own queue. Must run inside the
+/// The tenant and its message in one sealed text, so neither can be swapped in a stored payload.
+fn seal(tenant: &str, message: &Outgoing) -> laravel::Result<String> {
+    laravel::crypt::encrypt((tenant, &message.to, &message.subject, &message.text))
+}
+
+/// Validates, seals and queues `message` on the tenant's own queue. Must run inside the
 /// application (a request, a command or `Application::scope`). Nothing is queued when the tenant
 /// has no settings or the message is invalid.
 pub async fn queue_tenant_mail(
@@ -89,34 +95,28 @@ pub async fn queue_tenant_mail(
     message: Outgoing,
 ) -> laravel::Result<()> {
     let queued = QueuedMail::new(scope, mailers, message).map_err(|e| Error::msg(e.to_string()))?;
-    let m = queued.message();
-    let sealed = laravel::crypt::encrypt((&m.to, &m.subject, &m.text))?;
-    add_hidden(TENANT_MARKER, queued.tenant().as_str());
-    let job = TenantMailJob {
-        tenant: queued.tenant().as_str().to_owned(),
-        sealed,
-    };
-    laravel::queue::dispatch(job)
+    let tenant = queued.tenant().as_str().to_owned();
+    let sealed = seal(&tenant, queued.message())?;
+    let pushed = laravel::queue::dispatch(TenantMailJob { tenant, sealed })
         .on_queue(tenant_queue_name(scope))
         .await?;
+    // `None` means a unique lock skipped the job. This job is not unique; never report a skipped
+    // mail as queued.
+    if pushed.is_none() {
+        return Err(Error::msg("the tenant mail job was not queued"));
+    }
     Ok(())
 }
 
 async fn run(job: TenantMailJob, attempt: &Attempt) -> laravel::Result<()> {
-    let Ok((to, subject, text)) =
-        laravel::crypt::decrypt::<(Vec<String>, String, String)>(&job.sealed)
+    let Ok((tenant, to, subject, text)) =
+        laravel::crypt::decrypt::<(String, Vec<String>, String, String)>(&job.sealed)
     else {
         attempt.fail(Error::msg("tenant mail payload cannot be opened"));
         return Ok(());
     };
-    let message = Outgoing { to, subject, text };
-    let Ok(mail) = QueuedMail::from_parts(&job.tenant, message) else {
-        attempt.fail(MailError::TenantMismatch);
-        return Ok(());
-    };
-    let raw = Context::current().and_then(|_| get_hidden::<String>(TENANT_MARKER));
-    let stamp = match TenantStamp::from_payload(raw.as_deref()) {
-        Ok(stamp) if stamp.id() == mail.tenant() => stamp,
+    let stamp = match TenantStamp::from_payload(Some(&tenant)) {
+        Ok(stamp) if stamp.id().as_str() == job.tenant => stamp,
         Ok(_) => {
             attempt.fail(JobRefusal::QueueMismatch);
             return Ok(());
@@ -125,6 +125,11 @@ async fn run(job: TenantMailJob, attempt: &Attempt) -> laravel::Result<()> {
             attempt.fail(refusal);
             return Ok(());
         }
+    };
+    let message = Outgoing { to, subject, text };
+    let Ok(mail) = QueuedMail::from_parts(&tenant, message) else {
+        attempt.fail(MailError::TenantMismatch);
+        return Ok(());
     };
     let (Ok(runtime), Ok(service)) = (
         laravel::resolve::<TenantJobRuntime>().await,

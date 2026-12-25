@@ -6,6 +6,7 @@ use std::fmt;
 
 /// Why a SQLite tenant file or directory was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SqliteError {
     /// The configured directory is not an absolute path.
     DirectoryNotAbsolute,
@@ -27,6 +28,8 @@ pub enum SqliteError {
     },
     /// The connection's `main` database is not the expected tenant file.
     WrongMainFile,
+    /// The directory has one folder per tenant, so a file cannot be found by its database name.
+    NeedsTenant,
 }
 
 impl fmt::Display for SqliteError {
@@ -47,6 +50,10 @@ impl fmt::Display for SqliteError {
             Self::WrongMainFile => {
                 f.write_str("sqlite connection is not attached to the expected tenant file")
             }
+            Self::NeedsTenant => f.write_str(
+                "sqlite directory has a folder per tenant: use TenantFile::for_tenant, or \
+                 SqliteDirectory::flat for files side by side",
+            ),
         }
     }
 }

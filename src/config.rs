@@ -9,7 +9,7 @@ use laravel::config::Section;
 use laravel::time::ExactDuration;
 
 use crate::registry::RegistryConfig;
-use crate::resolver::ResolverKind;
+use crate::resolver::{ResolverKind, ResolverOptions};
 
 /// Longest accepted `TENANCY_PRO_CACHE_TTL` and `TENANCY_PRO_NEGATIVE_CACHE_TTL`, in seconds (one
 /// day). The positive TTL bounds how long another process can serve a tenant after it was
@@ -34,10 +34,26 @@ pub struct TenancyConfig {
     #[env("TENANCY_PRO_ALLOW_CENTRAL_FALLBACK", default = false)]
     pub allow_central_fallback: bool,
 
-    /// How a request names its tenant: `domain`, `path`, `header`, `query` or `origin`. Pass
-    /// [`resolver_kind`](Self::resolver_kind) to [`resolver::build`](crate::resolver::build).
+    /// How a request names its tenant: `domain`, `subdomain`, `path`, `header`, `query` or
+    /// `origin`. Pass [`resolver_kind`](Self::resolver_kind) and
+    /// [`resolver_options`](Self::resolver_options) to
+    /// [`resolver::build_with`](crate::resolver::build_with).
     #[env("TENANCY_PRO_RESOLVER", default = "domain")]
     pub resolver: String,
+
+    /// Comma-separated base domains of the subdomain strategy, such as `example.com`. Required by
+    /// that strategy.
+    #[env("TENANCY_PRO_BASE_DOMAINS", default = "")]
+    pub base_domains: String,
+
+    /// Comma-separated names the path and subdomain strategies never turn into a tenant, added to
+    /// [`DEFAULT_RESERVED_NAMES`](crate::resolver::DEFAULT_RESERVED_NAMES).
+    #[env("TENANCY_PRO_RESERVED_NAMES", default = "")]
+    pub reserved_names: String,
+
+    /// Makes `TENANCY_PRO_RESERVED_NAMES` replace the default reserved names.
+    #[env("TENANCY_PRO_RESERVED_NAMES_REPLACE", default = false)]
+    pub reserved_names_replace: bool,
 
     /// Connections one tenant pool may open.
     #[env("TENANCY_PRO_POOL_MAX_CONNECTIONS", default = 3)]
@@ -91,6 +107,16 @@ impl TenancyConfig {
         self.resolver.parse()
     }
 
+    /// The base domains and reserved names for
+    /// [`resolver::build_with`](crate::resolver::build_with). An invalid entry is an error.
+    pub fn resolver_options(&self) -> Result<ResolverOptions, String> {
+        ResolverOptions::from_lists(
+            &self.base_domains,
+            &self.reserved_names,
+            self.reserved_names_replace,
+        )
+    }
+
     /// Checks the values that the framework's types cannot. Returns every problem found.
     pub fn problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
@@ -120,101 +146,25 @@ impl TenancyConfig {
                 "TENANCY_PRO_CACHE_TTL and TENANCY_PRO_NEGATIVE_CACHE_TTL must be at most {MAX_CACHE_TTL_SECS} seconds"
             ));
         }
-        if let Err(problem) = self.resolver_kind() {
-            problems.push(problem);
+        let kind = self.resolver_kind();
+        if let Err(problem) = &kind {
+            problems.push(problem.clone());
+        }
+        match self.resolver_options() {
+            Err(problem) => problems.push(problem),
+            Ok(options) => {
+                if kind == Ok(ResolverKind::Subdomain) && options.base_domains.is_empty() {
+                    problems.push(
+                        "TENANCY_PRO_RESOLVER=subdomain needs TENANCY_PRO_BASE_DOMAINS".to_owned(),
+                    );
+                }
+            }
         }
         problems
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const FALLBACK_PROBLEM: &str =
-        "TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true is refused while TENANCY_PRO_STRICT_MODE=true";
-
-    #[test]
-    fn central_fallback_is_refused_in_strict_mode_and_drives_fail_closed() {
-        let strict_fallback = TenancyConfig {
-            allow_central_fallback: true,
-            ..TenancyConfig::default()
-        };
-        assert_eq!(
-            strict_fallback.problems(),
-            vec![FALLBACK_PROBLEM.to_owned()]
-        );
-        let lax_fallback = TenancyConfig {
-            strict_mode: false,
-            ..strict_fallback
-        };
-        assert!(lax_fallback.problems().is_empty());
-        assert!(!crate::database::fails_closed(&lax_fallback));
-        assert!(crate::database::fails_closed(&TenancyConfig::default()));
-    }
-
-    #[test]
-    fn cache_settings_become_the_registry_config() {
-        let config = TenancyConfig {
-            cache_ttl: Duration::from_secs(120).into(),
-            negative_cache_ttl: Duration::from_secs(5).into(),
-            cache_max_entries: 42,
-            ..TenancyConfig::default()
-        };
-        assert_eq!(
-            config.registry_config(),
-            RegistryConfig {
-                max_entries: 42,
-                ttl: Duration::from_secs(120),
-                negative_max_entries: 42,
-                negative_ttl: Duration::from_secs(5),
-            }
-        );
-        let defaults = TenancyConfig::default().registry_config();
-        assert_eq!(defaults.ttl, Duration::from_secs(300));
-        assert_eq!(defaults.negative_ttl, Duration::from_secs(60));
-        assert_eq!(defaults.max_entries, 10_000);
-    }
-
-    #[test]
-    fn cache_ttls_longer_than_a_day_are_refused() {
-        let day = Duration::from_secs(MAX_CACHE_TTL_SECS);
-        let at_limit = TenancyConfig {
-            cache_ttl: day.into(),
-            negative_cache_ttl: day.into(),
-            ..TenancyConfig::default()
-        };
-        assert!(at_limit.problems().is_empty());
-        for (ttl, negative) in [(day + Duration::from_secs(1), day), (day, day * 2)] {
-            let over = TenancyConfig {
-                cache_ttl: ttl.into(),
-                negative_cache_ttl: negative.into(),
-                ..TenancyConfig::default()
-            };
-            assert_eq!(over.problems().len(), 1, "{ttl:?} {negative:?}");
-        }
-    }
-
-    #[test]
-    fn resolver_defaults_to_domain_and_an_unknown_name_is_refused() {
-        assert_eq!(
-            TenancyConfig::default().resolver_kind(),
-            Ok(ResolverKind::Domain)
-        );
-        let header = TenancyConfig {
-            resolver: "header".to_owned(),
-            ..TenancyConfig::default()
-        };
-        assert!(header.problems().is_empty());
-        assert_eq!(header.resolver_kind(), Ok(ResolverKind::Header));
-        for bad in ["", "Domain", "subdomain"] {
-            let config = TenancyConfig {
-                resolver: bad.to_owned(),
-                ..TenancyConfig::default()
-            };
-            let problems = config.problems();
-            assert_eq!(problems.len(), 1, "{bad:?}");
-            assert!(problems[0].contains("TENANCY_PRO_RESOLVER"), "{bad:?}");
-        }
-    }
-}
+mod exhaustive_tests;
+#[cfg(test)]
+mod tests;

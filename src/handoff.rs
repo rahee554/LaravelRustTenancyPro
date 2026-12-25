@@ -91,6 +91,11 @@ pub struct HandoffCompleted {
 /// for [`Purpose::Handoff`]: an impersonation token is refused with [`Refusal::WrongPurpose`].
 /// On `Ok`, mark the row used with one conditional update and sign in only if it changed a row.
 ///
+/// Run that update inside a transaction, and treat its error as a failure, not as a used token.
+/// Outside a transaction the framework sends a query again after a lost connection, and the second
+/// update changes no row, so a valid first use would look like a used token
+/// (see [`crate::impersonation::finalize_redeem`]).
+///
 /// # Errors
 ///
 /// As [`crate::impersonation::accept`].

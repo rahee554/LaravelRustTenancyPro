@@ -3,7 +3,7 @@
 //! Tenant code passes a path relative to its own disk root. [`validate_relative_path`] refuses
 //! anything that could name a place outside that root, before any I/O happens. It is a strict
 //! allow list of shapes, and it is stricter than the framework's own check on purpose: the
-//! framework's local disk also confines paths (`laravel-rust-http-0.3.0/src/storage/local.rs`,
+//! framework's local disk also confines paths (`laravel-rust-http-0.5.0/src/storage/local.rs`,
 //! built on `cap_std`), and this check is a second, independent layer that also covers S3 keys.
 
 use std::fmt;
@@ -14,6 +14,7 @@ pub const MAX_PATH_LEN: usize = 1024;
 /// Why a storage path was refused. The message never repeats the path, so a hostile value cannot
 /// inject log lines or terminal escapes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StoragePathError {
     /// The path is empty.
     Empty,

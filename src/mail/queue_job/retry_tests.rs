@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use laravel::Application;
 use laravel::config::queue::{ConnectionConfig, FailedJobs};
-use laravel::context::add_hidden;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::testing::MakesConsoleRequests;
 use laravel::time::ExactDuration;
@@ -106,7 +105,7 @@ fn job(id: &str) -> TenantMailJob {
     };
     TenantMailJob {
         tenant: id.to_owned(),
-        sealed: laravel::crypt::encrypt((&m.to, &m.subject, &m.text)).unwrap(),
+        sealed: seal(id, &m).unwrap(),
     }
 }
 
@@ -115,7 +114,6 @@ async fn dispatch(app: &Application, id: &'static str) {
     QUEUE.lock().unwrap().clear();
     SENT.lock().unwrap().clear();
     app.scope(async move || {
-        add_hidden(TENANT_MARKER, id);
         laravel::queue::dispatch(job(id))
             .on_connection("memory")
             .on_queue(tenant_queue_name(&sc(id)))
@@ -164,10 +162,7 @@ async fn a_failed_lookup_fails_a_sync_mail_job(app: Application) {
     SENT.lock().unwrap().clear();
     CENTRAL_DOWN.store(true, Ordering::SeqCst);
     let result = app
-        .scope(async || {
-            add_hidden(TENANT_MARKER, "mb");
-            laravel::queue::dispatch_sync(job("mb")).await
-        })
+        .scope(async || laravel::queue::dispatch_sync(job("mb")).await)
         .await;
     CENTRAL_DOWN.store(false, Ordering::SeqCst);
     let err = result.unwrap_err().to_string();

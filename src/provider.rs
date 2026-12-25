@@ -3,12 +3,12 @@
 //!
 //! The provider puts the tenancy middleware at the front of the `web` and `api` groups
 //! (plan/DECISIONS.md, ARCH-002 decision 3; ADR-0004 section 5). The framework wraps route
-//! middleware in the group's (`laravel-rust-http-0.3.0/src/routing/table.rs:858-859`), so only a
+//! middleware in the group's (`laravel-rust-http-0.5.0/src/routing/table.rs:839-840`), so only a
 //! group position runs before `StartSession` (`web` group: `EncryptCookies`, `StartSession`,
-//! `PreventRequestForgery`, `src/http/middleware/pipeline.rs:989`). `MiddlewareGroup::prepend`
-//! puts its argument's entries, in order, at the start of the group (`pipeline.rs:643-647`), and
+//! `PreventRequestForgery`, `src/http/middleware/pipeline.rs:996-997`). `MiddlewareGroup::prepend`
+//! puts its argument's entries, in order, at the start of the group (`pipeline.rs:650-654`), and
 //! `Registrar::middleware` changes apply before the application's own middleware callbacks
-//! (`laravel-rust-0.3.0/src/container/registrar.rs:331-336`).
+//! (`laravel-rust-0.5.0/src/container/registrar.rs:404-408`).
 
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
@@ -16,7 +16,7 @@ use laravel::foundation::ServiceProvider;
 use laravel::http::{IntoMiddleware, Middleware, MiddlewareGroup, Next, Request, Response};
 
 use crate::config::TenancyConfig;
-use crate::middleware::{TenantConnection, TenantEngine, not_found};
+use crate::middleware::{TenantConnection, TenantEngines, not_found};
 
 /// Registers tenancy configuration, commands and middleware, and checks the configuration when the
 /// application boots.
@@ -24,17 +24,28 @@ use crate::middleware::{TenantConnection, TenantEngine, not_found};
 /// Build it with [`with_http`](Self::with_http) to serve tenant requests: every `web` and `api`
 /// route then runs the resolver step, then [`TenantConnection`], before any other middleware of
 /// its group, so the session is read and saved on the tenant's connection. Without it
-/// ([`new`](Self::new)), both groups answer 404 before any session is read: no request falls back
-/// to the central database. At boot the default connection becomes an unregistered sentinel
-/// unless the central fallback is explicitly allowed ([`crate::database::fail_closed`]), so code
-/// outside a tenant scope fails instead of using the central database.
+/// ([`new`](Self::new)), or with `TENANCY_PRO_ENABLED=false`, both groups answer 404 before any
+/// session is read: no request falls back to the central database. At boot the default connection
+/// becomes an unregistered sentinel unless the central fallback is explicitly allowed
+/// ([`crate::database::fail_closed`]), so code outside a tenant scope fails instead of using the
+/// central database.
 #[derive(Clone, Default)]
 pub struct TenancyServiceProvider {
-    /// The resolver step followed by `TenantConnection`; `None` refuses both groups.
-    http: Option<MiddlewareGroup>,
-    /// The HTTP layer's engine, registered in the container so `tenant:seed` opens the same one.
-    engine: Option<TenantEngine>,
+    /// The resolver step and the connection step; `None` refuses both groups.
+    http: Option<(MiddlewareGroup, MiddlewareGroup)>,
+    /// The HTTP layer's engines, registered in the container so `tenant:seed` opens the same ones.
+    engines: Option<TenantEngines>,
+    /// `with_homepage`'s middleware.
+    homepage: Option<crate::site::HomepageFront>,
+    /// The HTTP layer's pools, which the console shows.
+    #[cfg(feature = "central-console")]
+    pools: Option<crate::pool::PoolBudget>,
 }
+
+/// In the configuration when the application added its own [`TenancyServiceProvider`], so the console's
+/// demo can refuse to run beside it.
+#[cfg(feature = "central-console")]
+pub(crate) struct OwnTenancy;
 
 impl TenancyServiceProvider {
     /// A provider without HTTP tenancy: configuration, commands and boot checks only. The `web` and
@@ -49,32 +60,118 @@ impl TenancyServiceProvider {
     /// ([`TenantConnection::from_config`]) and pass clones of it to `tenant_only` and
     /// `universal_split`, so all of them share one [`PoolBudget`](crate::PoolBudget).
     ///
-    /// The provider also registers `tenancy`'s [`TenantEngine`] in the container, so `tenant:seed`
-    /// opens tenant databases on the same engine. Without `with_http`, register a `TenantEngine`
+    /// The provider also registers `tenancy`'s [`TenantEngines`] in the container, so `tenant:seed`
+    /// opens tenant databases on the same ones; and, when there is only one, that
+    /// [`TenantEngine`](crate::TenantEngine). Without `with_http`, register either
     /// yourself (`app.instance(..)`) to use `tenant:seed`; it fails closed without one.
     pub fn with_http(mut self, resolver: impl IntoMiddleware, tenancy: TenantConnection) -> Self {
-        self.engine = Some(tenancy.engine().clone());
-        self.http = Some(MiddlewareGroup::new().with(resolver).with(tenancy));
+        self.engines = Some(tenancy.engines().clone());
+        #[cfg(feature = "central-console")]
+        {
+            self.pools = Some(tenancy.pools().clone());
+        }
+        self.http = Some((
+            MiddlewareGroup::new().with(resolver),
+            MiddlewareGroup::new().with(tenancy),
+        ));
         self
+    }
+
+    /// Shows a tenant's homepage at `/` of its domains, where the application has no route
+    /// of its own there. An application route, fallback or `public/index.html` always wins,
+    /// and central domains are never served. The logo comes from `storage`. A
+    /// `SiteSource` registered as `dyn SiteSource + Send + Sync` is used instead of the
+    /// registry's homepages.
+    #[must_use]
+    pub fn with_homepage(
+        mut self,
+        central: &crate::CentralDomains,
+        storage: crate::storage::StorageSettings,
+    ) -> Self {
+        self.homepage = Some(crate::site::HomepageFront::new(central.clone(), storage));
+        self
+    }
+
+    /// For the console's demo, whose tenants are on several engines: uses `step` where
+    /// [`with_http`](Self::with_http) put the `TenantConnection` of one engine.
+    #[cfg(feature = "central-console")]
+    pub(crate) fn with_connection_step(mut self, step: impl IntoMiddleware) -> Self {
+        if let Some((_, connection)) = &mut self.http {
+            *connection = MiddlewareGroup::new().with(step);
+        }
+        self
+    }
+
+    /// What runs in front of both groups. While the console is mounted, its three trace steps mark
+    /// when a request reached each part; they change nothing.
+    fn front(&self, config: &Config) -> Option<MiddlewareGroup> {
+        let (resolver, connection) = self.http.clone()?;
+        let _ = config;
+        #[cfg(feature = "central-console")]
+        if crate::central_console::mounted(config) {
+            use crate::central_console::{trace_resolved, trace_scoped, trace_start};
+            return Some(
+                MiddlewareGroup::new()
+                    .with(trace_start)
+                    .with(resolver)
+                    .with(trace_resolved)
+                    .with(connection)
+                    .with(trace_scoped),
+            );
+        }
+        Some(MiddlewareGroup::new().with(resolver).with(connection))
     }
 }
 
 impl ServiceProvider for TenancyServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
         config.discover(env!("CARGO_CRATE_NAME"), env);
+        crate::workflows::configure(config);
+        // Only a provider the application added gets here: the console's demo calls the other two
+        // hooks of its own.
+        #[cfg(feature = "central-console")]
+        config.set(OwnTenancy);
     }
 
     fn register(&self, app: &mut Registrar) {
         // Central schema migrations. Migration and check commands are registered here; the
         // rest are added in later steps (see docs/COMMANDS_PARITY.md).
         crate::migrations::register(app);
+        crate::module_backend::declare_stacks(app);
+        crate::errorlog::register(app);
         crate::commands::register(app);
-        if let Some(engine) = &self.engine {
-            app.instance(engine.clone());
+        crate::workflows::register(app);
+        if let Some(engines) = &self.engines {
+            // Code that asks for one `TenantEngine` would use it for every tenant, so with several
+            // it finds none and has to ask for `TenantEngines`.
+            if let Some(only) = engines.only() {
+                app.instance(only.clone());
+            }
+            app.instance(engines.clone());
         }
-        let front = match &self.http {
-            Some(group) => group.clone(),
-            None => MiddlewareGroup::new().with(NoHttpTenancy),
+        #[cfg(feature = "central-console")]
+        if let Some(pools) = &self.pools {
+            app.instance(pools.clone());
+        }
+        // Where backups go without `TENANCY_PRO_BACKUP_DIR`. An application that keeps its tenants
+        // elsewhere registers its own.
+        let folders = crate::TenantFolders::of_application(&app.config().app.base_path);
+        app.instance(folders);
+        let central = app.config().database.default.clone();
+        app.instance(crate::site::CentralSiteSource::new(central));
+        // `TENANCY_PRO_ENABLED=false` refuses here too: the application's own resolver step need
+        // not read the setting. Configuration is final in `register`.
+        let enabled = app
+            .config()
+            .get::<TenancyConfig>()
+            .is_none_or(|config| config.enabled);
+        if enabled && let Some(homepage) = &self.homepage {
+            app.middleware().append(homepage.clone());
+            app.instance(crate::site::HomepageMounted);
+        }
+        let front = match self.front(app.config()) {
+            Some(group) if enabled => group,
+            _ => MiddlewareGroup::new().with(NoHttpTenancy),
         };
         let api_front = front.clone();
         app.middleware()
@@ -95,14 +192,16 @@ impl ServiceProvider for TenancyServiceProvider {
         // Strict mode refuses every session setting but an isolated `database` store. Without
         // strict mode the same findings are warnings: each is passed to `laravel::report`, which
         // logs it through the framework's log channels and error reporters and lets the boot
-        // carry on (`laravel-rust-core-0.3.0/src/error.rs:888-919`; re-exported at
-        // `laravel-rust-0.3.0/src/lib.rs:147-150`). It logs at `error` level
-        // (`laravel-rust-core-0.3.0/src/errors/report.rs:52-58`).
+        // carry on (`laravel-rust-core-0.5.0/src/error.rs:1216-1224`; re-exported at
+        // `laravel-rust-0.5.0/src/lib.rs:152-153`). It logs at `error` level
+        // (`laravel-rust-core-0.5.0/src/errors/report.rs:53-60`).
         problems.extend(crate::session::boot_problems(
             config,
             &app_config.session,
             |warning| laravel::report(laravel::Error::msg(warning)),
         ));
+        problems.extend(crate::workflows::boot_problem(&app_config));
+        problems.extend(crate::module_backend::stack_problem().await);
         if !problems.is_empty() {
             return Err(laravel::Error::msg(problems.join("; ")));
         }
@@ -110,7 +209,7 @@ impl ServiceProvider for TenancyServiceProvider {
         // sentinel, so a query that forgot its scope fails instead of reaching the central pool.
         // Only `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true` keeps the central default, and strict
         // mode refused that above. The framework's `DatabaseManager` is an instance
-        // (`laravel-rust-0.4.0/src/db/provider.rs:13`), so `db::manager()` finds it during boot.
+        // (`laravel-rust-0.5.0/src/db/provider.rs:13`), so `db::manager()` finds it during boot.
         if crate::database::fails_closed(config) {
             crate::database::fail_closed::install(&laravel::db::manager())
                 .map_err(laravel::Error::msg)?;
@@ -119,13 +218,63 @@ impl ServiceProvider for TenancyServiceProvider {
     }
 }
 
-/// Front of the `web` and `api` groups when the provider has no HTTP tenancy: refuses every request
-/// with the canonical not-found response, before `StartSession` reads a session.
+/// Front of the `web` and `api` groups when the provider has no HTTP tenancy or tenancy is off:
+/// refuses every request with the canonical not-found response, before `StartSession` reads a
+/// session.
 #[derive(Clone, Copy, Debug)]
 struct NoHttpTenancy;
 
 impl Middleware for NoHttpTenancy {
     async fn handle(&self, _request: Request, _next: Next) -> laravel::Result<Response> {
         Ok(not_found())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::Application;
+    use laravel::testing::MakesHttpRequests;
+
+    use super::*;
+
+    /// A resolver step that ignores the setting: it answers every request that reaches it.
+    #[derive(Clone, Copy, Debug)]
+    struct Answers;
+
+    impl Middleware for Answers {
+        async fn handle(&self, _request: Request, _next: Next) -> laravel::Result<Response> {
+            Ok(Response::new("resolver"))
+        }
+    }
+
+    fn app(enabled: &str) -> Application {
+        let tenancy =
+            TenantConnection::from_config(&TenancyConfig::default()).expect("valid limits");
+        Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_env("SESSION_DRIVER", "database")
+            .with_env("TENANCY_PRO_ENABLED", enabled)
+            .with_providers(move |providers| {
+                providers.add(TenancyServiceProvider::new().with_http(Answers, tenancy));
+            })
+            .with_routing(|routing, _| {
+                routing.web(|route| {
+                    route.get("/ping", || async { "route" });
+                });
+                routing.api(|route| {
+                    route.get("/ping", || async { "route" });
+                });
+            })
+            .create()
+    }
+
+    #[laravel::test]
+    async fn disabled_tenancy_refuses_before_the_resolver_step() {
+        for path in ["/ping", "/api/ping"] {
+            let on = app("true").get(path).await;
+            on.assert_status(200);
+            on.assert_see("resolver");
+            app("false").get(path).await.assert_status(404);
+        }
     }
 }

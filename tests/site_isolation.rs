@@ -35,6 +35,7 @@ fn tenant(id: &str, status: TenantStatus) -> Tenant {
             name: DatabaseName::new("t").unwrap(),
             username: "u".into(),
             password: Secret::new("p"),
+            engine: None,
         },
     }
 }
@@ -177,7 +178,7 @@ fn assets_come_only_from_the_tenant_root() {
     let base = base("assets");
     let settings = StorageSettings::Local { base: base.clone() };
     for (id, body) in [("acme", "ACME-LOGO"), ("globex", "GLOBEX-LOGO")] {
-        let dir = base.join(id).join("brand");
+        let dir = base.join(id).join("files/brand");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("logo.png"), body).unwrap();
     }
@@ -187,7 +188,7 @@ fn assets_come_only_from_the_tenant_root() {
     assert_eq!((r.status, r.body), (200, b"ACME-LOGO".to_vec()));
     assert_eq!(
         asset_path(&a, &settings, "brand/logo.png").unwrap(),
-        base.join("acme").join("brand/logo.png")
+        base.join("acme/files/brand/logo.png")
     );
     // Traversal, absolute, sibling tenant, disallowed type, missing: all the same 404.
     for bad in [
@@ -219,9 +220,9 @@ fn assets_come_only_from_the_tenant_root() {
 fn symlink_out_of_the_tenant_root_is_refused() {
     let base = base("symlink");
     let settings = StorageSettings::Local { base: base.clone() };
-    std::fs::create_dir_all(base.join("acme")).unwrap();
+    std::fs::create_dir_all(base.join("acme/files")).unwrap();
     std::fs::write(base.join("secret.png"), "OUTSIDE").unwrap();
-    std::os::unix::fs::symlink(base.join("secret.png"), base.join("acme/link.png")).unwrap();
+    std::os::unix::fs::symlink(base.join("secret.png"), base.join("acme/files/link.png")).unwrap();
     assert_eq!(
         serve_asset(&scope("acme"), &settings, "link.png"),
         SiteResponse::not_found()
@@ -233,7 +234,7 @@ fn file_source_reads_only_the_tenants_own_profile() {
     let base = base("file-source");
     let settings = StorageSettings::Local { base: base.clone() };
     for (id, title) in [("acme", "Acme File"), ("globex", "Globex File")] {
-        let dir = base.join(id).join("site");
+        let dir = base.join(id).join("files/site");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("profile.txt"),

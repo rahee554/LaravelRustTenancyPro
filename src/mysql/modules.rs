@@ -3,6 +3,8 @@
 
 use crate::backend::{BackendResult, BoxFuture};
 use crate::commands::TenantModuleStore;
+use crate::module_rules::{Change, Diff, Refusal, Rules};
+use crate::module_store::{rules, sql};
 use crate::modules::ModuleCatalog;
 use crate::tenant::TenantId;
 
@@ -80,6 +82,43 @@ impl TenantModuleStore for MysqlBackend {
                 .await
                 .map(|_| ())
                 .map_err(|e| fail("disabling the module failed", e))
+        })
+    }
+
+    fn change<'a>(
+        &'a self,
+        tenant: &'a TenantId,
+        wanted: &'a Change,
+        by: &'a str,
+    ) -> BoxFuture<'a, BackendResult<Option<Result<Diff, Refusal>>>> {
+        Box::pin(async move {
+            let name = &self.settings.central_connection;
+            sql::change(name, &self.catalog, tenant, wanted, by).await
+        })
+    }
+
+    fn rules(&self) -> BoxFuture<'_, BackendResult<Rules>> {
+        Box::pin(rules::read())
+    }
+
+    fn rules_revision(&self) -> BoxFuture<'_, BackendResult<u64>> {
+        Box::pin(rules::revision())
+    }
+
+    fn save_rules<'a>(
+        &'a self,
+        rules: &'a Rules,
+        by: &'a str,
+        revision: u64,
+    ) -> BoxFuture<'a, BackendResult<bool>> {
+        Box::pin(rules::save(rules, by, revision))
+    }
+
+    fn everyone(&self) -> BoxFuture<'_, BackendResult<Option<Vec<(String, String)>>>> {
+        Box::pin(async move {
+            sql::everyone(&self.settings.central_connection)
+                .await
+                .map(Some)
         })
     }
 }

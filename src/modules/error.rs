@@ -4,6 +4,7 @@ use std::fmt;
 
 /// Why a module catalog or a module selection was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ModuleError {
     /// The key does not match `[a-z0-9][a-z0-9_-]{0,63}`.
     InvalidKey(String),
@@ -29,12 +30,14 @@ pub enum ModuleError {
     },
 }
 
+/// The two variants that carry an unchecked key escape it, so it cannot forge log lines.
 impl fmt::Display for ModuleError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidKey(key) => write!(
                 f,
-                "invalid module key `{key}`: use [a-z0-9][a-z0-9_-]{{0,63}}"
+                "invalid module key `{}`: use [a-z0-9][a-z0-9_-]{{0,63}}",
+                key.escape_debug()
             ),
             Self::DuplicateKey(key) => write!(f, "module `{key}` is defined more than once"),
             Self::UnknownDependency { module, requires } => {
@@ -44,7 +47,7 @@ impl fmt::Display for ModuleError {
                 )
             }
             Self::Cycle(cycle) => write!(f, "module dependency cycle: {}", cycle.join(" -> ")),
-            Self::UnknownModule(key) => write!(f, "unknown module `{key}`"),
+            Self::UnknownModule(key) => write!(f, "unknown module `{}`", key.escape_debug()),
             Self::StillRequired { module, by } => {
                 write!(
                     f,

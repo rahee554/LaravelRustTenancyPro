@@ -1,8 +1,8 @@
 # Best practices
 
-Practices for running laravel-rust-tenancy-pro, each tied to code in this crate or to the laravel-rust 0.3.0 source.
+Practices for running laravel-rust-tenancy-pro, each tied to code in this crate or to the laravel-rust 0.5.0 source.
 References are `file:line` and were read for this document. Framework paths are relative to
-`laravel-rust-*-0.3.0` in the Cargo registry.
+`laravel-rust-*-0.5.0` in the Cargo registry.
 
 ## 1. Size tenant pools from the connection budget
 
@@ -18,8 +18,9 @@ References are `file:line` and were read for this document. Framework paths are 
   idle pool is evicted first. D-013 in `plan/DECISIONS.md`.
 - The physical total can briefly pass the budget after an eviction, because an evicted pool keeps its
   checked-out connections until they return. Leave headroom on the server. D-013, "Consequence".
-- A lease covers only the handler future. Do not use a tenant connection from `tokio::spawn` or from a
-  response body read after the handler returns. D-013, "Consequence".
+- A lease covers only the handler future. For a task or a response body that goes on after the handler
+  returns, use `tenancy::spawn` and `tenancy::stream` (`src/tenancy/`): they keep the lease. A slow
+  client then keeps a pool, so wrap only bodies that read the database. D-013, "Consequence".
 - Boot refuses bad values: zero per pool, total below one pool, zero active pools. `src/config.rs:70-83`.
   `PoolLimits::new` applies the same checks when limits are built by hand (`src/pool/limits.rs:42-52`).
 - Set `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT` (default 10 s) and `TENANCY_PRO_POOL_IDLE_TIMEOUT` (default 300 s)
@@ -48,8 +49,8 @@ References are `file:line` and were read for this document. Framework paths are 
 - Hold every tenant database password in `Secret`. `Debug` prints `Secret("[redacted]")` and `Display` prints
   `[redacted]`. `src/secret.rs:22-31`.
 - `Secret` derives neither `Serialize` nor a manual impl. The test
-  `crate_has_no_serde_dependency_so_secret_cannot_be_serialize` in `src/secret.rs` fails if a `serde`
-  dependency or a `Serialize` impl for `Secret` appears.
+  `secret_does_not_implement_serialize` in `src/secret.rs` (feature `central-console`) does not
+  compile if `Secret` implements `Serialize`. A second test keeps `serde` an optional dependency.
 - Call `expose()` only where the value goes to the driver, never to format it. `src/secret.rs:17`.
 - Error messages carry no tenant data: `RoutingError` prints fixed strings. `src/middleware/routing.rs:26-31`.
 
@@ -78,33 +79,33 @@ References are `file:line` and were read for this document. Framework paths are 
 - `PoolLimits::from_config` shows the pattern: the core type stays free of the framework and a gated
   constructor reads the config. `src/pool/limits.rs:66-69`.
 
-## 6. Ship package routes and pages safely (planned console, ADR-0011)
+## 6. Ship package routes and pages safely (Admin Console, ADR-0013; test page, ADR-0011)
 
-Applies to laravel-rust 0.4.0 and Cargo (stable). Sources: framework package guide
+Applies to laravel-rust 0.5.0 and Cargo (stable). Citations were checked against the 0.5.0 source. Sources: framework package guide
 https://github.com/laravel/rust-framework/blob/0.x/docs/packages.md (0.x, read 2026-12-21); Cargo features
 https://doc.rust-lang.org/cargo/reference/features.html (read 2026-12-21); Laravel Telescope authorization
 https://laravel.com/docs/12.x/telescope (12.x, read 2026-12-21).
 
 - **Must:** register package routes from the provider's `register` with `Registrar::routing()`
-  (`laravel-rust-0.4.0/src/container/registrar.rs:386-390`). The config is final there, so a route can be
+  (`laravel-rust-0.5.0/src/container/registrar.rs:400`, `Registrar::routing`). The config is final there, so a route can be
   conditional (`src/foundation/provider.rs:52-62,114-121`).
 - **Must:** treat a cargo feature as a build switch, not a security boundary. Features are unified across the
   graph, so a debug or test surface also needs a runtime gate (an explicit env flag plus an `APP_ENV` allowlist).
 - **Must:** allowlist environments (`local`, `testing`). `APP_ENV` defaults to `production` and is
-  case-sensitive (`laravel-rust-core-0.4.0/src/config/app.rs:21-23,139-150`).
+  case-sensitive (`laravel-rust-core-0.5.0/src/config/app.rs:21-23,135-150`).
 - **Avoid:** `Routing::assets` for anything that must be guarded. The asset service answers before the route
-  table on every host (`laravel-rust-http-0.4.0/src/routing/assets.rs:153-157`). Serve such files from
+  table on every host (`laravel-rust-http-0.5.0/src/routing/assets.rs:153-157`). Serve such files from
   handlers inside the guarded route group.
 - **Avoid:** namespaced `.html` views in this crate. They need the `minijinja` feature, which the crate leaves
-  off (`Cargo.toml:26`), and enabling it would force MiniJinja on every app.
+  off (the crate's `Cargo.toml` does not enable it), and enabling it would force MiniJinja on every app.
 
-## Framework APIs this crate uses (verified in 0.3.0)
+## Framework APIs this crate uses (verified in 0.5.0)
 
 | API | Source |
 |---|---|
-| `#[derive(Section)]` with `#[env(...)]`, `seconds` unit | `laravel-rust-macros-0.3.0/src/lib.rs:51`, `src/section.rs:319,426` |
-| `laravel::config::Section` re-export | `laravel-rust-core-0.3.0/src/config/mod.rs:46,147` |
-| `ExactDuration` | `laravel-rust-core-0.3.0/src/time/exact.rs:49` |
-| `laravel::db::migrations!` | `laravel-rust-database-macros-0.3.0/src/lib.rs:58` |
-| `Registrar::migrations()` | `laravel-rust-0.3.0/src/container/registrar.rs:440` |
-| `db::Migrations::add` | `laravel-rust-database-0.3.0/src/db/migrations.rs:85` |
+| `#[derive(Section)]` with `#[env(...)]`, `seconds` unit | `laravel-rust-macros-0.5.0/src/lib.rs:51`, `src/section.rs:328,435` (`seconds` unit) |
+| `laravel::config::Section` re-export | `laravel-rust-core-0.5.0/src/config/mod.rs:46,147` |
+| `ExactDuration` | `laravel-rust-core-0.5.0/src/time/exact.rs:49` |
+| `laravel::db::migrations!` | `laravel-rust-database-macros-0.5.0/src/lib.rs:58` |
+| `Registrar::migrations()` | `laravel-rust-0.5.0/src/container/registrar.rs:520` |
+| `db::Migrations::add` | `laravel-rust-database-0.5.0/src/db/migrations.rs:100` |

@@ -6,6 +6,14 @@
 //! changed a row and the application's audit sink. Only then does it get the [`SignIn`]: the user,
 //! guard and redirect to sign in with. A lost race refuses ([`Refusal::Used`]), and a sink that
 //! fails to write the start record refuses too: the token is spent and nobody is signed in.
+//!
+//! Run the mark-used update inside a transaction (`Connection::transaction`), and pass on its error
+//! instead of calling [`finalize_redeem`] with `false`. Outside a transaction the framework sends a
+//! query again when the connection is lost (`laravel-rust-database-0.5.0/src/db/query.rs:342-343`).
+//! If only the reply was lost, the second update changes no row, so the first and only use of the
+//! token is reported as [`Refusal::Used`]. In a transaction nothing is sent twice and a lost
+//! connection is an error: nobody is signed in, and the token may or may not be spent, so ask for a
+//! new one.
 
 use std::fmt;
 
@@ -82,6 +90,7 @@ impl fmt::Debug for SignIn {
 
 /// Why an accepted token did not sign anyone in.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum FinalizeError<E> {
     /// The mark-used update changed no row: another request redeemed it first.
     Refused(Refusal),
@@ -109,10 +118,10 @@ impl<E: std::error::Error + 'static> std::error::Error for FinalizeError<E> {
     }
 }
 
-/// Completes a redemption. `marked_used` is whether the caller's conditional mark-used update
-/// changed the row. Writes the start record to `sink` at `at` (Unix seconds), redacted by
-/// `redactor`, and returns the [`SignIn`] only if the sink succeeded. Fails closed: a lost race
-/// or an audit write that fails signs nobody in.
+/// Completes a redemption. `marked_used` is whether the caller's conditional mark-used update,
+/// run in a transaction (see the module documentation), changed the row. Writes the start record to
+/// `sink` at `at` (Unix seconds), redacted by `redactor`, and returns the [`SignIn`] only if the
+/// sink succeeded. Fails closed: a lost race or an audit write that fails signs nobody in.
 ///
 /// # Errors
 ///

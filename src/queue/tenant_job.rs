@@ -4,6 +4,7 @@ use std::fmt;
 use std::future::Future;
 
 use crate::middleware::TenantContext;
+use crate::pool::ReadTime;
 use crate::scope::TenantScope;
 use crate::tenant::{Tenant, TenantId};
 
@@ -77,6 +78,7 @@ impl Default for JobPolicy {
 
 /// Why a job did not run.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum JobRefusal {
     /// The payload carries no tenant id. Always fails the job.
     MissingTenant,
@@ -149,8 +151,8 @@ where
     Fut: Future<Output = Result<Option<Tenant>, E>>,
 {
     let id = stamp.id().clone();
-    let tenant = loader(id.clone())
-        .await
+    let (loaded, read) = ReadTime::of(|| loader(id.clone())).await;
+    let tenant = loaded
         .map_err(|_| JobRefusal::LookupFailed(id.clone()))?
         .ok_or_else(|| JobRefusal::UnknownTenant(id.clone(), policy.unknown_tenant))?;
     if tenant.id != id {
@@ -159,7 +161,7 @@ where
     if !tenant.status.is_servable() {
         return Err(JobRefusal::UnservableTenant(id, policy.unservable_tenant));
     }
-    Ok(TenantContext::new(std::sync::Arc::new(tenant)))
+    Ok(TenantContext::new(std::sync::Arc::new(tenant)).read_at(read))
 }
 
 /// Restores the stamped tenant, then runs `job` with that tenant's context. The job body only

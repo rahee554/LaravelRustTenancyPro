@@ -91,7 +91,7 @@ async fn absolute_body() {
     let (acme, globex) = disks(&root).await;
     acme.put("secret.txt", VALUE_ACME).await.unwrap();
     let abs = root
-        .join("storage/tenants/acme/secret.txt")
+        .join("storage/tenants/acme/files/secret.txt")
         .display()
         .to_string();
     assert!(
@@ -134,8 +134,8 @@ async fn symlink_body() {
     let root = base("symlink");
     let (acme, globex) = disks(&root).await;
     acme.put("secret.txt", VALUE_ACME).await.unwrap();
-    let acme_root = root.join("storage/tenants/acme");
-    let globex_root = root.join("storage/tenants/globex");
+    let acme_root = root.join("storage/tenants/acme/files");
+    let globex_root = root.join("storage/tenants/globex/files");
     link_dir(&acme_root, &globex_root.join("link")).expect("create the link (needs privilege)");
 
     let read = globex.get("link/secret.txt").await;

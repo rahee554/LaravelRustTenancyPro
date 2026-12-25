@@ -6,7 +6,7 @@ For the repo owner. This describes the workflows that exist in `.github/workflow
 
 - `ci.yml`, `release.yml` and `pages.yml` are committed but have never run on GitHub. They have not been linted locally either.
 - The `postgres-canary` and `mysql-canary` jobs have not run in CI. Expect first-run fixes.
-- No release has been published. Publishing a version to crates.io cannot be undone; it can only be yanked.
+- A version published to crates.io cannot be undone; it can only be yanked.
 
 ## One-time setup
 
@@ -42,7 +42,7 @@ Only one release runs at a time (concurrency group `release`).
 
 ## Docs site: `.github/workflows/pages.yml`
 
-Runs on every push to `main` and on manual dispatch. The `build` job runs `bash scripts/build-pages.sh` (it fails on a broken local link) and uploads `_site`. The `deploy` job publishes it to GitHub Pages. Requires the one-time Pages source setting above. To check the build locally: `bash scripts/build-pages.sh`.
+Runs on every push to `main`, on every pull request and on manual dispatch. The `build` job runs `bash scripts/build-pages.sh` (it fails on a broken local link) and uploads `_site`, so a pull request builds the site too. The `deploy` job publishes it to GitHub Pages, and runs only for `main`. Requires the one-time Pages source setting above. To check the build locally: `bash scripts/build-pages.sh`.
 
 ## CI: `.github/workflows/ci.yml`
 

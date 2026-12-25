@@ -34,6 +34,7 @@ fn tenant(id: &str, status: TenantStatus) -> Tenant {
             name: DatabaseName::new("t").unwrap(),
             username: "u".into(),
             password: Secret::new("p"),
+            engine: None,
         },
     }
 }
@@ -143,7 +144,7 @@ fn logo_extension_must_be_allowed() {
 fn stream_dot_space_and_device_names_fail_closed() {
     let base = base("failclosed");
     let settings = StorageSettings::Local { base: base.clone() };
-    let dir = base.join("acme");
+    let dir = base.join("acme/files");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("png"), "NOEXT").unwrap();
     std::fs::write(dir.join("CON.png"), "DEV").unwrap();
@@ -169,7 +170,7 @@ fn stream_dot_space_and_device_names_fail_closed() {
 fn oversized_asset_is_refused() {
     let base = base("big");
     let settings = StorageSettings::Local { base: base.clone() };
-    let dir = base.join("acme");
+    let dir = base.join("acme/files");
     std::fs::create_dir_all(&dir).unwrap();
     let f = std::fs::File::create(dir.join("big.png")).unwrap();
     f.set_len(laravel_rust_tenancy_pro::site::MAX_ASSET_BYTES + 1)

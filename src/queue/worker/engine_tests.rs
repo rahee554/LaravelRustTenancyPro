@@ -13,9 +13,10 @@ use laravel::time::ExactDuration;
 
 use super::*;
 use crate::backend::{BackendError, BoxFuture};
-use crate::middleware::{ConnectionSettings, TenantEngine, test_support::serial};
+use crate::middleware::test_support::{every_configuration, every_stored, serial, tenant_on};
+use crate::middleware::{ConnectionSettings, TenantEngine, TenantEngines};
 use crate::pool::tests::tenant;
-use crate::pool::{PoolBudget, PoolLimits};
+use crate::pool::{ConnectionEngine, PoolBudget, PoolLimits};
 use crate::tenant::{Tenant, TenantId};
 
 /// The default connection each job body saw.
@@ -136,6 +137,102 @@ async fn an_engineless_runtime_uses_the_container_engine(app: Application) {
     run(&app).await.unwrap();
     assert_eq!(*RAN.lock().unwrap(), ["tenant:eng-job"]);
     assert!(registered(&app).await, "the inherited engine registered it");
+}
+
+/// The engine `engines` has for a tenant stored on `stored`, or none.
+fn picked(engines: &TenantEngines, stored: Option<ConnectionEngine>) -> Option<ConnectionEngine> {
+    let kinds = engines.kinds();
+    let wanted = stored.unwrap_or(kinds[0]);
+    kinds.contains(&wanted).then_some(wanted)
+}
+
+/// Every configuration of the runtime with every configuration of the container, and every engine a
+/// tenant can be stored on: a job gets the stored engine, and only when both sides agree on it.
+#[allow(clippy::await_holding_lock)]
+#[laravel::test]
+async fn a_job_opens_the_stored_engine_only_when_runtime_and_container_agree() {
+    let _serial = serial();
+    let all = || std::iter::once(None).chain(every_configuration().into_iter().map(Some));
+    let settings = ConnectionSettings {
+        acquire_timeout: ExactDuration::default(),
+        idle_timeout: ExactDuration::default(),
+    };
+    let runtimes: Vec<TenantJobRuntime> = all()
+        .map(|own| {
+            let loader = Arc::new(Loader(HashMap::new()));
+            let runtime = TenantJobRuntime::new(loader, pools(), settings);
+            match own {
+                Some(own) => runtime.with_engine(own),
+                None => runtime,
+            }
+        })
+        .collect();
+    for container in all() {
+        let held = container.clone();
+        let app = Application::configure()
+            .with_services(move |app| {
+                if let Some(held) = held {
+                    app.instance(held);
+                }
+            })
+            .create();
+        for runtime in &runtimes {
+            for stored in every_stored() {
+                let expected = match (runtime.engines(), container.as_ref()) {
+                    (None, None) => None,
+                    (Some(only), None) | (None, Some(only)) => picked(only, stored),
+                    (Some(own), Some(other)) => {
+                        picked(own, stored).filter(|kind| picked(other, stored) == Some(*kind))
+                    }
+                };
+                let database = tenant("eng-job").database;
+                let database = crate::tenant::TenantDatabase {
+                    engine: stored,
+                    ..database
+                };
+                let opened = app
+                    .scope(async || runtime.job_engine(&database).await)
+                    .await;
+                assert_eq!(
+                    opened.ok().map(|engine| engine.kind()),
+                    expected,
+                    "{stored:?} {runtime:?} {:?}",
+                    container.as_ref().map(TenantEngines::kinds)
+                );
+            }
+        }
+    }
+}
+
+fn create_mysql_only_with_a_mariadb_tenant() -> Application {
+    let stored = tenant_on("eng-job", Some(ConnectionEngine::MariaDb));
+    let settings = ConnectionSettings {
+        acquire_timeout: ExactDuration::default(),
+        idle_timeout: ExactDuration::default(),
+    };
+    let loader = Loader(HashMap::from([("eng-job".to_owned(), stored)]));
+    let runtime =
+        TenantJobRuntime::new(Arc::new(loader), pools(), settings).with_engine(TenantEngine::MySql);
+    Application::configure()
+        .with_services(move |app| {
+            app.instance(runtime);
+        })
+        .create()
+}
+
+#[allow(clippy::await_holding_lock)]
+#[laravel::test(app = create_mysql_only_with_a_mariadb_tenant)]
+async fn a_job_of_a_tenant_on_an_engine_that_is_not_configured_fails(app: Application) {
+    let _serial = serial();
+    RAN.lock().unwrap().clear();
+    let err = run(&app).await.unwrap_err();
+    assert!(
+        err.contains("the tenant's database engine is not configured"),
+        "{err}"
+    );
+    assert!(!err.contains("eng-job"), "{err}");
+    assert!(RAN.lock().unwrap().is_empty(), "the job never ran");
+    assert!(!registered(&app).await, "no connection was registered");
 }
 
 #[cfg(feature = "sqlite")]

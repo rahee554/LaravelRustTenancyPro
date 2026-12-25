@@ -38,7 +38,7 @@ impl CountingBackend {
         backend
     }
 
-    fn add(&self, host: &str, id: &str) {
+    pub(super) fn add(&self, host: &str, id: &str) {
         self.domains
             .lock()
             .unwrap()
@@ -117,7 +117,7 @@ impl CountingLoader {
         loader
     }
 
-    fn put(&self, record: Tenant) {
+    pub(super) fn put(&self, record: Tenant) {
         self.records
             .lock()
             .unwrap()
@@ -148,6 +148,7 @@ pub(super) fn tenant(id: &str, status: TenantStatus) -> Tenant {
             name: DatabaseName::new(format!("tenant_{id}")).expect("valid name"),
             username: "u".to_owned(),
             password: Secret::new("p"),
+            engine: None,
         },
     }
 }
@@ -163,7 +164,7 @@ pub(super) fn registry_for(config: &TenancyConfig) -> TenantRegistry {
     TenantRegistry::new(config.registry_config())
 }
 
-async fn resolve(
+pub(super) async fn resolve(
     registry: &TenantRegistry,
     backend: &CountingBackend,
     loader: &CountingLoader,
@@ -380,6 +381,6 @@ async fn tenancy_disabled_refuses_every_tenant_route(app: Application) {
 
     let off = app.get("/acme/off").await;
     off.assert_status(404);
-    off.assert_header("vary", "Host, X-Org");
+    off.assert_header("vary", "Host, X-Forwarded-Host, X-Org");
     off.assert_header("cache-control", "no-store");
 }

@@ -1,12 +1,12 @@
 //! Worker side of tenant queues: the [`TenantJob`] job middleware (ADR-0004 section 3).
 //!
-//! Framework facts (laravel-rust 0.4.0, cargo registry source):
+//! Framework facts (laravel-rust 0.5.0, cargo registry source):
 //!
 //! - A dispatch copies the context's logged and hidden values into the payload
-//!   (`laravel-rust-queue-0.4.0/src/queue/payload.rs:108-116`). The worker runs the job inside a
-//!   fresh context with those values restored (`payload.rs:381-387`), so inside
+//!   (`laravel-rust-queue-0.5.0/src/queue/payload.rs:109-117`). The worker runs the job inside a
+//!   fresh context with those values restored (`payload.rs:382-396`), so inside
 //!   `Middleware::handle` the marker is readable with `context::get_hidden` and services resolve
-//!   with `laravel::resolve` (`laravel-rust-core-0.4.0/src/container/mod.rs:235-249`).
+//!   with `laravel::resolve` (`laravel-rust-core-0.5.0/src/container/mod.rs:235-249`).
 //! - `Job::middleware(&self)` has no service access (`queue/job.rs:42`), so `TenantJob` carries no
 //!   state. It takes the tenant id from the marker and its loader and pool budget from the
 //!   [`TenantJobRuntime`] service, resolved when the job runs. A job on an application that did
@@ -14,9 +14,9 @@
 //! - The worker builds the job's middleware before each attempt and runs them around `handle`
 //!   (`job.rs:372-391`, `middleware.rs:101-109`). They do not wrap `failed` (`middleware.rs:40-43`).
 //! - A middleware that skips `next` after `Attempt::fail`, `release` or `delete` ends the attempt
-//!   as that outcome (`attempt.rs:122-134`, `payload.rs:236-241`).
+//!   as that outcome (`attempt.rs:122-134`, `payload.rs:237-242`).
 //! - `db::using_connection` scopes the default connection to one future
-//!   (`laravel-rust-database-0.4.0/src/db.rs:361`, `:630`).
+//!   (`laravel-rust-database-0.5.0/src/db.rs:361`, `:630`).
 //! - A release counts toward the job's `tries` (`attempt.rs:118-121`). The worker counts every
 //!   reservation as an attempt (`database.rs:201`), defaults `tries` to 1 (`worker.rs:22`) and
 //!   fails a job whose next reservation is past its `tries` before it runs (`worker.rs:439-450`).
@@ -29,16 +29,19 @@
 mod retry;
 mod runtime;
 
+use std::sync::Arc;
+
 use laravel::context::{Context, get_hidden};
 use laravel::db;
 use laravel::queue::{Attempt, Middleware, Next};
 
+pub(crate) use runtime::Denied;
 pub use runtime::{TenantJobRuntime, TenantLoader};
 
 use retry::retry_later;
-use runtime::Denied;
 
 use crate::queue::{JobRefusal, RefusalAction, TenantStamp, tenant_of_queue};
+use crate::tenancy::lend;
 
 /// The hidden context key that names the tenant a request, command or job runs for. Written by
 /// the tenancy middleware at dispatch time and never by application code (ADR-0004 section 1).
@@ -69,12 +72,13 @@ pub struct TenantJob;
 impl Middleware for TenantJob {
     async fn handle(self, attempt: &Attempt, next: Next) -> laravel::Result<()> {
         let lease = match enter_waiting(attempt).await {
-            Ok(lease) => lease,
+            Ok(lease) => Arc::new(lease),
             Err(denied) => {
                 deny(attempt, denied);
                 return Ok(());
             }
         };
+        lend(&lease);
         let connection = lease.connection_name().to_owned();
         let result = db::using_connection(connection, next.run()).await;
         drop(lease);

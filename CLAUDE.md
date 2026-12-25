@@ -3,7 +3,7 @@
 @AGENTS.md
 
 ## Project rules (from the specification and plan/DECISIONS.md)
-- Build on the Laravel Rust framework's own APIs. Verify each one against the crate source (`laravel-rust` 0.4.0) before using it. Never invent framework APIs.
+- Build on the Laravel Rust framework's own APIs. Verify each one against the crate source (`laravel-rust` 0.5.0) before using it. Never invent framework APIs.
 - Keep the core framework-independent. Framework code lives behind the `laravel` feature.
 - No `unsafe` code. The crate has `#![forbid(unsafe_code)]`.
 - Tenant identification fails closed. A missing or invalid tenant never falls back to the central database unless `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` is set, and strict mode refuses that setting.

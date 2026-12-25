@@ -1,11 +1,20 @@
 //! [`SqlMaintenanceStore`]: the `tenancy_maintenance` table on a named central connection.
 //!
 //! Plain bound SQL that MySQL, MariaDB, PostgreSQL and SQLite all accept (no backticks, no
-//! dialect upsert). Reads use the writer, so a change is seen at once. A row the crate did not
+//! dialect upsert). Statements with values go through `db::query!`, which writes each driver's own
+//! placeholders: `Connection::query` sends its text as it is, and PostgreSQL refuses `?`
+//! (`laravel-rust-database-0.5.0/src/db/connection.rs:311-318`).
+//!
+//! Every write may run twice: outside a transaction the framework replays a query once when the
+//! connection is lost (`src/db/query.rs:342-343`). [`put`](MaintenanceStore::put) gives the same
+//! entry either way. A replayed [`remove`](MaintenanceStore::remove) can answer `false` although
+//! the first attempt removed the entry; the scope is out of maintenance in both cases.
+//!
+//! Reads use the writer, so a change is seen at once. A row the crate did not
 //! write (a key or message that does not check) fails the whole load: the request path then answers
 //! 503 rather than guessing. Errors name the step, never the row's values.
 
-use laravel::db::{Connection, Row};
+use laravel::db::{self, Connection, Row};
 
 use super::{MaintenanceScope, MaintenanceSnapshot, MaintenanceState, MaintenanceStore};
 use crate::backend::{BackendError, BackendResult, BoxFuture};
@@ -14,14 +23,6 @@ use crate::backend::{BackendError, BackendResult, BoxFuture};
 pub const MAINTENANCE_TABLE: &str = "tenancy_maintenance";
 
 const SELECT: &str = "SELECT scope, message, retry_after, started_at FROM tenancy_maintenance";
-/// Binds: message, retry after, started at, scope.
-const UPDATE: &str = "UPDATE tenancy_maintenance SET message = ?, retry_after = ?, started_at = ? \
-    WHERE scope = ?";
-/// Binds: scope, message, retry after, started at.
-const INSERT: &str = "INSERT INTO tenancy_maintenance (scope, message, retry_after, started_at) \
-    VALUES (?, ?, ?, ?)";
-/// Binds: scope.
-const DELETE: &str = "DELETE FROM tenancy_maintenance WHERE scope = ?";
 
 /// Maintenance entries in the central database, through the registered framework connection
 /// named at construction (the central one).
@@ -39,7 +40,7 @@ impl SqlMaintenanceStore {
     }
 
     fn connection(&self) -> BackendResult<Connection> {
-        laravel::db::connection(&self.connection)
+        db::connection(&self.connection)
             .map_err(|e| failed("the central database connection is unavailable", e))
     }
 }
@@ -75,6 +76,41 @@ fn column(value: u64) -> BackendResult<i64> {
     i64::try_from(value).map_err(|_| BackendError::new("a maintenance value is out of range"))
 }
 
+/// Rewrites the row of scope `key`. MySQL counts only changed rows, so 0 means no row or a row that
+/// already holds these values.
+async fn update(
+    conn: &Connection,
+    key: &str,
+    message: Option<&str>,
+    retry_after: Option<i64>,
+    started_at: i64,
+) -> laravel::Result<u64> {
+    db::query!(
+        conn,
+        "UPDATE tenancy_maintenance SET message = {message}, retry_after = {retry_after}, \
+         started_at = {started_at} WHERE scope = {key}"
+    )
+    .update()
+    .await
+}
+
+async fn insert(
+    conn: &Connection,
+    key: &str,
+    message: Option<&str>,
+    retry_after: Option<i64>,
+    started_at: i64,
+) -> laravel::Result<()> {
+    db::query!(
+        conn,
+        "INSERT INTO tenancy_maintenance (scope, message, retry_after, started_at) \
+         VALUES ({key}, {message}, {retry_after}, {started_at})"
+    )
+    .insert()
+    .await
+    .map(|_| ())
+}
+
 impl MaintenanceStore for SqlMaintenanceStore {
     fn load(&self) -> BoxFuture<'_, BackendResult<MaintenanceSnapshot>> {
         Box::pin(async move {
@@ -98,43 +134,97 @@ impl MaintenanceStore for SqlMaintenanceStore {
         Box::pin(async move {
             let conn = self.connection()?;
             let key = scope.key();
+            let message = state.message.as_deref();
             let retry_after = state.retry_after_seconds.map(column).transpose()?;
             let started_at = column(state.started_at)?;
-            let updated = conn
-                .query(UPDATE)
-                .bind(state.message.as_deref())
-                .bind(retry_after)
-                .bind(started_at)
-                .bind(key.as_str())
-                .update()
+            let save = |e: laravel::Error| failed("saving the maintenance entry failed", e);
+            let updated = update(&conn, &key, message, retry_after, started_at)
                 .await
-                .map_err(|e| failed("saving the maintenance entry failed", e))?;
-            if updated == 0 {
-                // No row yet. A concurrent insert of the same scope fails on the primary key and
-                // is reported, never merged.
-                conn.query(INSERT)
-                    .bind(key.as_str())
-                    .bind(state.message.as_deref())
-                    .bind(retry_after)
-                    .bind(started_at)
-                    .insert()
-                    .await
-                    .map_err(|e| failed("saving the maintenance entry failed", e))?;
+                .map_err(save)?;
+            if updated > 0 {
+                return Ok(());
             }
-            Ok(())
+            match insert(&conn, &key, message, retry_after, started_at).await {
+                Ok(()) => Ok(()),
+                // The row is there after all: it already held these values, a replayed insert, or
+                // another process was first. The last write wins.
+                Err(e) if db::is_unique_violation(&e) => {
+                    update(&conn, &key, message, retry_after, started_at)
+                        .await
+                        .map(|_| ())
+                        .map_err(save)
+                }
+                Err(e) => Err(save(e)),
+            }
         })
     }
 
     fn remove<'a>(&'a self, scope: &'a MaintenanceScope) -> BoxFuture<'a, BackendResult<bool>> {
         Box::pin(async move {
-            let removed = self
-                .connection()?
-                .query(DELETE)
-                .bind(scope.key().as_str())
+            let conn = self.connection()?;
+            let key = scope.key();
+            let removed = db::query!(conn, "DELETE FROM tenancy_maintenance WHERE scope = {key}")
                 .delete()
                 .await
                 .map_err(|e| failed("removing the maintenance entry failed", e))?;
             Ok(removed > 0)
         })
+    }
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+mod tests {
+    use laravel::config::database::{ConnectionConfig, SqliteOptions};
+
+    use super::*;
+
+    fn app() -> laravel::Application {
+        let path = std::env::temp_dir().join(format!("tp_maint_sql_{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        laravel::Application::configure()
+            .replace_env(laravel::config::Env::default())
+            .with_config(move |config, _| {
+                let options = SqliteOptions::new().filename(&path).create_if_missing(true);
+                config
+                    .database
+                    .connections
+                    .insert("central".into(), ConnectionConfig::sqlite(options));
+                config.database.default = "central".into();
+            })
+            .create()
+    }
+
+    /// An `UPDATE` that counts 0 for a row that is there, as MySQL answers a replayed one, must
+    /// not turn a saved entry into an error. A trigger makes SQLite count 0.
+    #[laravel::test]
+    async fn saving_an_entry_that_is_already_there_succeeds_when_the_update_counts_zero() {
+        app()
+            .scope(async || {
+                let conn = db::connection("central").unwrap();
+                conn.query(
+                    "CREATE TABLE tenancy_maintenance (scope VARCHAR(80) NOT NULL PRIMARY KEY, \
+                     message TEXT NULL, retry_after BIGINT NULL, started_at BIGINT NOT NULL)",
+                )
+                .statement()
+                .await
+                .unwrap();
+                let store = SqlMaintenanceStore::new("central");
+                let scope = MaintenanceScope::AllTenants;
+                let state = MaintenanceState::new(Some("Upgrading".into()), None, 100).unwrap();
+                store.put(&scope, &state).await.unwrap();
+
+                conn.query(
+                    "CREATE TRIGGER uncounted BEFORE UPDATE ON tenancy_maintenance \
+                     BEGIN SELECT RAISE(IGNORE); END",
+                )
+                .statement()
+                .await
+                .unwrap();
+                store.put(&scope, &state).await.expect("already saved");
+                let snapshot = store.load().await.unwrap();
+                assert_eq!(snapshot.get(&scope), Some(&state));
+                assert_eq!(snapshot.entries().count(), 1);
+            })
+            .await;
     }
 }

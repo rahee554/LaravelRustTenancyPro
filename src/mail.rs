@@ -1,7 +1,7 @@
 //! Tenant-specific mail configuration without global mutation (ISO-MAIL-001).
 //!
 //! The framework registers its mailers once, at boot, in the global `mail` config section
-//! (`laravel-rust-core-0.4.0/src/config/mail.rs:44-59`), and has no API to add a mailer or a
+//! (`laravel-rust-core-0.5.0/src/config/mail.rs:44-59`), and has no API to add a mailer or a
 //! transport for one request. So this crate keeps a descriptor per tenant ([`TenantMailSettings`]),
 //! resolves it with [`TenantMailers::resolve`] and never writes the global section. Sending goes
 //! through a [`MailSink`], a seam the caller implements. This crate ships no transport and sends
@@ -33,8 +33,8 @@
 //! # Limits (not enforced here)
 //!
 //! * No per-tenant framework transport exists. Mailers are built once from the global config at
-//!   startup (`laravel-rust-notifications-0.4.0/src/mail.rs:232-262`); `mail::mailer(name)` only
-//!   selects one of those (`mail.rs:123`, `mail/pending.rs:63`) and `Drivers::extend`
+//!   startup (`laravel-rust-notifications-0.5.0/src/mail.rs:254-284`); `mail::mailer(name)` only
+//!   selects one of those (`mail.rs:127`, `mail/pending.rs:65`) and `Drivers::extend`
 //!   (`mail/drivers.rs:81`) registers a driver factory by name, not a tenant mailer at runtime. So
 //!   `mail::to(..).send(tenant_message(..))` goes out through the default mailer with the tenant's
 //!   `From`. Only a caller-implemented [`MailSink`] binds sender and transport together.

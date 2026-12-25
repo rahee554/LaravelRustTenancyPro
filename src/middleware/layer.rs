@@ -1,6 +1,7 @@
 //! The `TenantConnection` middleware and its registration sink.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, DatabaseManager};
@@ -8,7 +9,9 @@ use laravel::http::{Middleware, Next, Request, Response};
 
 use super::context::TenantContext;
 use super::engine::TenantEngine;
+use super::engines::TenantEngines;
 use super::not_found::not_found;
+use super::outdated::forget_outdated;
 use super::routing::{RoutingError, route};
 use super::settings::ConnectionSettings;
 use crate::config::TenancyConfig;
@@ -16,13 +19,18 @@ use crate::pool::{
     ConnectionEngine, ConnectionSink, PoolBudget, PoolError, PoolLimits, PoolLimitsError,
 };
 use crate::queue::stamp_dispatch;
+#[cfg(feature = "postgres")]
+use crate::scope::TenantScope;
+#[cfg(feature = "postgres")]
+use crate::shared_database::SharedDatabase;
 #[cfg(feature = "sqlite")]
 use crate::sqlite::SqliteDirectory;
+use crate::tenancy::lend;
 use crate::tenant::Tenant;
 
 /// Registers tenant connections with the framework's `DatabaseManager`
-/// (`add_connection` / `remove_connection`, `laravel-rust-database-0.3.0/src/db.rs:291`,
-/// `:458`). Both only update the manager's map; pools open lazily on first query.
+/// (`add_connection` / `remove_connection`, `laravel-rust-database-0.5.0/src/db.rs:293`,
+/// `:460`). Both only update the manager's map; pools open lazily on first query.
 struct ManagerSink<'a> {
     manager: &'a DatabaseManager,
     /// Built (and so validated) before the budget is touched; `None` without a servable tenant.
@@ -57,15 +65,19 @@ impl ConnectionSink for ManagerSink<'_> {
 ///
 /// Tenant databases are MySQL by default. With feature `sqlite`,
 /// [`with_sqlite_directory`](Self::with_sqlite_directory) makes every tenant this middleware
-/// serves a SQLite file in that directory instead (ADR-0009). Hand [`engine`](Self::engine) to
+/// serves a SQLite file in that directory instead (ADR-0009). With several [`TenantEngines`] each
+/// tenant is served on the engine stored with it (ADR-0012). Hand [`engines`](Self::engines) to
 /// the queue worker ([`TenantJobRuntime::with_engine`](crate::queue::TenantJobRuntime::with_engine))
-/// and the container (for `tenant:seed`) so they open the same engine.
+/// and the container (for `tenant:seed`) so they open the same ones.
 #[derive(Clone, Debug)]
 pub struct TenantConnection {
     pools: PoolBudget,
     settings: ConnectionSettings,
-    /// The engine of every tenant database this middleware serves. Never read from a tenant.
-    engine: TenantEngine,
+    /// The engines this middleware serves tenants on.
+    engines: TenantEngines,
+    /// Serves the tenants without a database of their own. `None` refuses them.
+    #[cfg(feature = "postgres")]
+    shared: Option<SharedDatabase>,
 }
 
 impl TenantConnection {
@@ -74,12 +86,38 @@ impl TenantConnection {
         Self {
             pools,
             settings,
-            engine: TenantEngine::MySql,
+            engines: TenantEngine::MySql.into(),
+            #[cfg(feature = "postgres")]
+            shared: None,
         }
     }
 
+    /// Serves a [`Tenant::shared`] from `shared`: each of its requests runs in one transaction that
+    /// is set to the tenant (ADR-0014). Every other tenant still uses its own database. Without
+    /// this a shared tenant gets the fixed 500.
+    #[cfg(feature = "postgres")]
+    #[must_use]
+    pub fn with_shared_database(mut self, shared: SharedDatabase) -> Self {
+        self.shared = Some(shared);
+        self
+    }
+
+    /// The shared database and the tenant's scope, when the request is of an active shared tenant.
+    #[cfg(feature = "postgres")]
+    fn shared_for(&self, request: &Request) -> Option<(&SharedDatabase, TenantScope)> {
+        let context = request.extension::<TenantContext>()?;
+        let shared = self
+            .shared
+            .as_ref()
+            .filter(|_| context.tenant().is_shared())?;
+        let scope = TenantScope::of(context).ok()?;
+        stamp_dispatch(context);
+        Some((shared, scope))
+    }
+
     /// Serves every tenant from its SQLite file in `directory`: the `tenant:<id>` connection
-    /// opens `{database name}.sqlite` there
+    /// opens `<tenant id>/database/<database name>.sqlite` there, or `<database name>.sqlite` with
+    /// [`SqliteDirectory::flat`]
     /// ([`ConnectionSettings::sqlite_connection_config`]). A file that is missing, a link, a
     /// directory, a device name or outside `directory` refuses the request with the fixed 500
     /// answer before any connection is registered; nothing
@@ -91,17 +129,31 @@ impl TenantConnection {
         self.with_engine(TenantEngine::sqlite(directory))
     }
 
-    /// Serves every tenant on `engine` ([`TenantEngine`]).
+    /// Tenant databases are on MariaDB servers ([`TenantEngine::MariaDb`]). Needed there: MySQL's SQL
+    /// for upserts, which the `database` session driver uses, is an error on MariaDB.
     #[must_use]
-    pub fn with_engine(mut self, engine: TenantEngine) -> Self {
-        self.engine = engine;
+    pub fn with_mariadb(self) -> Self {
+        self.with_engine(TenantEngine::MariaDb)
+    }
+
+    /// Serves tenants on one [`TenantEngine`], or on several [`TenantEngines`]: then each tenant is
+    /// served on the engine stored with it, and one that names an engine not in the set gets the
+    /// fixed 500.
+    #[must_use]
+    pub fn with_engine(mut self, engines: impl Into<TenantEngines>) -> Self {
+        self.engines = engines.into();
         self
     }
 
-    /// The engine this middleware opens tenant databases with. Give the same value to the queue
-    /// worker and register it in the container for `tenant:seed`.
+    /// The default engine: that of the tenants whose record names none.
     pub fn engine(&self) -> &TenantEngine {
-        &self.engine
+        self.engines.default_engine()
+    }
+
+    /// Every engine this middleware opens tenant databases with. Give the same value to the queue
+    /// worker and register it in the container for `tenant:seed`.
+    pub fn engines(&self) -> &TenantEngines {
+        &self.engines
     }
 
     /// The timeouts every tenant connection gets.
@@ -122,45 +174,69 @@ impl TenantConnection {
         &self.pools
     }
 
-    /// The connection configuration for `tenant` on this middleware's engine. Any error is the
-    /// fixed `InvalidSettings` refusal.
-    fn connection_config(&self, tenant: &Tenant) -> Result<ConnectionConfig, RoutingError> {
-        self.engine
+    /// The tenant's engine and its connection configuration there. Any error is the fixed
+    /// `InvalidSettings` refusal; an engine that is not configured is also logged by its name.
+    fn connection_config(
+        &self,
+        tenant: &Tenant,
+    ) -> Result<(&TenantEngine, ConnectionConfig), RoutingError> {
+        let engine = self.engines.resolve(&tenant.database).map_err(|err| {
+            tracing::error!(target: "tenancy_pro::pool", "{err}; answered 500");
+            RoutingError::InvalidSettings
+        })?;
+        let config = engine
             .connection_config(
                 &self.settings,
                 tenant,
                 self.pools.limits().max_connections(),
             )
-            .map_err(|_| RoutingError::InvalidSettings)
+            .map_err(|_| RoutingError::InvalidSettings)?;
+        Ok((engine, config))
     }
 }
 
 impl Middleware for TenantConnection {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        #[cfg(feature = "postgres")]
+        if let Some((shared, scope)) = self.shared_for(&request) {
+            return shared.serve(&scope, request, next).await;
+        }
         let lease = {
             let manager = db::manager();
-            let config = match request.extension::<TenantContext>() {
-                Some(context) if context.tenant().status.is_servable() => Some(
-                    self.connection_config(context.tenant())
-                        .map_err(|err| abort(&err))?,
-                ),
+            let served = match request.extension::<TenantContext>() {
+                Some(context) if context.tenant().status.is_servable() => {
+                    Some(self.connection_config(context.tenant()).map_err(|err| {
+                        // The old database of a moved tenant may be gone already.
+                        forget_outdated(&request, &self.pools);
+                        abort(&err)
+                    })?)
+                }
                 _ => None,
+            };
+            // Without a servable tenant `route` refuses before it uses the sink.
+            let (engine, config) = match served {
+                Some((engine, config)) => (engine, Some(config)),
+                None => (self.engine(), None),
             };
             let sink = ManagerSink {
                 manager: &manager,
                 config,
-                engine: &self.engine,
+                engine,
             };
             route(request.extension::<TenantContext>(), &self.pools, &sink)
         };
         let lease = match lease {
-            Ok(lease) => lease,
-            Err(err) => return refuse(&err, request.wants_json()),
+            Ok(lease) => Arc::new(lease),
+            Err(err) => {
+                forget_outdated(&request, &self.pools);
+                return refuse(&err, request.wants_json());
+            }
         };
         // Jobs dispatched from this request carry the tenant id the resolver put in the request
         // extensions (never raw input). Reached only with a servable tenant: `route` refused the rest.
         if let Some(context) = request.extension::<TenantContext>() {
             stamp_dispatch(context);
+            lend(&lease);
         }
         let connection = lease.connection_name().to_owned();
         let response = db::using_connection(connection, next.run(request)).await;
@@ -217,6 +293,8 @@ fn busy(err: &RoutingError, wants_json: bool) -> Response {
         .with_header("cache-control", "no-store")
 }
 
+#[cfg(test)]
+mod engine_tests;
 #[cfg(all(test, feature = "sqlite"))]
 mod sqlite_tests;
 #[cfg(test)]

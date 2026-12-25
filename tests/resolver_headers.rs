@@ -142,6 +142,6 @@ fn an_ipv4_mapped_peer_of_an_untrusted_address_is_still_refused() {
 #[test]
 fn tenant_pages_vary_on_the_configured_header_and_are_not_shared() {
     let headers = tenant_response_headers("X-Org");
-    assert!(headers.contains(&("Vary", "Host, X-Org".to_owned())));
+    assert!(headers.contains(&("Vary", "Host, X-Forwarded-Host, X-Org".to_owned())));
     assert!(headers.contains(&("Cache-Control", "private, no-cache".to_owned())));
 }

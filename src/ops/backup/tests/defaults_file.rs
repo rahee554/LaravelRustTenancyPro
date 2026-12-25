@@ -11,14 +11,14 @@ use crate::ops::restore::restore_command;
 
 const PW: &str = "  pa\"ss\\w#rd s3cret";
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("tp-optfile-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-fn entries(dir: &Path) -> usize {
+pub(super) fn entries(dir: &Path) -> usize {
     std::fs::read_dir(dir).unwrap().count()
 }
 
@@ -140,8 +140,8 @@ fn the_runner_removes_the_option_file_after_the_child_exits_on_every_path() {
         Err(BackupError::ToolMissing(_))
     ));
     assert_eq!(entries(&base), 0);
-    // Cancelled: the child is killed (or has already exited) and the file still goes.
-    let _ = run(&cmd, true);
+    // Cancelled before the start: no file is made. `stop.rs` cancels a running child.
+    assert!(matches!(run(&cmd, true), Err(BackupError::Cancelled)));
     assert_eq!(entries(&base), 0);
     let _ = std::fs::remove_dir_all(&base);
 }

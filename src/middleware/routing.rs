@@ -8,6 +8,7 @@ use crate::tenant::TenantStatus;
 
 /// Why a request was not given a tenant connection. Messages carry no tenant data.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RoutingError {
     /// No tenant context: the request was not resolved to a tenant. Never served from the central
     /// connection.
@@ -16,8 +17,9 @@ pub enum RoutingError {
     NotServable(TenantStatus),
     /// No pool could be leased.
     Pool(PoolError),
-    /// The tenant's database settings (host or port) cannot be used. Checked before any pool is
-    /// registered. Fixed message, no tenant data.
+    /// The tenant's database settings (host or port) cannot be used, or it is a shared tenant
+    /// ([`Tenant::shared`](crate::tenant::Tenant::shared)) and nothing serves those here. Checked
+    /// before any pool is registered. Fixed message, no tenant data.
     InvalidSettings,
 }
 
@@ -56,9 +58,16 @@ pub fn route(
     pools: &PoolBudget,
     sink: &dyn ConnectionSink,
 ) -> Result<PoolLease, RoutingError> {
-    let tenant = context.ok_or(RoutingError::MissingTenant)?.tenant();
+    let context = context.ok_or(RoutingError::MissingTenant)?;
+    let tenant = context.tenant();
     if !tenant.status.is_servable() {
         return Err(RoutingError::NotServable(tenant.status));
     }
-    pools.acquire(tenant, sink).map_err(RoutingError::Pool)
+    // It has no database of its own (ADR-0014): never a pool, on no engine.
+    if tenant.is_shared() {
+        return Err(RoutingError::InvalidSettings);
+    }
+    pools
+        .acquire_read(tenant, context.read(), sink)
+        .map_err(RoutingError::Pool)
 }

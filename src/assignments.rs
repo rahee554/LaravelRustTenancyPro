@@ -9,6 +9,7 @@ use crate::scope::TenantScope;
 
 /// Why loading or changing a tenant's modules failed. `E` is the store's own error type.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum AssignmentError<E> {
     /// The catalog rules refused the change, or a stored key is not in the catalog.
     Module(ModuleError),

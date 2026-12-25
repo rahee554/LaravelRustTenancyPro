@@ -6,9 +6,11 @@ mod backup_common;
 use std::sync::Arc;
 
 use backup_common::*;
+use laravel::console::Signal;
 use laravel::container::Registrar;
 use laravel::testing::MakesConsoleRequests;
 use laravel_rust_tenancy_pro::backend::{BackendError, BoxFuture};
+use laravel_rust_tenancy_pro::middleware::TenantEngine;
 use laravel_rust_tenancy_pro::ops::admin::TenantAdmin;
 use laravel_rust_tenancy_pro::ops::backup::{
     BackupError, ProcessRunner, TenantConnections, ToolCommand, ToolIo, ToolOutput,
@@ -43,7 +45,15 @@ impl DeletionSchedule for AlwaysDue {
 }
 
 fn app(runner: &Arc<FakeRunner>) -> laravel::Application {
-    let shared = runner.clone();
+    app_with(Arc::new(Shared(runner.clone())))
+}
+
+fn app_with(runner: Arc<dyn ProcessRunner>) -> laravel::Application {
+    app_on(runner, true)
+}
+
+/// `engine`: the application registers its `TenantEngine`.
+fn app_on(runner: Arc<dyn ProcessRunner>, engine: bool) -> laravel::Application {
     laravel::Application::configure()
         .replace_env(laravel::config::Env::default())
         .with_services(move |app: &mut Registrar| {
@@ -52,14 +62,17 @@ fn app(runner: &Arc<FakeRunner>) -> laravel::Application {
             app.instance_as::<dyn TenantConnections>(Arc::new(connections()));
             app.instance_as::<dyn TenantAdmin>(Arc::new(suspended()));
             app.instance_as::<dyn DeletionSchedule>(Arc::new(AlwaysDue));
-            app.instance_as::<dyn ProcessRunner>(Arc::new(Shared(shared.clone())));
+            app.instance_as::<dyn ProcessRunner>(runner.clone());
+            if engine {
+                app.instance(TenantEngine::MySql);
+            }
         })
         .create()
 }
 
 // `set_var` is unsafe in edition 2024 and the crate forbids unsafe, so this process never changes
-// its environment. The tests of the refusal path run with TENANCY_PRO_BACKUP_DIR unset (skipped if
-// the machine sets it); the ones that need it set run again in a child process (`in_child`).
+// its environment. The tests that need TENANCY_PRO_BACKUP_DIR set, or unset where the machine sets
+// it, run again in a child process (`in_child`).
 #[laravel::test]
 async fn commands_are_registered_and_parse_their_arguments() {
     let runner = Arc::new(FakeRunner::new(DUMP_A));
@@ -80,6 +93,7 @@ async fn commands_are_registered_and_parse_their_arguments() {
         "allow_routines",
         "live",
         "no_backup",
+        "put_back",
     ] {
         assert!(args.iter().any(|a| a == want), "{want} in {args:?}");
     }
@@ -88,6 +102,8 @@ async fn commands_are_registered_and_parse_their_arguments() {
 #[laravel::test]
 async fn backup_and_restore_refuse_without_a_backup_directory() {
     if std::env::var_os("TENANCY_PRO_BACKUP_DIR").is_some() {
+        let name = "backup_and_restore_refuse_without_a_backup_directory";
+        assert!(!in_child(name, &[]), "a child has the variable unset");
         return;
     }
     let runner = Arc::new(FakeRunner::new(DUMP_A));
@@ -106,6 +122,25 @@ async fn backup_and_restore_refuse_without_a_backup_directory() {
     assert!(runner.calls().is_empty(), "no tool ran");
 }
 
+/// Review S3: an unknown engine is never taken for MySQL. A purge would drop the tenant after a
+/// backup of something else.
+#[laravel::test]
+async fn without_a_registered_engine_nothing_is_backed_up_restored_or_dropped() {
+    let runner = Arc::new(FakeRunner::new(DUMP_A));
+    let app = app_on(Arc::new(Shared(runner.clone())), false);
+    for command in [
+        "tenant:backup a",
+        "tenant:restore a a.sql --confirm=a",
+        "tenant:purge-due --execute",
+    ] {
+        app.command(command)
+            .await
+            .assert_failed()
+            .assert_error_output_contains("TenantEngine::MySql");
+    }
+    assert!(runner.calls().is_empty(), "no tool ran");
+}
+
 /// Without a registered `TenantAdmin` the restore command cannot resolve and fails closed.
 #[laravel::test]
 async fn restore_without_a_tenant_admin_fails_and_runs_nothing() {
@@ -118,6 +153,7 @@ async fn restore_without_a_tenant_admin_fails_and_runs_nothing() {
             app.instance_as::<dyn TenancyBackend>(Arc::new(Backend(vec!["a"])));
             app.instance_as::<dyn TenantConnections>(Arc::new(connections()));
             app.instance_as::<dyn ProcessRunner>(Arc::new(Shared(shared.clone())));
+            app.instance(TenantEngine::MySql);
         })
         .create();
     app.command("tenant:restore a a.sql --confirm=a")
@@ -136,6 +172,7 @@ fn in_child(name: &str, env: &[(&str, &std::path::Path)]) -> bool {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
     child.args(["--exact", name]).env(CHILD, name);
     for unset in [
+        "TENANCY_PRO_BACKUP_DIR",
         "TENANCY_PRO_BACKUP_ROUTINES",
         "TENANCY_PRO_MYSQL",
         "TENANCY_PRO_MYSQLDUMP",
@@ -223,4 +260,47 @@ async fn the_routines_setting_decides_what_a_backup_writes() {
             result.assert_successful();
         }
     }
+}
+
+/// Ctrl-C ends each command with an error that says so, after its cleanup.
+#[laravel::test]
+async fn a_signal_stops_the_tool_and_leaves_no_partial_file() {
+    let backups = dir("console-signal");
+    let env = [("TENANCY_PRO_BACKUP_DIR", backups.as_path())];
+    let child = in_child("a_signal_stops_the_tool_and_leaves_no_partial_file", &env);
+    let _ = std::fs::remove_dir_all(&backups);
+    if !child {
+        return;
+    }
+    let backups = std::path::PathBuf::from(std::env::var_os("TENANCY_PRO_BACKUP_DIR").unwrap());
+
+    let app = app_with(Arc::new(UntilStopped("mysqldump")));
+    app.command("tenant:backup a")
+        .sends_signal(Signal::Interrupt)
+        .await
+        .assert_failed()
+        .assert_error_output_contains("cancelled");
+    assert!(listing(&backups).is_empty(), "{:?}", listing(&backups));
+    app.command("tenant:purge-due --execute")
+        .sends_signal(Signal::Interrupt)
+        .await
+        .assert_failed()
+        .assert_output_contains("a not dropped, hook failed: the run was cancelled");
+    assert!(listing(&backups).is_empty(), "{:?}", listing(&backups));
+
+    // The load is cancelled after the pre-restore backup, which stays and is named.
+    std::fs::write(backups.join("a.sql"), DUMP_A).unwrap();
+    let app = app_with(Arc::new(UntilStopped("mysql")));
+    let result = app
+        .command("tenant:restore a a.sql --confirm=a")
+        .sends_signal(Signal::Interrupt)
+        .await;
+    let files = listing(&backups);
+    assert_eq!(files.len(), 2, "{files:?}");
+    let saved = files.iter().find(|name| *name != "a.sql").unwrap();
+    result
+        .assert_failed()
+        .assert_error_output_contains("cancelled")
+        .assert_error_output_contains("partly restored")
+        .assert_error_output_contains(saved);
 }

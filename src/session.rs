@@ -7,16 +7,16 @@
 //!   and an unqualified table (`SESSION_DRIVER=database`, `SESSION_CONNECTION` unset) can keep
 //!   each tenant's sessions in that tenant's own database. The framework's database store looks
 //!   the connection up on every read and write, and with no fixed name it takes the default
-//!   connection (`laravel-rust-0.3.0/src/session/database.rs:49-57`). That default is the tenant's
+//!   connection (`laravel-rust-0.5.0/src/session/database.rs:50-57`). That default is the tenant's
 //!   only while `TenantConnection` is running, so `StartSession` must run inside it. Route
-//!   middleware runs inside the group's (`laravel-rust-http-0.3.0/src/routing/table.rs:858-859`),
+//!   middleware runs inside the group's (`laravel-rust-http-0.5.0/src/routing/table.rs:839-840`),
 //!   so the provider prepends the resolver step and `TenantConnection` to the `web` group, ahead
 //!   of `EncryptCookies` and `StartSession` (`TenancyServiceProvider::with_http`,
 //!   `provider.rs`). Built without it, the provider makes the `web` group answer 404 before any
 //!   session is read. An application that prepends its own middleware to the `web` group later
 //!   puts it in front of the tenancy step: it must not touch the session. [`check`] classifies
 //!   the session configuration; strict mode refuses everything else, including the framework's default
-//!   `cookie` driver (`laravel-rust-core-0.3.0/src/config/session.rs:18-20`, `:107-109`), custom
+//!   `cookie` driver (`laravel-rust-core-0.5.0/src/config/session.rs:19-20`, `:107-109`), custom
 //!   drivers, a schema-qualified `SESSION_TABLE` (`:39-43`) and `SESSION_DOMAIN` (`:54-57`).
 //! - **Which tenant a session belongs to.** The session guard (feature `laravel`) stamps each
 //!   session with the tenant it was created under ([`TENANT_KEY`]) and drops a session that

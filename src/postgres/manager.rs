@@ -12,7 +12,7 @@ use laravel::db::{self, AssertSqlSafe, Connection, Driver};
 use laravel::time::ExactDuration;
 
 use super::identifier::{PgIdentifierError, validate_pg_identifier, validate_pg_role};
-use super::retry::{DROP_BACKOFF, is_in_use, retry_while};
+use super::retry::{DROP_BACKOFF, is_in_use, retry_while, server_code};
 use super::sql;
 use crate::backend::{BackendError, BackendResult};
 use crate::identifiers::validate_identifier;
@@ -81,6 +81,8 @@ impl PostgresDatabaseManager {
     /// connections use when they have no role of their own. It does not combine with per-tenant
     /// roles: that shared role could still reach every tenant database, so
     /// [`create_tenant_role`](Self::create_tenant_role) refuses to run on a manager that has one.
+    /// Only this manager is checked, so never create databases for per-tenant roles through another
+    /// manager that has a connect role.
     ///
     /// # Errors
     ///
@@ -107,18 +109,47 @@ impl PostgresDatabaseManager {
         self.connect_role.as_deref()
     }
 
-    /// Creates `database` and closes it to `PUBLIC`. If closing fails the database is dropped
-    /// again, and the error says whether that worked.
+    /// Creates `database` and closes it to `PUBLIC`. It refuses connections until it is closed.
+    /// If closing or opening fails the database is dropped again, and the error says whether that
+    /// worked. A database whose `CREATE DATABASE` failed is never dropped, even when a lost
+    /// connection means this call may have made it: it could be someone else's. The error then
+    /// says to check it by hand.
     ///
     /// # Errors
     ///
     /// [`BackendError`] when the name is refused or a statement fails.
     pub async fn create(&self, database: &str) -> BackendResult<()> {
+        self.create_closed(database, None).await?;
+        if let Err(error) = self.open(database).await {
+            return Err(match self.drop(database).await {
+                Ok(()) => fail(
+                    "the new database could not be opened, so it was dropped again",
+                    error,
+                ),
+                Err(dropped) => BackendError::new(format!(
+                    "the new tenant database could not be opened ({error}) and could not be \
+                     dropped again ({dropped}); drop it by hand"
+                )),
+            });
+        }
+        Ok(())
+    }
+
+    /// [`create`](Self::create) without opening the database. `limit` is a connection limit
+    /// written by the `CREATE DATABASE` statement itself; [`open`](Self::open) removes it.
+    pub(crate) async fn create_closed(
+        &self,
+        database: &str,
+        limit: Option<i32>,
+    ) -> BackendResult<()> {
         check_target(&self.prefix, database)?;
-        let create = sql::create_database(database).map_err(|e| refused(&e))?;
+        let mut create = sql::create_database(database).map_err(|e| refused(&e))?;
+        if let Some(limit) = limit {
+            create.push_str(&format!(" CONNECTION LIMIT {limit}"));
+        }
         self.run(create)
             .await
-            .map_err(|e| fail("creating the tenant database failed", e))?;
+            .map_err(|e| create_failed(server_code(&e), &e))?;
         if let Err(error) = self.close_new(database).await {
             return Err(match self.drop(database).await {
                 Ok(()) => fail(
@@ -127,12 +158,28 @@ impl PostgresDatabaseManager {
                 ),
                 Err(dropped) => BackendError::new(format!(
                     "the new tenant database could not be closed to PUBLIC ({error}) and could \
-                     not be dropped again ({dropped}); every role may connect to it until it is \
-                     dropped by hand"
+                     not be dropped again ({dropped}); drop it by hand"
                 )),
             });
         }
         Ok(())
+    }
+
+    /// Closes an existing database under the prefix to `PUBLIC`, as `create` does.
+    pub(crate) async fn close(&self, database: &str) -> BackendResult<()> {
+        check_target(&self.prefix, database)?;
+        self.close_new(database)
+            .await
+            .map_err(|e| fail("closing the tenant database to PUBLIC failed", e))
+    }
+
+    /// Lets connections into a database that `create_closed` made.
+    pub(crate) async fn open(&self, database: &str) -> BackendResult<()> {
+        check_target(&self.prefix, database)?;
+        let open = sql::open_database(database).map_err(|e| refused(&e))?;
+        self.run(open)
+            .await
+            .map_err(|e| fail("opening the tenant database failed", e))
     }
 
     /// Drops `database`, terminating the sessions the admin role may signal, and retries while
@@ -222,6 +269,28 @@ fn refused(cause: &dyn fmt::Display) -> BackendError {
 /// A backend error: a fixed context plus the framework's message. The SQL here holds no password.
 fn fail(context: &str, cause: impl fmt::Display) -> BackendError {
     BackendError::new(format!("{context}: {cause}"))
+}
+
+/// The error of a failed `CREATE DATABASE`, which left any database of that name alone.
+///
+/// The framework runs a statement again when its connection is lost
+/// (`laravel-rust-database-0.5.0/src/db/query.rs:1130-1143`), and this one cannot run in a
+/// transaction, which would prevent that. So `42P04` (duplicate database) may describe a database
+/// the first run made, still open to `PUBLIC`; it looks the same as one that was there before.
+pub(super) fn create_failed(code: Option<&str>, cause: &dyn fmt::Display) -> BackendError {
+    let context = match code {
+        Some("42P04") => {
+            "creating the tenant database failed: one of that name exists and was left alone (if \
+             the server connection was lost during this create, this call may have made it, still \
+             open to PUBLIC; check it before dropping it by hand)"
+        }
+        Some(_) => "creating the tenant database failed",
+        None => {
+            "creating the tenant database failed without an answer from the server; check whether \
+             the database exists, because it would still be open to PUBLIC"
+        }
+    };
+    fail(context, cause)
 }
 
 fn sleep(wait: Duration) -> impl std::future::Future<Output = ()> {

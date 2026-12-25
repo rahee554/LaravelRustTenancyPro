@@ -64,6 +64,7 @@ impl TenantConnections for Leads {
                 name: DatabaseName::new(self.0).unwrap(),
                 username: "app".to_owned(),
                 password: Secret::new("pw"),
+                engine: None,
             }))
         })
     }

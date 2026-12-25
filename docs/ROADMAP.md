@@ -1,71 +1,117 @@
-# Roadmap
+# Status and roadmap
 
-Status of every task, read from `plan.md` (generated from the AxonLoop plan) and checked against `src/` on 2026-12-20. Nothing is marked done unless its acceptance checks passed and its reviews met the quorum. "Done" means done in the plan; whether the code is tested against a live database is stated separately in [TEST-COVERAGE.md](TEST-COVERAGE.md).
+Printed from `site/status.json` by `python site/build.py --roadmap`. Change that file, not this one.
 
-## Done (27 entries)
-- **Domain normalization and central-domain check** (FEAT-001): tenant hosts are normalized and matched exactly.
-- **Tenant identity, status and secret redaction** (FEAT-002): `TenantId`, `TenantStatus`, `Secret`.
-- **Tenant registry** (FEAT-003): bounded, time-limited cache with explicit invalidation and an invalidation epoch.
-- **Central schema** (FEAT-004): `tenants`, `domains` and `tenant_modules` as framework migrations. Not run on a live MySQL yet (FEAT-004-F3).
-- **Module assignments and route visibility** (FEAT-005).
-- **Per-tenant connection routing and pool budget** (FEAT-006).
-- **Tenant migration and status commands, first slice** (FEAT-007), against a backend you supply.
-- **Module seeders with first-enable hook** (FEAT-008).
-- **Security review** of identifiers, secrets and fail-closed paths (SEC-001).
-- **Isolation design** (ARCH-002, ADR-0004) and its implementation tasks: queues (ISO-QUEUE-001), route groups (ISO-API-001), cache keys (ISO-CACHE-001), sessions (ISO-SESSION-001), storage (ISO-STORAGE-001), logging (ISO-LOG-001), broadcasting (ISO-BROADCAST-001), tenant scope type (ISO-SCOPE-001).
-- **Per-tenant homepage** (SITE-001).
-- **Uniform 404 end to end** (SITE-001-F1): unknown host, suspended tenant and unprofiled tenant return identical responses (`tests/site_http.rs`).
-- **Database mode**, default or dedicated (DBMODE-001, ADR-0006): the logic exists; the column exists and `tenant:create` stores the mode, but default mode cannot be served (not wired into `TenantConnection`).
-- **Redis cache keys** with namespace isolation (CACHE-REDIS-001): the live Redis test is `#[ignore]`d.
-- **Header resolver trust policy** and response headers (RESOLVER-002).
-- **Package quality gates** (PKG-QUALITY-001): MSRV, `cargo-deny`, `cargo-audit`, fuzz target, property tests, CI workflows.
-- **Docs**: architecture and parity docs (ARCH-001), best practices (DOC-002), architecture refresh (DOC-004).
-- **Security gates and fail-closed default** (SEC-LOW-GATES, SEC-M1-FAIL-CLOSED-DEFAULT): completed 2026-12-21.
-- **Tenant mail without global mutation** (ISO-MAIL-001, ADR-0007): completed 2026-12-21. The tenant transport is a caller-supplied sink.
-- **Tenant mail queues and configuration** (MAIL-QUEUE-001): completed 2026-12-21.
-- **PostgreSQL driver and roles** (PG-DRIVER-001, `postgres` feature): completed 2026-12-21.
-- **Signed URLs** (SIGNED-URL-001): completed 2026-12-21.
-- **Reference deep audit** (REF-AUDIT-001): completed 2026-12-21; see `docs/REF-AUDIT.md`.
-- **Laravel Rust 0.4.0 verification** (REL-VERIFY-LARAVEL-040): completed 2026-12-21.
-- **Lifecycle events** (EVENTS-001): fire on create, drop and purge. Activate and suspend events are still open.
-- **Typed tenant settings** (SETTINGS-001): `get_as`, `get_as_or` and `set_as`. The live MySQL round-trip is still pending.
+Last updated: 2026-12-25. Version 0.1.0-beta.1, on crates.io.
 
-## Running
-- **Per-tenant backup and restore commands** (BACKUP-001): `tenant:backup` and `tenant:restore` are built; the restore check passed its security review on 2026-12-24 (round 10). The plan waits for the owner's answer to Q-0009 before it can close the task and its follow-up BACKUP-001-F1.
-- **Tenant backup, restore and scheduled deletion commands** (OPS-002): built, tested and reviewed; scheduled deletion is stored in the central table `tenant_deletions` (`src/ops/delete/sql.rs`). The live test passed on a MariaDB 10.4 server on 2026-12-24. Waits for the final verification in the plan.
+## Now
+
+- Finishing the full test run of the code, and the browser tests, on the final code.
+- Backup and restore for SQLite and PostgreSQL: fixing two serious PostgreSQL problems found in review. Do not use tenant:restore for PostgreSQL tenants yet.
+- The admin console: pages, sign-in, and the owner-only restore, deletion and purge pages are in the code. They are off by default. Live runs are still to do.
+- Copying a tenant and moving it to another database engine: the design is being written (ADR-0012).
+- tenant:run: written and tested on SQLite. Not reviewed yet.
+
+## Achieved
+
+### Requests
+
+- **One database per tenant, chosen for each request.** The request is matched to a tenant and its handler runs on that tenant's own connection. Shown by: Two-tenant live tests on MySQL 8.4 and MariaDB 10.4: tests/mysql_integration.rs and tests/concurrency.rs.
+- **Five ways to find the tenant.** Domain, path, header, query or origin. The last three are read only from a proxy you trust. Shown by: Unit tests, and tests/resolver_headers.rs, resolver_query.rs and resolver_origin.rs.
+- **Refusal instead of a guess.** No tenant, an unknown tenant and a tenant that is switched off all get the same 404. Shown by: Tests under tests/isolation/, and the recorded run of examples/basic.
+- **Settings checked at start.** The application does not start on a bad tenancy or session setting. It lists every problem at once. Shown by: tests/provider_boot.rs and tests/session_boot.rs.
+- **A homepage per tenant.** A page with the tenant's own title, colours and logo, from the tenant's profile. Shown by: tests/site_http.rs, site_isolation.rs and site_hardening.rs.
+
+### Tenants and modules
+
+- **Modules per tenant.** Each tenant has only the modules it enabled, with their migrations and seeders. Disabling one keeps its tables. Shown by: Unit tests, and the documented setup run live in tests/agent_setup_wiring/.
+- **Create, activate, suspend and drop.** Commands that check first and undo what they made when a step fails. Shown by: tests/commands_admin.rs and commands_admin_rollback.rs, and a live run from an empty server to a dropped tenant.
+- **Maintenance for one tenant, all tenants or the central application.** Answers 503 with your message without changing the tenant's status. Shown by: Tests in process and on an SQLite central table. Not yet run on a live MySQL server.
+- **Deletion after a grace period.** Schedule a deletion, change your mind, or let the purge back the tenant up and drop it. Shown by: Unit tests and a live MySQL 8.4 run on 2026-12-25.
+- **Settings and lifecycle events.** Settings stored per tenant, and events when a tenant is created, activated, suspended or dropped. Shown by: Unit tests.
+
+### Isolation
+
+- **Cache, sessions, files, logs and channels kept apart.** Helpers that put the tenant in the key, the folder, the log line and the channel name, and fail without one. Shown by: Tests under tests/isolation/, tests/storage_isolation.rs and session_boot.rs.
+- **Queued jobs that carry their tenant.** A job enters its own tenant before it runs. A job without a valid tenant never runs. Shown by: Unit tests with the framework's queue:work on an in-memory queue.
+- **Mail with the tenant's own sender.** Sender and server settings per tenant. Your application supplies the part that sends. Shown by: tests/mail_isolation.rs and mail_sink.rs.
+- **Rate and sign-in limits per tenant.** One tenant's traffic cannot use up another tenant's limit. Shown by: Unit tests of TenantThrottle and tenant_login_key.
+- **Sign in to a tenant with a one-time token.** For support staff. It needs your policy and writes an audit record first. Login handoff works the same way and is experimental. Shown by: Unit tests of every decision. Your application supplies the routes. Handoff has had no independent review.
+
+### Databases
+
+- **MySQL tenants.** The complete path: tenants, migrations, commands, backup and restore. Shown by: Eight live suites on MySQL 8.4.13, 2026-12-25.
+- **MariaDB tenants.** The same path with MariaDB's own SQL. Per-tenant database users are refused. Shown by: Six live suites on MariaDB 10.4.32, 2026-12-24.
+- **SQLite tenants.** One file per tenant. Your application creates and migrates the files. Shown by: tests/sqlite_isolation.rs and the recorded run of examples/basic (made before each tenant got its own folder).
+- **PostgreSQL tenant connections.** TLS required by default. There is no tenant:create for PostgreSQL yet. Shown by: Isolation canary on PostgreSQL 17 with laravel-rust 0.5.0 (run reported by the coordinator). Earlier runs on PostgreSQL 16 on 2026-12-21 and 2026-12-23. Versions 13 and 14 have not been run.
+- **A database user per tenant.** Opt in. The server itself then refuses one tenant's login on another tenant's database. Shown by: tests/tenant_user.rs on MySQL 8.4 and tests/postgres_canary.rs on PostgreSQL 16.
+
+### Backup and data
+
+- **Backup and restore for MySQL and MariaDB.** One tenant at a time. A dump is read and checked before anything is loaded. Shown by: tests/backup_live.rs and ops_backup.rs on MySQL 8.4.13 and MariaDB 10.4.32.
+
+## In progress
+
+### Requests
+
+- **Tenant links and custom domains.** Build and sign links to a tenant, manage its own domains and redirect to the main one. Tenant domain commands (tenant:domain:attach, detach, list, primary) and the admin pages are in the code. Live runs are still to do.
+- **Subdomain resolver.** Read the tenant from a subdomain: one label below a configured base domain. Routes made for a tenant in the path are not finished. The domain, path, header, query and origin resolvers are there too. Subdomain resolver: unit tests, passed on 2026-12-25 with all features. Path tenant routes are not finished.
+
+### Tenants and modules
+
+- **One command for all tenants.** Run a command of your own, or a piece of code, for every tenant or for the ones you name, and get a result for each. tenant:run is in the code with tests in src/run_each and src/commands/tenant_run. Not yet run on a live MySQL server.
+- **Rolling migrations.** Try a few tenants first, then go on in batches. Pause, resume and retry the ones that failed. Code and unit tests in src/rolling; tests/rolling_live.rs exists. Live run not recorded yet.
+- **A guarded migrate-fresh.** Empty one tenant and migrate it again, with checks that make it hard to do by mistake. tenant:migrate-fresh is in the code with tests in src/commands/tenant_migrate_fresh. Live run not recorded yet.
+- **Install and doctor commands.** Set the package up with one command, and find lost databases and wrong settings with another. tenancy:install and tenant:doctor are in the code, with tests in src/commands. Live run not recorded yet.
+- **Encrypted tenant settings.** Settings that are not readable in the central database. Code in src/tenant_settings. Live run not recorded yet.
+
+### Isolation
+
+- **Isolation tests with a real queue worker.** The same checks with a separate worker process and a real queue, not one in memory. tests/queue_worker_isolation.rs exists. Its run on a real queue worker is still to record.
+- **Tenant sign-in checks and ready routes.** Check that a user belongs to the tenant, with routes for impersonation and handoff that you only have to add. Impersonation and handoff are in the code with tests (src/impersonation, src/handoff_tests.rs). Live run not recorded yet.
+- **The tenant in spawned tasks and streams.** Work that goes on after the handler returns stays inside its tenant. Written. No test file found for it yet.
+- **Tenant-aware workflows.** Laravel Rust workflows whose runs belong to one tenant. Code in src/workflows. Live run not recorded yet.
+
+### Databases
+
+- **Commands for database users.** Create, repair and change the password of each tenant's own database user. tenant:db-users is in the code (src/commands/tenant_db_users.rs). Live runs on PostgreSQL are in tests/db_users_live_postgres.rs.
+- **Databases made ahead of time.** A new tenant takes a database that is already there. tenant:pending-create, -list, -migrate and -clear are in the code, with tests/pending_live.rs. Live run not recorded yet.
+- **A registry of database servers.** Add servers by name and check them. Today the commands only read. tenancy:server-* commands and src/servers are in the code. Live run not recorded yet.
+- **Tenants that share one database.** Rows of several tenants in the same tables, with row-level security on PostgreSQL. Refused today: every tenant needs its own database. Code in src/shared_database and tests/shared_database_live.rs. Not served in the default mode (ADR-0006).
+- **One database engine per tenant.** Each tenant records which engine its database uses, and the crate resolves it for each tenant. Engine per tenant is in the code (src/database_mode and the tenant engine types). Live runs on mixed engines are still to do.
+
+### Testing and release
+
+- **A test page inside the package.** A page inside the Admin Console, at /tenancy-pro/tests, for signed-in owners. It shows whether tenants are kept apart. Off by default. Routes, page and tests are in the code, and the library tests passed on 2026-12-25. Demo sign-in was checked by hand on SQLite.
+- **Test helpers for applications.** Make a tenant in a test, work in it and remove it. The testing feature and src/testing are in the code. Not yet used in a release run.
+- **Release 0.1.0-beta.1 on crates.io.** The beta is ready to publish. Install it with the exact version 0.1.0-beta.1. Not yet published. The owner releases it through the release workflow.
+- **The documentation website.** The guides, commands, settings and this status page, built from site/ by scripts/build-pages.sh. Not compiled, tested or published yet. Being written.
+
+### Backup and data
+
+- **Backup and restore for SQLite and PostgreSQL.** The same two commands on the other two engines. Either all of a restore is applied or none of it. Do not use tenant:restore for PostgreSQL tenants yet. SQLite: 13 tests on real files (tests/backup_sqlite.rs). PostgreSQL: tests/postgres_backup_live.rs, not re-run on the final code yet.
+- **One folder per tenant.** Files, an SQLite database and backups of a tenant together in storage/tenants/<id>/. The code uses this layout now. The full set of checks has not been run on it yet.
+- **The admin console.** A signed-in web console for operators. Off by default: TENANCY_PRO_ADMIN, a central domain and a secret token. Pages for tenants, maintenance, suspend with a reason, create, migrations, modules, homepages, sizes, errors, jobs and the audit log. Pages, sign-in and the owner-only restore, deletion and purge pages are in the code (src/admin_console/routes/danger.rs). They are off until TENANCY_PRO_ADMIN_DANGEROUS=true. Live runs on a real server are still to do.
+- **A usage report.** How much database and file space each tenant uses. tenant:usage is in the code (src/commands/tenant_usage.rs). Live run not recorded yet.
+- **Central rows copied into tenants.** Keep a copy of a central row, such as a user, up to date in every tenant that needs it. tenant:sync is in the code (src/syncing). Live run not recorded yet.
+- **Row transfer values for copy and conversion.** The cells, families, canonical form and digests that move rows between database engines. Part of copying a tenant. Code and tests in src/transfer. No copy or conversion command uses it yet.
 
 ## Planned
-- **Example Laravel Rust application** (EXAMPLE-001). `examples/basic` boots the provider only.
-- **README and command reference** from verified behaviour (DOC-001).
-- **Cross-tenant canary isolation suite** (ISO-TEST-001): one test per isolated resource that tries to read another tenant's data.
-- **Final pass on GUIDE.md and LOGIC.md** against the finished crate (DOC-003).
-- **Tenant lifecycle commands** (CMD-001): `tenant:create`, `list`, `show`, `drop`, `migrate-status` exist in `src/commands/tenant_admin.rs`; the task is not closed in the plan.
-- **Detailed CHANGELOG** for every feature added so far (CHANGELOG-002).
-- **Backup audit fixes** (BACKUP-001-F1).
 
-## Implemented, not yet live-tested
-These are built and covered by unit tests, but no live server run has happened.
-- **Per-tenant database user** with grants limited to the tenant's database (ISO-DBUSER-001, ADR-0005 accepted, opt in, account host `localhost` by default): the code is in `src/mysql/`. The access-denied canary (`tests/tenant_user.rs`, live part `#[ignore]`d) passed against MySQL 8.4.
+### Backup and data
 
-## Blocked
-- **Real MySQL integration tests** on a disposable container (TEST-001; needs Docker Desktop).
-- **Concurrency and pool-limit stress tests** (TEST-002): in-process checks exist; the MySQL run is pending.
-- **Central migrations against a live MySQL** (FEAT-004-F3).
-- **Compatibility check against the latest `laravel-rust`** on every verify run (COMPAT-001): `scripts/check-framework-version.sh` exists; CI wiring is not done.
-- **Test every public module**: coverage gate and gap list (TEST-ALL-001; needs the coverage build).
-- **Wire the resolver into the HTTP layer with the peer address** (RESOLVER-002-F1 and RESOLVER-002-F1-F1): `InitializeTenancy` exists, but the code reads the peer from `ConnectInfo` and gates header, query and origin on a trusted proxy; only the build and test evidence is blocked.
+- **Copy a tenant, or move it to another database engine.** Between SQLite, MySQL, MariaDB and PostgreSQL. The design is being written. Design in ADR-0012. No copy or conversion command exists in the code yet.
 
-## Status updates (2026-12-21)
-Real runs on 2026-12-21, through `scripts/test-pieces.sh`: `--features mysql --lib` 558 passed, 0 failed, 2 ignored; all 24 integration test files pass under mysql; `--features sqlite` lib 391 passed; `--features postgres --lib` 538 passed, 1 ignored; default `--lib` 387 passed. fmt and clippy are clean. Live MySQL tests have not run.
-- **Still in progress:** `tenant:activate` and `tenant:suspend`; activate and suspend lifecycle events (EVENTS-001).
-- **In review:** SEC-H1-ADMIN-HOST, SEC-H2-SEED-TENANT-CONN, SEC-M5-REQUEST-CACHE, SEC-LOW-HOSTS, BACKUP-001, CMD-001, SQLITE-DRIVER-001.
-- **Covered by the lib run (no live MySQL):** the mail comma-list refusal, origin port check, sentinel default check, restore user-variable refusal, PostgreSQL TLS default, typed settings and lifecycle events on create, drop and purge.
-- Owner decisions are in [OWNER-DECISIONS.md](OWNER-DECISIONS.md). Test status is in [PENDING-VERIFY.md](PENDING-VERIFY.md).
+## Test runs
 
-## Not in scope yet
-- Publishing to crates.io. Requires explicit owner authorization.
-- PostgreSQL and SQLite drivers (the design allows them; no driver is built).
-- Redis-backed registry invalidation across instances.
-- Deployment tooling for dedicated instances.
-- A MySQL implementation of `TenancyBackend`, `TenantLoader`, `TenantAdmin` and `TenantConnections`: not on the plan yet. The crate defines these ports; applications implement them.
-- Most PHP commands (installer, health, doctor, PWA, SEO, FastPanel, tinker, workers, and so on): see [COMMANDS_PARITY.md](COMMANDS_PARITY.md).
+| What was run | Date | Result | Conditions |
+|---|---|---|---|
+| MySQL 8.4.13 | 2026-12-25 | 8 live suites passed | A throw-away server with its data in memory. Tenants, central migrations, the documented setup, backup and restore, dropping a tenant, database users and concurrent tenants. |
+| Browser tests of a sample application | 2026-12-25 | 262 passed, 0 failed, 4 could not be tested | Redis, MySQL 8 and PostgreSQL with data in memory. The four that could not run are sessions on the second and third servers. Record: docs/TEST-COVERAGE.md. |
+| One minute of mixed load | 2026-12-25 | 35,043 replies, 0 errors, 0 answers from another tenant | 14 tenants and 56 clients on MySQL 8, PostgreSQL and SQLite at the same time, on one local computer. Record: docs/TEST-COVERAGE.md. |
+| Twenty seconds of mixed load with MariaDB | 2026-12-25 | 11,944 replies, 0 errors, 0 answers from another tenant | The same sample application, with MariaDB added. Record: docs/TEST-COVERAGE.md. |
+| MariaDB 10.4.32 | 2026-12-24 | 6 live suites passed | The two backup suites were also run with the MySQL 8.4 client tools. |
+| Tests that need no server | 2026-12-24 | 1,059 passed, 0 failed, 14 skipped | Features mysql and sqlite on Laravel Rust 0.5.0. The 14 need a live server. |
+| PostgreSQL 16 | 2026-12-21 | Isolation canary passed | Two tenant databases and roles, each refused by the other. Versions 13 and 14 have not been run. |
+
+All runs listed here were made before per-tenant folders, SQLite and PostgreSQL backups and the package's own test page were added. The records are in docs/TEST-COVERAGE.md. The full set has to run again on the finished code. These checks have not run on GitHub's servers yet, and line coverage has not been measured.

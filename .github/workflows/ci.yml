@@ -40,6 +40,14 @@ jobs:
       - run: cargo test --features sqlite
       - run: cargo clippy --all-targets --features mysql,sqlite -- -D warnings
       - run: cargo test --features mysql,sqlite
+      # The Admin Console (ADR-0013).
+      - run: cargo test --features admin-console,sqlite --lib admin_console
+      # CREATE ROLE runs in a transaction: SQLite stands in for the server.
+      - run: cargo test --features postgres,sqlite --lib role_admin
+      # Every feature at once: what `deny` checks and what docs.rs builds, and the only build that
+      # compiles the features against each other.
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo doc --no-deps --all-features
       # The example is its own package (not a workspace member), so check it from its directory.
       - run: cargo check
         working-directory: examples/basic
@@ -87,6 +95,8 @@ jobs:
         run: |
           test -n "$TENANCY_PG_URL" || { echo "TENANCY_PG_URL is unset: the canary would skip"; exit 1; }
       - run: cargo test --features postgres --test postgres_canary -- --ignored --test-threads=1
+      # The central tables on PostgreSQL: migrations, tenant status, scheduled deletions, maintenance.
+      - run: cargo test --features mysql,postgres --test postgres_central_live -- --ignored --test-threads=1
 
   mysql-canary:
     # LIVE-CANARY-MYSQL-CI-001: the live MySQL suites (tenant isolation, tenant users, central
@@ -117,10 +127,15 @@ jobs:
         shell: bash
         run: |
           test -n "$TENANCY_PRO_TEST_MYSQL_URL" || { echo "TENANCY_PRO_TEST_MYSQL_URL is unset: the suites would skip"; exit 1; }
-      # backup_live needs mysql/mysqldump client binaries and is not part of this job.
+      # Not run here: backup_live and ops_backup's live test need the mysql/mysqldump client tools.
       - run: cargo test --features mysql --test mysql_integration -- --ignored --test-threads=1
       - run: cargo test --features mysql --test tenant_user -- --ignored --test-threads=1
       - run: cargo test --features mysql --test central_migrations_live -- --ignored --test-threads=1
+      - run: cargo test --features mysql --test concurrency -- --ignored --test-threads=1
+      # docs/AGENT-SETUP.md from an empty server to a dropped tenant, with the documented wiring.
+      - run: cargo test --features mysql --test agent_setup_wiring -- --ignored --test-threads=1
+      # The one live test that sits in the library: `drop_tenant` refuses a row on another server.
+      - run: cargo test --features mysql --lib drop_tenant_refuses_a_row_stored_on_another_server -- --ignored
       - run: cargo test --features mysql --test isolation -- --test-threads=1
 
   framework-version:

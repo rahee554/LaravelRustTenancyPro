@@ -27,6 +27,7 @@ fn tenant(id: &str, host: &str) -> (TenantId, TenantDatabase) {
         name: DatabaseName::new(format!("tenant_{id}")).unwrap(),
         username: "app".to_owned(),
         password: Secret::new(PASSWORD),
+        engine: None,
     };
     (TenantId::new(id).unwrap(), db)
 }

@@ -14,6 +14,7 @@ pub(crate) fn tenant(id: &str) -> Tenant {
             name: DatabaseName::new(format!("tenant_{}", id.replace('-', "_"))).unwrap(),
             username: "app".into(),
             password: Secret::new("pool-test-password"),
+            engine: None,
         },
     }
 }

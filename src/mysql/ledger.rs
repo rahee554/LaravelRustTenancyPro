@@ -59,6 +59,17 @@ impl SeedLedger for MysqlSeedLedger {
             .map_err(|e| fail("recording the seed ledger failed", e))
         })
     }
+
+    fn records<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+    ) -> BoxFuture<'a, BackendResult<Option<Vec<crate::module_rules::SeedRecord>>>> {
+        Box::pin(async move {
+            crate::module_store::ledger::records(&self.settings.central_connection, tenant)
+                .await
+                .map(Some)
+        })
+    }
 }
 
 impl MysqlBackend {

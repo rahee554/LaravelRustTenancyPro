@@ -27,6 +27,7 @@ pub trait MailQueue {
 
 /// Why tenant mail was not queued, or not sent by the worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum QueuedMailError {
     /// The mail was refused (no settings, a status that is not `Active`, an invalid message, a
     /// tenant mismatch) or its delivery failed.
@@ -72,7 +73,7 @@ pub fn dispatch_mail<Q: MailQueue + ?Sized>(
 /// Refused, with nothing sent, when `queue` is not the stamped tenant's queue, when `loader`
 /// does not return that tenant or returns it not `Active`, or when [`TenantMailers`] refuses it
 /// (no settings, a recorded status that is not `Active`). Pass the same trusted registry loader
-/// the request path uses (see [`restore_tenant`]).
+/// the request path uses (see `queue::restore_tenant`).
 pub async fn work_mail<F, Fut, E, S>(
     queue: &str,
     mail: &QueuedMail,

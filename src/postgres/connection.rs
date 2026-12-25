@@ -72,6 +72,7 @@ impl PostgresConnectionSettings {
 
 /// A tenant's PostgreSQL settings cannot be used. Messages are fixed and carry no tenant data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PgConfigError {
     /// The host is not a valid `host[:port]`.
     Host,

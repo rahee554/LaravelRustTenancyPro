@@ -8,13 +8,13 @@ Reading order for an agent:
 3. [MIGRATE-EXISTING-APP.md](MIGRATE-EXISTING-APP.md): only when converting an app that already has data.
 4. The index for all docs: [../llms.txt](../llms.txt).
 
-Status of this page: checked against `src/` and the framework source (`laravel-rust` 0.4.0) on 2026-12-20. The crate was not compiled in that session.
+Status of this page: targets `laravel-rust` 0.5.0. The framework 0.5.0 changes (job dispatch returns `Option<JobId>`, automatic retry of writes after a lost connection, IPv6 `/64` rate limits, `APP_LOCALE`) are documented here and in `docs/INSTALLATION.md`. The 0.4.0 source check was done on 2026-12-20; the 0.5.0 build and test results are not recorded in this page.
 
 ## Rules to follow first
 
-1. **Verify every framework API against the source.** The framework is `laravel-rust` 0.4.0. Find it in the cargo registry (`~/.cargo/registry/src/index.crates.io-*/laravel-rust-*-0.4.0`) and cite `file:line`. Never guess a method name.
+1. **Verify every framework API against the source.** The framework is `laravel-rust` 0.5.0 (the crate targets it). Find it in the cargo registry (`~/.cargo/registry/src/index.crates.io-*/laravel-rust-*-0.5.0`) and cite `file:line`. Never guess a method name.
 2. **Never route tenant work to the central database.** A request, job or command with no tenant must be refused, not run centrally.
-3. **Never print credentials.** Tenant passwords are `Secret`. Do not log, `Debug`-print or serialize them. Do not put a password in argv: `tenant:create` reads it from `--password-file` (needs `--username`; with neither, the crate generates a limited per-tenant DB user).
+3. **Never print credentials.** Tenant passwords are `Secret`. Do not log, `Debug`-print or serialize them. Do not put a password in argv: `tenant:create` reads it from `--password-file` (with `--username`, the user must already exist: the command stores its login and does not create it. With neither flag, the crate makes no user unless `DbUserSettings` is enabled).
 4. **Do not claim a result you did not see.** Run the commands and quote the real output. Mark anything that did not run as not verified.
 5. **Do not push, publish or merge** without the owner's explicit authorization.
 6. **Keep files small.** Split a source file before it passes about 300 lines.
@@ -26,8 +26,8 @@ Status of this page: checked against `src/` and the framework source (`laravel-r
 2. Add the framework and the crate, with the MySQL features:
    ```toml
    [dependencies]
-   laravel-rust = { version = "0.4.0", default-features = false, features = ["database-mysql"] }
-   laravel-rust-tenancy-pro = { path = "<CRATE_PATH>", features = ["mysql"] }
+   laravel-rust = { version = "0.5.0", default-features = false, features = ["database-mysql"] }
+   laravel-rust-tenancy-pro = { version = "0.1.0-beta.1", features = ["mysql"] }
    ```
 3. Register the provider in `with_providers`:
    ```rust
@@ -61,7 +61,7 @@ For an app, `cargo run -- tenancy:check` exits 0 when the wiring is complete (AG
 | `TenantConnection::from_config(&TenancyConfig)` | root | the per-tenant connection layer (shares one `PoolBudget`) |
 | `TenancyConfig`, `TenancyConfig::from_env(&Env)` | `config` | the typed `TENANCY_PRO_*` settings |
 | `InitializeTenancy::new(resolver, backend, loader, header)` | `middleware` | the resolver step |
-| `resolver::build(ResolverKind, header)`, `ResolverKind` | `resolver` (`build` also at root) | choose the tenant resolver in code |
+| `resolver::build(ResolverKind, header)`, `resolver::build_with(kind, header, proxies, &ResolverOptions)`, `ResolverKind` | `resolver` (`build` and `build_with` also at root) | choose the tenant resolver in code |
 | `TenantId`, `TenantStatus`, `Tenant` | root | tenant identity and state (`Active` is the only servable status) |
 | `Domain`, `CentralDomains` | root | normalized hosts and the central host set |
 | `TenantRegistry` | `registry` | bounded, cached tenant lookup. Used by the request-path middleware (`src/middleware/resolution.rs`) |
@@ -75,6 +75,7 @@ For an app, `cargo run -- tenancy:check` exits 0 when the wiring is complete (AG
 | `TenantScope`, `CentralScope` | `scope` | proof of one resolved tenant. `CentralScope` has no public constructor |
 | `TenantCache`, `RepositoryBackend` | `cache` | tenant-namespaced cache keys |
 | `TenantJob`, `TenantJobRuntime`, `TenantLoader` | `queue` | tenant jobs on the worker |
+| `spawn`, `stream`, `hold`, `within_tenant`, `current_tenant`, `marked_tenant`, `NoTenant` | `tenancy` | keep or enter the tenant in tasks, streamed bodies, commands and `failed` hooks (laravel feature) |
 | `TenantDisk`, `tenant_disk` | `storage` | per-tenant file storage |
 | `TenantMailers`, `tenant_mailer_config` | `mail` | tenant mail helpers (not wired by the provider) |
 | `DatabaseMode`, `DatabasePlacement`, `DatabaseModePolicy`, `DefaultConnection` | root | dedicated or default placement types |
@@ -93,25 +94,25 @@ Confirm any name in `src/lib.rs` before you use it. If a name is not there, it d
 - **Seed a tenant:** `tenant:seed --domain=<host> --module=<key>`. Runs once per tenant (ledger).
 - **Check a tenant:** `tenancy:check [--domain=<host>]`. Read only.
 - **List, show, drop:** `tenant:list`, `tenant:show <id>`, `tenant:drop <id> --confirm=<id>` (the tenant must not be active).
-- **Schedule a drop:** `tenant:schedule-drop <id> [--confirm=<id>] [--days=N] [--cancel]`, then `tenant:purge-due [--execute] [--no-backup]`.
-- **Back up and restore:** `tenant:backup <id>` and `tenant:restore <id> <file> --confirm=<id> [--force] [--allow-routines] [--live] [--no-backup]`. Needs `TENANCY_PRO_BACKUP_DIR`; restore also needs a registered `TenantAdmin`, refuses an active tenant without `--live` (suspend, wait for `TENANCY_PRO_CACHE_TTL`, then restore) and writes a pre-restore backup first (`--no-backup` is refused with `--live`). Routines, triggers and events are off by default: backup dumps them only with `TENANCY_PRO_BACKUP_ROUTINES=true`, restore accepts them only with `--allow-routines`.
+- **Schedule a drop:** `tenant:schedule-drop <id> --confirm=<id> [--days=N]` (`--confirm` is required, except with `--cancel`), then `tenant:purge-due [--execute] [--no-backup]`. `--execute` needs no `--confirm`. It skips an active tenant (and cancels its schedule) and the central database.
+- **Back up and restore:** `tenant:backup <id>` and `tenant:restore <id> <file> --confirm=<id> [--force] [--allow-routines] [--live] [--no-backup]`. MySQL and MariaDB; SQLite: tested on real files (13 tests). PostgreSQL: in progress, not tested yet. They need a registered `TenantEngine` (`with_http` registers it; else `app.instance(TenantEngine::MySql)`), or a `BackupEngine`; there is no default. For PostgreSQL register `BackupEngine::Postgres(PgBackup)`; after a PostgreSQL restore that was cut off use `tenant:restore <id> --put-back --confirm=<id>`. Files go to `storage/tenants/<id>/backups/`, or to `TENANCY_PRO_BACKUP_DIR` when set. From code: `backups::backup`, `backups::restore`. Restore also needs a registered `TenantAdmin`, refuses an active tenant without `--live` (suspend, wait for `TENANCY_PRO_CACHE_TTL`, then restore) and writes a pre-restore backup first (`--no-backup` is refused with `--live`). Routines, triggers and events are off by default: a MySQL backup has them only with `TENANCY_PRO_BACKUP_ROUTINES=true`, restore accepts them only with `--allow-routines`. Either tool is killed after `TENANCY_PRO_BACKUP_TIMEOUT` seconds (default 1800).
 - **Convert an existing app:** [MIGRATE-EXISTING-APP.md](MIGRATE-EXISTING-APP.md). Dedicated copy is the only supported path.
 
 ## Variables read by code
 
-`TENANCY_PRO_RESOLVER` (read into `TenancyConfig`, validated at boot; the application passes `resolver_kind()` to `resolver::build`), `TENANCY_PRO_ENABLED` (false makes the tenancy middleware answer 404, `src/middleware/resolution.rs:200,237`), `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` (refused in strict mode, `src/config.rs:89`; when true, `fails_closed` is false and the fail-closed default connection is not installed, `src/database/fail_closed.rs:35-37`), `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL`, `TENANCY_PRO_CACHE_MAX_ENTRIES` (the request-path registry cache, `src/config.rs:75-82`, `src/middleware/resolution.rs:186`), `TENANCY_PRO_STRICT_MODE`, `TENANCY_PRO_POOL_*`, `TENANCY_PRO_MAX_ACTIVE_POOLS`, `TENANCY_PRO_BACKUP_DIR`, `TENANCY_PRO_MYSQLDUMP`, `TENANCY_PRO_MYSQL`, `TENANCY_PRO_BACKUP_ROUTINES`.
+`TENANCY_PRO_RESOLVER` (read into `TenancyConfig`, validated at boot; the application passes `resolver_kind()` to `resolver::build`), `TENANCY_PRO_ENABLED` (false makes every route in the `web` and `api` groups answer 404, central ones included; routes registered with `Routing::routes` still answer, `src/provider.rs:139-151`), `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` (refused in strict mode, `src/config.rs:89`; when true, `fails_closed` is false and the fail-closed default connection is not installed, `src/database/fail_closed.rs:35-37`), `TENANCY_PRO_CACHE_TTL`, `TENANCY_PRO_NEGATIVE_CACHE_TTL`, `TENANCY_PRO_CACHE_MAX_ENTRIES` (the request-path registry cache, `src/config.rs:75-82`, `src/middleware/resolution.rs:186`), `TENANCY_PRO_STRICT_MODE`, `TENANCY_PRO_POOL_*`, `TENANCY_PRO_MAX_ACTIVE_POOLS`, `TENANCY_PRO_BACKUP_DIR`, `TENANCY_PRO_MYSQLDUMP`, `TENANCY_PRO_MYSQL`, `TENANCY_PRO_PG_DUMP`, `TENANCY_PRO_PG_RESTORE`, `TENANCY_PRO_BACKUP_ROUTINES`, `TENANCY_PRO_BACKUP_TIMEOUT`.
 
 ## What is not built yet
 
 Read [ROADMAP.md](ROADMAP.md) before you promise a feature. In particular:
 
-- **Default (shared-database) mode is not served.** The types exist (`src/database_mode.rs`). The MySQL loader refuses default-mode tenants (`src/mysql/loader.rs`). ADR-0006 lists the open work.
-- **Partly verified:** `tenant:activate`, `tenant:suspend` and `tenant:module:enable`/`disable` exist and are unit tested. They have not been run against a MySQL server.
+- **Shared-database (`default`) mode is PostgreSQL only and off by default** (`src/shared_database.rs`, ADR-0014). HTTP requests and `SharedDatabase::run` work with it. The `TenantJob` middleware and the `tenant:*` commands that open a tenant database refuse such a tenant. The live test was not run yet.
+- **MySQL 8:** `tenant:activate`, `tenant:suspend`, `tenant:module:enable`/`disable` and `tenant:seed` are unit tested and ran live on MariaDB 10.4 (2026-12-24) and MySQL 8.4.13 (2026-12-25), in `tests/agent_setup_wiring/live.rs`.
 - **Logs** are tagged with the tenant id and secrets are redacted, but they are not split per tenant. Do not describe logs as isolated.
 - **Tenant mail:** helpers and settings exist. The provider does not wire them, and the framework has no per-tenant mailer (ISO-MAIL-001 is blocked, ADR-0007).
 - **Queue worker wiring** of `TenantJobRuntime` into the framework worker is app work and was not verified.
-- **Not present:** `within_tenant`, `tenancy:cache-prune`, a `tenant` cache store.
-- **Live MySQL runs** are limited: [CHANGELOG.md](../CHANGELOG.md), Verification status, lists what ran (MariaDB, 2026-12-21). Those tests are `#[ignore]`d and need a server.
+- **Not present:** `tenancy:cache-prune`, a `tenant` cache store.
+- **Live runs** are listed in [TEST-COVERAGE.md](TEST-COVERAGE.md): MySQL 8.4.13 and MariaDB 10.4 (2026-12-25 and 2026-12-24), PostgreSQL 16 (2026-12-21). Those tests are `#[ignore]`d and need a server.
 
 ## Where to look
 

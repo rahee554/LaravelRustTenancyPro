@@ -63,7 +63,7 @@ fn each_tenant_gets_its_own_local_root() {
     let b = settings
         .local_root(&crate::scope::scope_for_tests("b"))
         .unwrap();
-    assert_eq!(a, PathBuf::from("storage/tenants").join("a"));
+    assert_eq!(a, PathBuf::from("storage/tenants/a/files"));
     assert_ne!(a, b);
     assert!(!a.starts_with(&b) && !b.starts_with(&a));
 }

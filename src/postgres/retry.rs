@@ -1,7 +1,7 @@
 // Adapted from laravel-rust-tenancy, src/database/postgres.rs (`DROP_BACKOFF`, `retry_while`,
 // `in_use`). MIT License, Copyright (c) 2026 Jonathan MacGregor; see
 // references/laravel-rust-tenancy/LICENSE. Changed: the wait is injected, so tests need no
-// runtime, and the server error is read through the framework 0.4.0 `DatabaseError`.
+// runtime, and the server error is read through the framework 0.5.0 `DatabaseError`.
 
 //! Retrying a forced drop while another session holds the database.
 
@@ -48,13 +48,22 @@ where
 
 /// Whether `error` is PostgreSQL refusing a drop because another session is connected. The
 /// framework wraps a server error as a `DatabaseError` with the query as context
-/// (`laravel-rust-database-0.4.0/src/db/diagnostics.rs:54-65`), and `downcast_ref` looks through
-/// that context (`laravel-rust-core-0.4.0/src/error.rs:301-310`).
+/// (`laravel-rust-database-0.5.0/src/db/diagnostics.rs:54-65`), and `downcast_ref` looks through
+/// that context (`laravel-rust-core-0.5.0/src/error.rs:301-310`).
 pub(crate) fn is_in_use(error: &laravel::Error) -> bool {
     error
         .downcast_ref::<DatabaseError>()
         .and_then(DatabaseError::as_server_error)
         .is_some_and(|server| in_use(server.code.as_deref(), &server.message))
+}
+
+/// The SQLSTATE when the server itself refused a statement. `None` means the failure was elsewhere,
+/// such as a lost connection, so whether the statement took effect is unknown.
+pub(crate) fn server_code(error: &laravel::Error) -> Option<&str> {
+    error
+        .downcast_ref::<DatabaseError>()
+        .and_then(DatabaseError::as_server_error)
+        .and_then(|server| server.code.as_deref())
 }
 
 /// [`is_in_use`]'s verdict on a server error's SQLSTATE and message: `55006` (object in use), or

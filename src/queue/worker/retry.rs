@@ -1,7 +1,7 @@
 //! When a tenant job that could not start is tried again: the in-process wait for a full pool
 //! budget, and the jittered delay of a release.
 //!
-//! The framework counts a release as an attempt (`laravel-rust-queue-0.4.0/src/queue/attempt.rs:118-121`)
+//! The framework counts a release as an attempt (`laravel-rust-queue-0.5.0/src/queue/attempt.rs:118-121`)
 //! and fails a job whose next reservation is past its `tries` before it runs (`worker.rs:439-450`,
 //! default `tries` 1 at `worker.rs:22`). A middleware cannot read the job's `tries`
 //! (`job.rs:378` is crate-private), so the wait comes first, and each release is logged.

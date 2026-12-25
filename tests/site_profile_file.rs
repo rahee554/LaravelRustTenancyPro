@@ -33,6 +33,7 @@ fn scope(id: &str) -> TenantScope {
             name: DatabaseName::new("t").unwrap(),
             username: "u".into(),
             password: Secret::new("p"),
+            engine: None,
         },
     };
     let context = block_on(run_in_tenant(
@@ -50,7 +51,7 @@ fn read(name: &str, bytes: &[u8]) -> Option<laravel_rust_tenancy_pro::site::Site
     let base: PathBuf =
         std::env::temp_dir().join(format!("af-mt-profile-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
-    let file = base.join("acme").join(PROFILE_FILE);
+    let file = base.join("acme/files").join(PROFILE_FILE);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, bytes).unwrap();
     FileSiteSource::new(StorageSettings::Local { base }).profile(&scope("acme"))

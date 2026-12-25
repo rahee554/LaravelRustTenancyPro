@@ -2,8 +2,8 @@
 
 use laravel::config::database::{ConnectionConfig, SqliteOptions};
 use laravel::db;
-use laravel_rust_tenancy_pro::DatabaseName;
 use laravel_rust_tenancy_pro::sqlite::{SqliteDirectory, TenantFile};
+use laravel_rust_tenancy_pro::{DatabaseName, TenantId};
 
 use crate::migrations::{self, TENANT};
 use crate::registry::central;
@@ -27,7 +27,9 @@ pub async fn create_tenant(dir: &SqliteDirectory, id: &str, domain: &str, compan
     // A provisioning-only connection to the tenant's file. Requests use the `tenant:<id>`
     // connection that `TenantConnection` registers itself.
     let name = DatabaseName::new(id.clone()).map_err(|e| fail(&e))?;
-    let file = TenantFile::new(dir, &name).map_err(|e| fail(&e))?;
+    let tenant = TenantId::new(id.clone()).map_err(|e| fail(&e))?;
+    dir.create_folder(&tenant).map_err(|e| fail(&e))?;
+    let file = TenantFile::for_tenant(dir, &tenant, &name).map_err(|e| fail(&e))?;
     let options = SqliteOptions::new().filename(file.path()).create_if_missing(true);
     let connection_name = format!("provision:{id}");
     db::manager().add_connection(connection_name.clone(), ConnectionConfig::sqlite(options));

@@ -19,7 +19,7 @@ impl Scratch {
     }
 
     fn engine(&self) -> TenantEngine {
-        TenantEngine::sqlite(SqliteDirectory::new(&self.0).expect("scratch dir"))
+        TenantEngine::sqlite(SqliteDirectory::flat(&self.0).expect("scratch dir"))
     }
 
     fn touch(&self, database: &str) {

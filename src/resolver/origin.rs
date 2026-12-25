@@ -48,6 +48,10 @@ impl TenantResolver for OriginResolver {
         let domain = parse_origin(value).ok_or(ResolveError::BadOrigin)?;
         Ok(Some(TenantKey::Domain(domain)))
     }
+
+    fn vary_header(&self) -> Option<&'static str> {
+        Some("Origin")
+    }
 }
 
 /// The domain of a serialised origin such as `https://acme.example.com:8443`, or `None`.

@@ -49,10 +49,10 @@ async fn central_migrations_run_once_and_a_second_run_is_a_no_op() {
     };
     let first = migrator.migrate(|_| {}).await.unwrap();
     assert_eq!(
-        first, 5,
-        "tenants, domains, seed ledger, modules and deletions"
+        first, 10,
+        "one migration per file in src/database/migrations"
     );
-    for table in ["tenants", "domains", "tenant_deletions"] {
+    for table in ["tenants", "domains", "tenant_deletions", "tenant_rollouts"] {
         let count = central
             .query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?")
             .bind(SCRATCH)

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use laravel::Application;
-use laravel::context::add_hidden;
+use laravel::context::{add_hidden, get_hidden};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::time::ExactDuration;
 
@@ -12,7 +12,7 @@ use crate::mail::{MailTransport, Resolved, Sender, TenantMailSettings};
 use crate::middleware::{ConnectionSettings, test_support::serial};
 use crate::pool::tests::tenant;
 use crate::pool::{PoolBudget, PoolLimits};
-use crate::queue::{JobPolicy, TenantLoader};
+use crate::queue::{JobPolicy, TENANT_MARKER, TenantLoader};
 use crate::scope::scope_for_tests as sc;
 use crate::secret::Secret;
 use crate::tenant::{Tenant, TenantId, TenantStatus};
@@ -89,7 +89,10 @@ fn create() -> Application {
         .with_policy(JobPolicy::default());
     let service = TenantMailService::new(mailers(), Collect(SENT.clone()));
     Application::configure()
-        .with_envs([("APP_KEY", Encrypter::generate_key(Cipher::Aes256Cbc))])
+        .with_envs([
+            ("APP_KEY", Encrypter::generate_key(Cipher::Aes256Cbc)),
+            ("QUEUE_CONNECTION", "sync".to_owned()),
+        ])
         .with_services(move |app| {
             app.instance(runtime);
             app.instance(service);
@@ -101,19 +104,13 @@ fn sent() -> Vec<(String, String, String)> {
     SENT.lock().unwrap().clone()
 }
 
-/// Runs `queue_tenant_mail` for `scope_id` on the `sync` connection, as a request would.
-async fn send(
-    app: &Application,
-    scope_id: &'static str,
-    marker: Option<&'static str>,
-) -> Result<(), String> {
+/// Runs a mail job on the `sync` connection. `shown` is the tenant in the open part of the payload,
+/// `sealed` the one inside the seal.
+async fn send(app: &Application, shown: &'static str, sealed: &'static str) -> Result<(), String> {
     app.scope(async move || {
-        if let Some(marker) = marker {
-            add_hidden(TENANT_MARKER, marker);
-        }
         let job = TenantMailJob {
-            tenant: scope_id.to_owned(),
-            sealed: laravel::crypt::encrypt((&msg().to, &msg().subject, &msg().text)).unwrap(),
+            tenant: shown.to_owned(),
+            sealed: seal(sealed, &msg()).unwrap(),
         };
         laravel::queue::dispatch_sync(job)
             .await
@@ -144,13 +141,53 @@ async fn queued_mail_goes_to_the_tenant_queue_sealed_and_stamped(app: Applicatio
     });
 }
 
+/// Tasks spawned from one context share its hidden values, so a tenant written there by one of them
+/// is seen, and could be left behind, by the others.
 #[allow(clippy::await_holding_lock)]
 #[laravel::test(app = create)]
-async fn worker_sends_with_the_marker_tenants_sender(app: Application) {
+async fn mail_queued_at_the_same_time_goes_out_as_its_own_tenant_and_leaves_no_marker(
+    app: Application,
+) {
     let _serial = serial();
     SENT.lock().unwrap().clear();
-    send(&app, "a", Some("a")).await.unwrap();
-    send(&app, "b", Some("b")).await.unwrap();
+    app.scope(async || {
+        for caller in [None, Some("b")] {
+            if let Some(caller) = caller {
+                add_hidden(TENANT_MARKER, caller);
+            }
+            let tasks: Vec<_> = ["a", "b"]
+                .into_iter()
+                .cycle()
+                .take(20)
+                .map(|id| {
+                    laravel::task::spawn(async move {
+                        queue_tenant_mail(&sc(id), &mailers(), msg()).await
+                    })
+                })
+                .collect();
+            for task in tasks {
+                task.await.unwrap().unwrap();
+            }
+            assert_eq!(get_hidden::<String>(TENANT_MARKER).as_deref(), caller);
+        }
+    })
+    .await;
+    // `sync` ran every job at once: each tenant's mail left with that tenant's sender.
+    let got = sent();
+    for id in ["a", "b"] {
+        let own = got.iter().filter(|mail| mail.0 == id);
+        assert_eq!(own.clone().count(), 20, "{id}");
+        assert!(own.clone().all(|mail| mail.1 == format!("{id}@{id}.test")));
+    }
+}
+
+#[allow(clippy::await_holding_lock)]
+#[laravel::test(app = create)]
+async fn worker_sends_with_the_sealed_tenants_sender(app: Application) {
+    let _serial = serial();
+    SENT.lock().unwrap().clear();
+    send(&app, "a", "a").await.unwrap();
+    send(&app, "b", "b").await.unwrap();
     let got = sent();
     assert_eq!(got.len(), 2);
     assert_eq!(got[0], ("a".into(), "a@a.test".into(), "Hi".into()));
@@ -163,15 +200,15 @@ async fn worker_refuses_missing_foreign_unknown_or_suspended_tenants(app: Applic
     let _serial = serial();
     SENT.lock().unwrap().clear();
     let cases = [
-        ("a", None, "no tenant"),
-        ("a", Some("b"), "another tenant"),
-        ("ghost", Some("ghost"), "unknown tenant"),
-        ("sus", Some("sus"), "not active"),
-        ("a", Some("A/../b"), "invalid"),
+        ("a", "", "no tenant"),
+        ("a", "b", "another tenant"),
+        ("ghost", "ghost", "unknown tenant"),
+        ("sus", "sus", "not active"),
+        ("a", "A/../b", "invalid"),
     ];
-    for (tenant, marker, reason) in cases {
-        let err = send(&app, tenant, marker).await.unwrap_err();
-        assert!(err.contains(reason), "{tenant} {marker:?}: {err}");
+    for (shown, sealed, reason) in cases {
+        let err = send(&app, shown, sealed).await.unwrap_err();
+        assert!(err.contains(reason), "{shown} {sealed}: {err}");
     }
     assert!(sent().is_empty(), "no refused mail was sent");
 }
@@ -183,7 +220,6 @@ async fn a_tampered_payload_is_refused(app: Application) {
     SENT.lock().unwrap().clear();
     let err = app
         .scope(async || {
-            add_hidden(TENANT_MARKER, "a");
             let job = TenantMailJob {
                 tenant: "a".into(),
                 sealed: "not-sealed".into(),

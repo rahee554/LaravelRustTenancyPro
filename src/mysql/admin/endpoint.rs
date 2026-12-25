@@ -5,9 +5,9 @@
 //! `information_schema` check) runs on `admin_connection`. The tenant's own pool and its
 //! migrations use the tenant's stored host and port. If the two differ, the statement lands on the
 //! wrong server: `tenant:create --host=B` would create the database on A and migrate B, and
-//! `tenant:drop` would drop a same-named database on A. Until the admin steps can open a privileged
-//! connection to the tenant's own server, a tenant whose server is not the admin connection's is
-//! refused, at create and at drop.
+//! `tenant:drop` would drop a same-named database on A. So a tenant whose server is neither the
+//! admin connection's nor a trusted server of the registry (`super::target`) is refused, at create
+//! and at drop.
 //!
 //! Hosts are compared as written (case-insensitive), so `localhost` and `127.0.0.1` count as two
 //! servers: a false refusal is safe, a false match is not. An admin connection whose server cannot

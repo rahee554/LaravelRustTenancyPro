@@ -36,6 +36,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use moka::future::Cache;
 
 use crate::domain::Domain;
+use crate::middleware::TenantContext;
+use crate::pool::ReadTime;
 use crate::tenant::{Tenant, TenantId};
 
 mod types;
@@ -51,7 +53,7 @@ enum Miss<E> {
     /// The load ran while the invalidation epoch changed. `tenant` is what it loaded (`None`:
     /// unknown host), `loaded_at` the epoch read just before the loader was called.
     Stale {
-        tenant: Option<Arc<Tenant>>,
+        tenant: Option<TenantContext>,
         loaded_at: u64,
     },
 }
@@ -59,7 +61,8 @@ enum Miss<E> {
 /// Cached host to tenant lookup. Cheap to clone (shares the caches).
 #[derive(Clone)]
 pub struct TenantRegistry {
-    positive: Cache<Domain, Arc<Tenant>>,
+    /// Each tenant with the time it was read, which the pool budget needs.
+    positive: Cache<Domain, TenantContext>,
     negative: Cache<Domain, ()>,
     /// Invalidation epoch: bumped by every `invalidate_tenant` and `forget_host`, before they
     /// touch the caches. See `lookup`.
@@ -82,11 +85,12 @@ impl Default for TenantRegistry {
 }
 
 /// The status check applied to every tenant a lookup returns, cached or not.
-fn servable<E>(tenant: Arc<Tenant>) -> Result<Arc<Tenant>, RegistryError<E>> {
-    if tenant.status.is_servable() {
-        Ok(tenant)
+fn servable<E>(context: TenantContext) -> Result<TenantContext, RegistryError<E>> {
+    let status = context.tenant().status;
+    if status.is_servable() {
+        Ok(context)
     } else {
-        Err(RegistryError::NotServable(tenant.status))
+        Err(RegistryError::NotServable(status))
     }
 }
 
@@ -123,6 +127,21 @@ impl TenantRegistry {
         host: &str,
         loader: F,
     ) -> Result<Arc<Tenant>, RegistryError<E>>
+    where
+        F: FnOnce(Domain) -> Fut,
+        Fut: Future<Output = Result<Option<Tenant>, E>>,
+        E: Send + Sync + 'static,
+    {
+        let context = self.lookup_context(host, loader).await?;
+        Ok(context.into_tenant())
+    }
+
+    /// [`lookup`](Self::lookup), with the time the record was read.
+    pub(crate) async fn lookup_context<F, Fut, E>(
+        &self,
+        host: &str,
+        loader: F,
+    ) -> Result<TenantContext, RegistryError<E>>
     where
         F: FnOnce(Domain) -> Fut,
         Fut: Future<Output = Result<Option<Tenant>, E>>,
@@ -177,7 +196,7 @@ impl TenantRegistry {
                 }
                 Miss::Stale { tenant, .. } => {
                     return match tenant {
-                        Some(tenant) => servable(Arc::clone(tenant)),
+                        Some(tenant) => servable(tenant.clone()),
                         None => Err(RegistryError::NotFound),
                     };
                 }
@@ -191,7 +210,7 @@ impl TenantRegistry {
         &self,
         domain: &Domain,
         slot: &mut Option<F>,
-    ) -> Result<Arc<Tenant>, Miss<E>>
+    ) -> Result<TenantContext, Miss<E>>
     where
         F: FnOnce(Domain) -> Fut,
         Fut: Future<Output = Result<Option<Tenant>, E>>,
@@ -208,9 +227,10 @@ impl TenantRegistry {
             return Err(Miss::NotFound);
         };
         let loaded_at = self.epoch.load(Ordering::SeqCst);
-        match loader(domain.clone()).await {
+        let (loaded, read) = ReadTime::of(|| loader(domain.clone())).await;
+        match loaded {
             Ok(Some(tenant)) => {
-                let tenant = Arc::new(tenant);
+                let tenant = TenantContext::new(Arc::new(tenant)).read_at(read);
                 if self.epoch.load(Ordering::SeqCst) == loaded_at {
                     Ok(tenant)
                 } else {
@@ -248,7 +268,21 @@ impl TenantRegistry {
         self.epoch.fetch_add(1, Ordering::SeqCst);
         let id = tenant.clone();
         // Cannot fail: the cache is built with `support_invalidation_closures`.
-        let _ = self.positive.invalidate_entries_if(move |_, t| t.id == id);
+        let _ = self
+            .positive
+            .invalidate_entries_if(move |_, t| t.tenant().id == id);
+    }
+
+    /// Drops `context`'s record and every one of its tenant that began to be read no later. A record
+    /// read since then stays, and so does one that is being loaded now: if it is old as well, its own
+    /// refusal drops it.
+    #[cfg(feature = "laravel")]
+    pub(crate) fn forget_read(&self, context: &TenantContext) {
+        let (id, read) = (context.tenant().id.clone(), context.read());
+        // Cannot fail: the cache is built with `support_invalidation_closures`.
+        let _ = self
+            .positive
+            .invalidate_entries_if(move |_, t| t.tenant().id == id && read.later(t.read()) == read);
     }
 
     /// Drops one host from the positive and the negative cache. Use it when a host is added.

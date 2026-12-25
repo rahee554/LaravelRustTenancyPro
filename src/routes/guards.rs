@@ -1,7 +1,7 @@
 //! Route-scope guards (feature `laravel`).
 //!
-//! Framework facts (laravel-rust-http 0.3.0): `Request::host()` is the request host without its
-//! port (`src/http/request.rs:487`); `Request::extension` reads request extensions (`:735`).
+//! Framework facts (laravel-rust-http 0.5.0): `Request::host()` is the request host without its
+//! port (`src/http/request.rs:554`); `Request::extension` reads request extensions (`:845`).
 //! Middleware listed first on a group runs first.
 //!
 //! The two guards answer 404 differently on purpose. `TenantHostGuard` refuses a tenant route, so

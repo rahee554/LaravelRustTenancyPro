@@ -41,6 +41,7 @@ fn tenant(id: &str, status: TenantStatus) -> Tenant {
             name: DatabaseName::new("tenant_db").unwrap(),
             username: "app".into(),
             password: Secret::new("pw"),
+            engine: None,
         },
     }
 }
@@ -123,6 +124,37 @@ fn warm_host_costs_one_loader_call() {
         assert_eq!(lookup(&reg, &db, host).unwrap().id.as_str(), "a");
     }
     assert_eq!(db.calls(), 1);
+}
+
+/// Dropping a refused record keeps what was read after it, and every other tenant.
+#[cfg(feature = "laravel")]
+#[test]
+fn forget_read_drops_only_records_of_the_tenant_read_no_later() {
+    let hosts = ["a1.test", "a2.test", "a3.test", "b.test"];
+    let mut db = FakeDb::with(&[
+        (hosts[0], "a"),
+        (hosts[1], "a"),
+        (hosts[2], "a"),
+        (hosts[3], "b"),
+    ]);
+    db.fast = true;
+    let reg = TenantRegistry::new(config(100, long(), long()));
+    let find = |host: &str| {
+        block_on(reg.lookup_context(host, |d| {
+            let db = db.clone();
+            async move { db.load(d).await }
+        }))
+        .unwrap()
+    };
+    // Read in this order: b, a1, a2, a3.
+    find(hosts[3]);
+    let contexts = [hosts[0], hosts[1], hosts[2]].map(find);
+    assert_eq!(db.calls(), 4);
+    reg.forget_read(&contexts[1]);
+    for (host, calls) in [(hosts[3], 4), (hosts[2], 4), (hosts[0], 5), (hosts[1], 6)] {
+        find(host);
+        assert_eq!(db.calls(), calls, "{host}");
+    }
 }
 
 #[test]

@@ -19,7 +19,7 @@ pub trait ConnectionRegistrar {
 }
 
 /// The framework's registry. `add_connection` and `remove_connection` only swap an entry in a map
-/// under a short mutex and open nothing (`laravel-rust-database-0.4.0/src/db.rs:293`, `:460`).
+/// under a short mutex and open nothing (`laravel-rust-database-0.5.0/src/db.rs:293`, `:460`).
 impl ConnectionRegistrar for DatabaseManager {
     fn add(&self, name: &str, config: ConnectionConfig) {
         self.add_connection(name, config);

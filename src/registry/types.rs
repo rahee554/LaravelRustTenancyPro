@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::domain::DomainError;
 use crate::tenant::TenantStatus;
 
-/// Cache sizes and lifetimes for a [`TenantRegistry`].
+/// Cache sizes and lifetimes for a [`TenantRegistry`](super::TenantRegistry).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegistryConfig {
     /// Maximum number of cached tenants (hosts).
@@ -35,6 +35,7 @@ impl Default for RegistryConfig {
 
 /// Why a lookup did not return a tenant. `E` is the loader's own error type.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum RegistryError<E> {
     /// The host is not a valid hostname.
     InvalidHost(DomainError),

@@ -12,23 +12,28 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, DatabaseManager};
 
 use crate::backend::{BackendError, BoxFuture};
-use crate::middleware::{ConnectionSettings, RoutingError, TenantEngine, route};
+use crate::middleware::{
+    ConnectionSettings, RoutingError, TenantContext, TenantEngine, TenantEngines,
+    registered_engines, route,
+};
 use crate::pool::{ConnectionEngine, ConnectionSink, PoolBudget, PoolError, PoolLease};
 use crate::queue::{JobPolicy, JobRefusal, TenantStamp, restore_tenant};
 use crate::scope::TenantScope;
-use crate::tenant::{Tenant, TenantId};
+use crate::tenant::{Tenant, TenantDatabase, TenantId};
 
 /// Loads a tenant by id from the central registry (the `tenants` table). The worker calls it
 /// once per job attempt, so a suspended or deleted tenant is seen at its next job. The loader is
 /// the application's trusted registry: the crate checks the returned id and status, not the data.
 pub trait TenantLoader: Send + Sync + 'static {
     /// The tenant with this id, `Ok(None)` when none exists, or an error when the lookup failed.
+    /// Read the registry on every call: a cached record would count as newer than it is and could
+    /// bring back the login from before a rotation.
     fn load<'a>(&'a self, id: &'a TenantId) -> BoxFuture<'a, Result<Option<Tenant>, BackendError>>;
 }
 
 /// Why a job could not get a tenant connection.
 #[derive(Debug)]
-pub(super) enum Denied {
+pub(crate) enum Denied {
     /// Refused by the stamp, the tenant's status or the queue. Handled per [`JobPolicy`].
     Refused(JobRefusal),
     /// The pool budget is full. The job is released and tried again later.
@@ -43,9 +48,9 @@ pub struct TenantJobRuntime {
     loader: Arc<dyn TenantLoader>,
     pools: PoolBudget,
     settings: ConnectionSettings,
-    /// The engine of every tenant database, when set explicitly; otherwise the container's
-    /// [`TenantEngine`] is used, and a job fails when there is none (no MySQL default).
-    engine: Option<TenantEngine>,
+    /// The engines of the tenant databases, when set explicitly; otherwise the container's are
+    /// used, and a job fails when there are none (no MySQL default).
+    engines: Option<TenantEngines>,
     policy: JobPolicy,
 }
 
@@ -53,7 +58,7 @@ impl fmt::Debug for TenantJobRuntime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TenantJobRuntime")
             .field("pools", &self.pools.stats())
-            .field("engine", &self.engine.as_ref().map(TenantEngine::kind))
+            .field("engines", &self.engines.as_ref().map(TenantEngines::kinds))
             .field("policy", &self.policy)
             .finish_non_exhaustive()
     }
@@ -63,14 +68,16 @@ impl fmt::Debug for TenantJobRuntime {
 const NO_ENGINE: &str = "the tenant database engine is not registered";
 /// Fixed refusal when the job's engine is not the one its tenant's connection belongs to.
 const OTHER_ENGINE: &str = "tenant connection belongs to another database engine";
+/// Fixed refusal when the engine stored with the tenant is not one of the configured engines.
+const NOT_CONFIGURED: &str = "the tenant's database engine is not configured";
 
 impl TenantJobRuntime {
     /// Builds the runtime. Pass a clone of the [`PoolBudget`] the HTTP `TenantConnection` uses, so
     /// jobs and requests share one limit.
     ///
     /// The runtime has no engine of its own until [`with_engine`](Self::with_engine). Without one,
-    /// each job uses the [`TenantEngine`] registered in the container (the provider's
-    /// `with_http` registers the HTTP layer's); with neither, the job fails closed. It never
+    /// each job uses the [`TenantEngines`] or the [`TenantEngine`] registered in the container (the
+    /// provider's `with_http` registers the HTTP layer's); with neither, the job fails closed. It never
     /// assumes MySQL, so a worker process wired for SQLite cannot open a tenant's MySQL host.
     ///
     /// [`PoolBudget`]: crate::pool::PoolBudget
@@ -83,41 +90,62 @@ impl TenantJobRuntime {
             loader,
             pools,
             settings,
-            engine: None,
+            engines: None,
             policy: JobPolicy::default(),
         }
     }
 
-    /// Opens tenant databases on `engine`. Pass the HTTP layer's
-    /// ([`TenantConnection::engine`](crate::TenantConnection::engine)): a job then opens the same
-    /// file or server as a request for its tenant. When the container also holds a
-    /// [`TenantEngine`] that is not the same ([`TenantEngine::same_as`]), every job is refused.
+    /// Opens tenant databases on one [`TenantEngine`], or on the one of several [`TenantEngines`]
+    /// that is stored with the tenant. Pass the HTTP layer's
+    /// ([`TenantConnection::engines`](crate::TenantConnection::engines)): a job then opens the same
+    /// file or server as a request for its tenant. A job whose tenant names an engine that is not
+    /// configured fails. When the container also holds engines, a job is refused unless both pick
+    /// the same one for its tenant ([`TenantEngine::same_as`]).
     /// If the HTTP layer disagrees while sharing a budget, the budget refuses the job
     /// ([`PoolError::EngineMismatch`]) instead of reusing the other engine's connection.
     #[must_use]
-    pub fn with_engine(mut self, engine: TenantEngine) -> Self {
-        self.engine = Some(engine);
+    pub fn with_engine(mut self, engines: impl Into<TenantEngines>) -> Self {
+        self.engines = Some(engines.into());
         self
     }
 
-    /// The engine set with [`with_engine`](Self::with_engine); `None` means the container's.
+    /// The default engine set with [`with_engine`](Self::with_engine); `None` means the container's.
     pub fn engine(&self) -> Option<&TenantEngine> {
-        self.engine.as_ref()
+        self.engines.as_ref().map(TenantEngines::default_engine)
     }
 
-    /// The engine this job opens its tenant database with: the runtime's and the container's must
-    /// agree when both exist; one of them must exist. Must run inside the application.
-    async fn job_engine(&self) -> Result<TenantEngine, Denied> {
-        // `resolve` fails when no `TenantEngine` is registered
-        // (`laravel-rust-core-0.4.0/src/container/mod.rs:229-249`); the container never builds
-        // one from `Default`.
-        let registered = laravel::resolve::<TenantEngine>().await.ok();
-        match (&self.engine, registered) {
-            (Some(own), Some(registered)) if !own.same_as(&registered) => {
-                Err(Denied::Unavailable(OTHER_ENGINE))
+    /// The engines set with [`with_engine`](Self::with_engine); `None` means the container's.
+    pub fn engines(&self) -> Option<&TenantEngines> {
+        self.engines.as_ref()
+    }
+
+    /// The engine this job opens `database` with: the one stored with the tenant, or the default.
+    /// The runtime's engines and the container's must pick the same one when both exist; one of
+    /// them must exist.
+    pub(super) async fn job_engine(
+        &self,
+        database: &TenantDatabase,
+    ) -> Result<TenantEngine, Denied> {
+        let registered = registered_engines()
+            .await
+            .map_err(|_| Denied::Unavailable(OTHER_ENGINE))?;
+        let pick = |engines: &TenantEngines| {
+            engines
+                .resolve(database)
+                .cloned()
+                .map_err(|_| Denied::Unavailable(NOT_CONFIGURED))
+        };
+        match (&self.engines, registered) {
+            (Some(own), Some(registered)) => {
+                let own = pick(own)?;
+                if own.same_as(&pick(&registered)?) {
+                    Ok(own)
+                } else {
+                    Err(Denied::Unavailable(OTHER_ENGINE))
+                }
             }
-            (Some(own), _) => Ok(own.clone()),
-            (None, Some(registered)) => Ok((*registered).clone()),
+            (Some(own), None) => pick(own),
+            (None, Some(registered)) => pick(&registered),
             (None, None) => Err(Denied::Unavailable(NO_ENGINE)),
         }
     }
@@ -149,6 +177,16 @@ impl TenantJobRuntime {
         })
     }
 
+    /// The application's tenant loader.
+    pub(crate) fn loader(&self) -> &dyn TenantLoader {
+        &*self.loader
+    }
+
+    /// How many tenant pools the budget holds at once.
+    pub(crate) fn pool_capacity(&self) -> u32 {
+        self.pools.limits().pool_capacity()
+    }
+
     /// Loads the stamped tenant, checks it may run work and leases its pool. Must run inside the
     /// application (it reads the database manager).
     pub(super) async fn lease(&self, stamp: &TenantStamp) -> Result<PoolLease, Denied> {
@@ -160,7 +198,12 @@ impl TenantJobRuntime {
         )
         .await
         .map_err(Denied::Refused)?;
-        let engine = self.job_engine().await?;
+        self.lease_context(&context).await
+    }
+
+    /// Leases the pool of a tenant that is resolved already. Must run inside the application.
+    pub(crate) async fn lease_context(&self, context: &TenantContext) -> Result<PoolLease, Denied> {
+        let engine = self.job_engine(&context.tenant().database).await?;
         let config = engine
             .connection_config(
                 &self.settings,
@@ -174,7 +217,7 @@ impl TenantJobRuntime {
             config,
             engine: &engine,
         };
-        route(Some(&context), &self.pools, &sink).map_err(|err| match err {
+        route(Some(context), &self.pools, &sink).map_err(|err| match err {
             RoutingError::Pool(PoolError::EngineMismatch) => Denied::Unavailable(OTHER_ENGINE),
             RoutingError::Pool(_) => Denied::Busy,
             RoutingError::NotServable(_) | RoutingError::MissingTenant => {
@@ -188,7 +231,7 @@ impl TenantJobRuntime {
 }
 
 /// Registers the tenant connection with the framework's `DatabaseManager` (`add_connection` /
-/// `remove_connection`, `laravel-rust-database-0.4.0/src/db.rs:293`, `:460`). The HTTP layer has
+/// `remove_connection`, `laravel-rust-database-0.5.0/src/db.rs:293`, `:460`). The HTTP layer has
 /// the same sink in `middleware/layer.rs`; it is private there.
 struct ManagerSink<'a> {
     manager: &'a DatabaseManager,

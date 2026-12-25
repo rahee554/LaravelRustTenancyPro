@@ -5,6 +5,7 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db::Connection;
 
 use super::*;
+use crate::mysql::admin::endpoint::admin_endpoint;
 use crate::mysql::settings::test_settings;
 
 fn db() -> DatabaseName {
@@ -22,6 +23,7 @@ fn row() -> TenantRow {
         username: Some("u_tenant_acme".into()),
         password: Some("pw".into()),
         user_host: Some("10.0.%".into()),
+        engine: None,
     }
 }
 
@@ -42,6 +44,16 @@ fn only_the_generated_user_is_recognised() {
     assert!(is_generated_user(&db, None).is_none());
     let other = DatabaseName::new("tenant_other").unwrap();
     assert!(is_generated_user(&other, Some("u_tenant_acme")).is_none());
+}
+
+/// A purge reads the schedule again on the locked tenant: cancelled, moved or unreadable is not due.
+#[test]
+fn a_purge_drops_only_on_a_schedule_that_is_still_due() {
+    assert!(is_due(Some(100), 100));
+    assert!(is_due(Some(0), 100));
+    assert!(!is_due(Some(101), 100), "moved to later");
+    assert!(!is_due(None, 100), "cancelled");
+    assert!(!is_due(Some(-1), 100), "not a time the package wrote");
 }
 
 /// Security review M2: exactly the account made at create, at the host stored then.
@@ -103,6 +115,27 @@ async fn drop_recorded(row: &TenantRow) -> (BackendResult<()>, Vec<(String, Opti
     )
     .await;
     (out, seen.into_inner())
+}
+
+/// A tenant stored on another engine is never dropped on the MySQL server, even when its row names
+/// that server.
+#[laravel::test]
+async fn a_tenant_on_another_engine_is_never_dropped_here() {
+    for (engine, dropped) in [
+        ("mysql", true),
+        ("mariadb", true),
+        ("pgsql", false),
+        ("sqlite", false),
+        ("oracle", false),
+    ] {
+        let mut r = row();
+        r.engine = Some(engine.into());
+        r.host = Some("db.internal".into());
+        r.port = Some(3306);
+        let (out, seen) = drop_recorded(&r).await;
+        assert_eq!(out.is_ok(), dropped, "{engine}");
+        assert_eq!(seen.len(), usize::from(dropped), "{engine}");
+    }
 }
 
 /// Security review H1 through the code `drop_tenant` runs once the row is locked: a row stored on
@@ -228,7 +261,8 @@ async fn drop_tenant_refuses_a_row_stored_on_another_server_and_drops_nothing() 
              `database` VARCHAR(255) NULL, status VARCHAR(16) NOT NULL, \
              database_mode VARCHAR(16) NULL, db_host VARCHAR(255) NULL, \
              db_port SMALLINT UNSIGNED NULL, db_username VARCHAR(64) NULL, \
-             db_password VARCHAR(255) NULL, db_user_host VARCHAR(255) NULL)"
+             db_password VARCHAR(255) NULL, db_user_host VARCHAR(255) NULL, \
+             db_engine VARCHAR(16) NULL)"
         ),
     )
     .await;
@@ -259,9 +293,11 @@ async fn drop_tenant_refuses_a_row_stored_on_another_server_and_drops_nothing() 
     settings.server.host = admin_endpoint(&settings).unwrap().to_string();
     let sql = format!("UPDATE {LIVE_CENTRAL}.tenants SET db_host = NULL WHERE id = 'h1'");
     run(&setup, &sql).await;
-    drop_tenant(&settings, &id, &database).await.unwrap();
+    assert!(drop_tenant(&settings, &id, &database).await.unwrap());
     assert!(!tenant_database_exists(&setup).await);
     assert_eq!(tenant_rows(&setup).await, 0);
+    let again = drop_tenant(&settings, &id, &database).await.unwrap();
+    assert!(!again, "the record was already gone");
 
     run(&setup, &format!("DROP DATABASE IF EXISTS {LIVE_CENTRAL}")).await;
 }

@@ -148,3 +148,13 @@ fn migration_order_is_stable_for_the_same_set() {
         b.in_migration_order(&catalog).unwrap()
     );
 }
+
+#[test]
+fn the_default_set_has_core_and_refused_keys_are_escaped_in_messages() {
+    assert_eq!(TenantModules::default(), TenantModules::core_only());
+    let invalid = ModuleSpec::new("a\nERROR forged").unwrap_err();
+    let unknown = TenantModules::from_selection(&erp(), ["a\nERROR forged"]).unwrap_err();
+    for err in [invalid, unknown] {
+        assert!(!err.to_string().contains('\n'), "{err}");
+    }
+}

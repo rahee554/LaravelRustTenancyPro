@@ -159,7 +159,7 @@ fn changed_settings_wait_while_the_pool_is_leased() {
     let first = budget.acquire(&tenant("a"), &sink).unwrap();
 
     let mut changed = tenant("a");
-    changed.database.password = crate::secret::Secret::new("rotated");
+    changed.database.host = "10.0.0.7".into();
     let before = budget.stats();
     assert_eq!(
         budget.acquire(&changed, &sink).unwrap_err(),
@@ -176,4 +176,64 @@ fn changed_settings_wait_while_the_pool_is_leased() {
     drop(budget.acquire(&changed, &sink).unwrap());
     assert_eq!(sink.registers.load(Ordering::SeqCst), 2);
     assert_eq!(sink.unregisters.load(Ordering::SeqCst), 1);
+}
+
+/// Records every call; a second `register` of a name replaces it, as the framework does.
+#[derive(Default)]
+struct ReplacingSink(std::sync::Mutex<Vec<String>>);
+
+impl ConnectionSink for ReplacingSink {
+    fn register(&self, name: &str, _tenant: &Tenant, _max: u32) {
+        self.0.lock().unwrap().push(format!("+{name}"));
+    }
+    fn unregister(&self, name: &str) {
+        self.0.lock().unwrap().push(format!("-{name}"));
+    }
+}
+
+/// Every combination of changed host, database, user and password, idle and leased.
+#[test]
+fn only_a_changed_login_replaces_a_leased_pool() {
+    for bits in 0_u8..16 {
+        for leased in [false, true] {
+            let budget = PoolBudget::new(PoolLimits::new(3, 30, 10).unwrap());
+            let sink = ReplacingSink::default();
+            let first = budget.acquire(&tenant("a"), &sink).unwrap();
+            let held = leased.then_some(first);
+
+            let mut next = tenant("a");
+            if bits & 1 != 0 {
+                next.database.host = "other-host".into();
+            }
+            if bits & 2 != 0 {
+                next.database.name = crate::DatabaseName::new("tenant_other").unwrap();
+            }
+            if bits & 4 != 0 {
+                next.database.username = "other-user".into();
+            }
+            if bits & 8 != 0 {
+                next.database.password = crate::secret::Secret::new("rotated");
+            }
+            let got = budget.acquire(&next, &sink);
+
+            let moved = bits & 3 != 0;
+            let events = sink.0.lock().unwrap().clone();
+            let case = format!("bits {bits}, leased {leased}: {events:?}");
+            if leased && moved {
+                assert_eq!(got.unwrap_err(), PoolError::SettingsChanged, "{case}");
+                assert_eq!(events.len(), 1, "{case}");
+            } else {
+                assert!(got.is_ok(), "{case}");
+                let expected: &[&str] = match (bits, leased) {
+                    (0, _) => &["+tenant:a"],
+                    (_, true) => &["+tenant:a", "+tenant:a"],
+                    (_, false) => &["+tenant:a", "-tenant:a", "+tenant:a"],
+                };
+                assert_eq!(events, expected, "{case}");
+                let leases = u64::from(leased) + 1;
+                assert_eq!(budget.leases(&id("a")), leases, "{case}");
+            }
+            drop(held);
+        }
+    }
 }

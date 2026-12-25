@@ -232,7 +232,7 @@ async fn request_runs_on_its_tenant_connection_and_missing_context_fails(app: Ap
     assert_eq!(db::manager().default_connection_name(), central);
 
     // Two tenants at the same time, on one task (`laravel::task::join!` is `tokio::join!`,
-    // `laravel-rust-core-0.3.0/src/task.rs:23`): each request sees only its own connection and
+    // `laravel-rust-core-0.5.0/src/task.rs:23`): each request sees only its own connection and
     // holds exactly one lease while the other is in flight.
     // The in-flight counters start from zero, so the peak below is this block's alone.
     IN_FLIGHT.store(0, Ordering::SeqCst);

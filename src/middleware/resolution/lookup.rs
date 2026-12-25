@@ -6,6 +6,7 @@ use super::ResolveRequestError;
 use crate::backend::TenancyBackend;
 use crate::domain::Domain;
 use crate::middleware::TenantContext;
+use crate::pool::ReadTime;
 use crate::queue::TenantLoader;
 use crate::registry::{RegistryError, TenantRegistry};
 use crate::resolver::{RequestParts, TenantKey, TenantResolver};
@@ -37,27 +38,25 @@ pub async fn resolve_cached(
         .resolve(parts)
         .map_err(|_| ResolveRequestError::Refused)?
         .ok_or(ResolveRequestError::Unknown)?;
-    let tenant = match key {
+    match key {
         TenantKey::Domain(domain) => registry
-            .lookup(domain.as_str(), |domain| {
+            .lookup_context(domain.as_str(), |domain| {
                 load_for_domain(backend, loader, domain)
             })
             .await
-            .map_err(registry_refusal)?,
+            .map_err(registry_refusal),
         TenantKey::Id(id) => {
-            let tenant = loader
-                .load(&id)
-                .await
+            let (loaded, read) = ReadTime::of(|| loader.load(&id)).await;
+            let tenant = loaded
                 .map_err(|_| ResolveRequestError::Lookup)?
                 .filter(|tenant| tenant.id == id)
                 .ok_or(ResolveRequestError::Unknown)?;
             if !tenant.status.is_servable() {
                 return Err(ResolveRequestError::NotServable);
             }
-            Arc::new(tenant)
+            Ok(TenantContext::new(Arc::new(tenant)).read_at(read))
         }
-    };
-    Ok(TenantContext::new(tenant))
+    }
 }
 
 /// The registry's loader failure. Carries nothing: the client only sees a 404.

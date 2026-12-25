@@ -6,6 +6,7 @@ use std::fmt;
 
 /// Why a token was refused. Each refusal is final: nothing is signed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Refusal {
     /// The request arrived on a central domain.
     CentralDomain,
@@ -72,6 +73,7 @@ impl std::error::Error for Refusal {}
 
 /// Why a token could not be issued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IssueError {
     /// The request asking for a token did not arrive on a central domain.
     NotCentralDomain,

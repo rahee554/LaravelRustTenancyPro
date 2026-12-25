@@ -26,6 +26,7 @@ const MAX_CONNECTION_NAME: usize = 64;
 
 /// Why a placement or a connection target was refused. `Display` never repeats stored values; `UnknownMode` keeps a short, escaped copy of the stored mode for `Debug` only.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DatabaseModeError {
     /// The tenant record carries no mode. A mode is never guessed from the other columns.
     MissingMode,
@@ -202,9 +203,13 @@ impl DatabasePlacement {
 }
 
 impl From<&Tenant> for DatabasePlacement {
-    /// A [`Tenant`] always carries database settings, so it is dedicated.
+    /// Dedicated, unless the tenant was made with [`Tenant::shared`].
     fn from(tenant: &Tenant) -> Self {
-        Self::Dedicated(tenant.database.clone())
+        if tenant.is_shared() {
+            Self::Default
+        } else {
+            Self::Dedicated(tenant.database.clone())
+        }
     }
 }
 

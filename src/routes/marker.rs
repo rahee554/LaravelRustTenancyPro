@@ -8,6 +8,7 @@ use super::UniversalRule;
 
 /// Why a marker could not be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MarkerError {
     /// The reason is empty or only whitespace.
     EmptyReason,

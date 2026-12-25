@@ -9,7 +9,7 @@
 //! [`TenantScope`] and its connection (`tenant:<id>`, or `seed:tenant:<id>` under `tenant:seed`).
 //! With the `laravel` feature every seeder runs inside
 //! `laravel::db::using_connection(target.connection(), ..)`
-//! (`laravel-rust-database-0.4.0/src/db.rs:630`), so the default connection a seeder sees is the
+//! (`laravel-rust-database-0.5.0/src/db.rs:630`), so the default connection a seeder sees is the
 //! tenant's, never the central one. The ledger is read and written outside that scope, on the
 //! ledger's own connection. A seeder should still query `db::connection(target.connection())`
 //! explicitly: the override is task-local, so a task the seeder spawns sees the application
@@ -35,6 +35,16 @@ pub trait SeedLedger: Send + Sync {
 
     /// Records that `module`'s seeders ran for `tenant`. Recording twice is harmless.
     fn record<'a>(&'a self, tenant: &'a str, module: &'a str) -> BoxFuture<'a, BackendResult<()>>;
+
+    /// The rows of one tenant, or of all, with their times; `None` when this ledger cannot list
+    /// them.
+    fn records<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+    ) -> BoxFuture<'a, BackendResult<Option<Vec<crate::module_rules::SeedRecord>>>> {
+        let _ = tenant;
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// The future a seeder returns.

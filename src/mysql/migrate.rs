@@ -18,17 +18,7 @@ use super::central::fail;
 use super::sql::migration_lock_name;
 use super::targets::{LOCK_WAIT, names};
 
-/// Refuses a request that names a migration the target's set does not contain, so a caller can
-/// never make the backend run something outside the target's own registry (D-005).
-pub(super) fn check_requested(expected: &[String], requested: &[String]) -> BackendResult<()> {
-    if requested.iter().all(|name| expected.contains(name)) {
-        Ok(())
-    } else {
-        Err(BackendError::new(
-            "refusing: a requested migration is not in this target's migration set",
-        ))
-    }
-}
+pub(super) use crate::module_backend::check_requested;
 
 /// Runs the pending migrations of `set` on the database `config` points at.
 ///

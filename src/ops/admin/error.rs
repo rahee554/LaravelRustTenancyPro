@@ -10,6 +10,7 @@ use crate::tenant::TenantError;
 
 /// Why an admin command refused or failed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum AdminError {
     /// Bad tenant id or database name.
     Tenant(TenantError),
@@ -35,6 +36,8 @@ pub enum AdminError {
     CentralDomain(String),
     /// A database user without a password, or a password without a user.
     Credentials,
+    /// An unfinished tenant is on another server than the one now asked for.
+    OtherServer(String),
     /// `tenant:create` failed at `step`. `leftovers` names what rollback could not remove; it is
     /// empty when the rollback was complete.
     CreateFailed {
@@ -90,6 +93,11 @@ impl fmt::Display for AdminError {
             Self::CentralDomain(d) => write!(
                 f,
                 "refusing: the domain `{d}` is a central domain and cannot belong to a tenant"
+            ),
+            Self::OtherServer(id) => write!(
+                f,
+                "refusing: the create of tenant `{id}` was begun on another database server; \
+                 leave the server out to continue it there"
             ),
             Self::Credentials => f.write_str(
                 "refusing: give a database user and its password together (--username with \

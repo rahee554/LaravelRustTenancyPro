@@ -64,9 +64,9 @@ async fn note() -> String {
 }
 
 fn create() -> Application {
-    let directory = SqliteDirectory::new(&DIR).expect("scratch dir is a directory");
+    let directory = SqliteDirectory::flat(&DIR).expect("scratch dir is a directory");
     // Real timeouts: `ExactDuration::default()` is zero, and a zero acquire timeout fails a
-    // first open that takes any time at all (`laravel-rust-core-0.4.0/src/time/exact.rs:47`).
+    // first open that takes any time at all (`laravel-rust-core-0.5.0/src/time/exact.rs:47`).
     let settings = ConnectionSettings {
         acquire_timeout: ExactDuration::from(Duration::from_secs(10)),
         idle_timeout: ExactDuration::from(Duration::from_secs(60)),

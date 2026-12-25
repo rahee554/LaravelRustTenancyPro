@@ -1,9 +1,9 @@
 //! The framework bridge: builds a tenant's disk and wraps it so every path is checked first.
 //!
-//! Framework APIs used, all from `laravel-rust-http-0.3.0` and `laravel-rust-core-0.3.0`:
+//! Framework APIs used, all from `laravel-rust-http-0.5.0` and `laravel-rust-core-0.5.0`:
 //! `StorageManager::new` (`src/storage.rs:57`), `StorageManager::build` (`:132`, no name lookup,
 //! so the default disk is never consulted), `Disk` (`src/storage/disk.rs:70`), `LocalDisk::new`
-//! (`config/filesystems.rs:133`), `S3Disk::new` and `S3Credentials` (`:173`, `:216`).
+//! (`config/filesystems.rs:142`), `S3Disk::new` and `S3Credentials` (`:257`, `:175`).
 
 use std::fmt;
 
@@ -18,6 +18,7 @@ use crate::tenant::TenantId;
 
 /// Why a tenant storage call failed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum TenantStorageError {
     /// The context's tenant is not active, so it gets no disk.
     Scope(ScopeError),

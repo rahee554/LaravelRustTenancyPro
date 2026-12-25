@@ -63,10 +63,15 @@ jobs:
       - run: cargo test --features mysql
       - run: cargo test --features sqlite
       - run: cargo test --features postgres
+      # The Admin Console (ADR-0013).
+      - run: cargo test --features admin-console,sqlite --lib admin_console
+      - run: cargo clippy --all-targets --all-features -- -D warnings
       # Builds the package exactly as crates.io will, from the packaged files only, and fails on
       # missing metadata or files excluded by Cargo.toml `exclude`.
-      - run: cargo package --locked
-      - run: cargo publish --dry-run --locked
+      # `--all-features`, because the default build compiles none of the feature-gated modules and
+      # so would not notice a packaged file (such as `resources/`) that one of them includes.
+      - run: cargo package --locked --all-features
+      - run: cargo publish --dry-run --locked --all-features
 
   publish:
     needs: verify

@@ -1,5 +1,6 @@
 //! Console commands `tenancy:server-list`, `tenancy:server-show` and `tenancy:server-status` over
-//! the database servers TenancyPro knows (SERVER-CMD-001). All three are read only.
+//! the database servers TenancyPro knows (SERVER-CMD-001). All three are read only. The commands
+//! that change the registry are in `server_admin/registry.rs`.
 //!
 //! Adapted from references/laravel-rust-tenancy (MIT License, Copyright (c) 2026 Jonathan
 //! MacGregor), src/commands.rs `tenants:server-list` and `tenants:server-check`: list the servers,
@@ -9,17 +10,16 @@
 //! `Registrar::instance_as::<dyn ServerDirectory>`; `MysqlTenantAdmin` implements it. Without one
 //! a command fails and prints nothing.
 //!
-//! Not ported: the reference's `tenants:server-add`, `-trust` and `-remove`. They manage a stored
-//! registry of servers with their admin passwords; here every database and account statement runs
-//! on the one admin connection, and a tenant on any other server is refused (security review H1).
-//! The servers listed are derived on every call, so there is nothing to add, remove or reload.
+//! The list is derived on every call from the application, the tenants' placements and the
+//! registered servers ([`crate::servers`]). Unlike the reference, the registry stores no password.
 
 use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
 
 mod directory;
+mod registry;
 
-pub use directory::{ServerDirectory, TenantPlacement};
+pub use directory::{RegisteredServer, ServerDirectory, TenantPlacement};
 
 use crate::backend::BackendError;
 use directory::{gather, list_lines, show_lines, status_report};
@@ -88,7 +88,13 @@ impl ServerStatus {
     ) -> laravel::Result<u8> {
         let dir = gather(&*servers).await.map_err(failure)?;
         let ping = servers.ping_admin().await;
-        let status = status_report(&dir, &ping);
+        let mut status = status_report(&dir, &ping);
+        for server in &dir.servers {
+            if let Some(registered) = &server.registered {
+                let checked = servers.check_registered(&registered.name).await;
+                status.add_registered(registered, server.tenants.len(), checked);
+            }
+        }
         for line in status.lines {
             console.line(line);
         }
@@ -102,6 +108,7 @@ pub fn register(app: &mut Registrar) {
         .add::<ServerList>()
         .add::<ServerShow>()
         .add::<ServerStatus>();
+    registry::register(app);
 }
 
 #[cfg(test)]

@@ -42,7 +42,16 @@ impl Partial {
     /// Gives the file its final name without ever overwriting an existing file: a hard link fails
     /// if the name exists. Where hard links are unavailable it falls back to a rename. Returns the
     /// reason the partial name could not be removed afterwards, if any.
-    pub(crate) fn publish(mut self, final_path: &Path) -> Result<Option<String>, BackupError> {
+    ///
+    /// The caller has synced the contents; the new name is synced here, so a purge never drops a
+    /// database whose backup a power cut can still take out of the directory.
+    pub(crate) fn publish(self, final_path: &Path) -> Result<Option<String>, BackupError> {
+        let warning = self.take_name(final_path)?;
+        sync_name(final_path)?;
+        Ok(warning)
+    }
+
+    fn take_name(mut self, final_path: &Path) -> Result<Option<String>, BackupError> {
         match std::fs::hard_link(&self.path, final_path) {
             Ok(()) => {
                 self.armed = false;
@@ -71,6 +80,29 @@ impl Drop for Partial {
             let _ = std::fs::remove_file(&self.path); // cancelled: nothing can report it now
         }
     }
+}
+
+/// Writes the directory entry of `file` to disk. A file system that cannot sync a directory says so
+/// with `EINVAL` or "unsupported"; nothing more can be done there, so that is not a failure.
+#[cfg(unix)]
+fn sync_name(file: &Path) -> Result<(), BackupError> {
+    let dir = file.parent().unwrap_or(Path::new("."));
+    match File::open(dir).and_then(|dir| dir.sync_all()) {
+        Err(e) if !matches!(e.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) => {
+            Err(BackupError::Io(format!(
+                "{} is complete, but its directory could not be synced ({})",
+                file.display(),
+                e.kind()
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Windows has no call that syncs a directory; NTFS keeps names in its journal.
+#[cfg(not(unix))]
+fn sync_name(_file: &Path) -> Result<(), BackupError> {
+    Ok(())
 }
 
 /// True when the file's last non-empty line is `mysqldump`'s completion comment.

@@ -1,24 +1,25 @@
 //! The `tenant:<id>` connection for a tenant whose database is a SQLite file (feature `sqlite`,
 //! ADR-0009).
 //!
-//! The file is the tenant's [`TenantFile`]: `{database name}.sqlite`, directly inside the
-//! operator's [`SqliteDirectory`]. `TenantFile::new` refuses a moved directory, a Windows device
+//! The file is the tenant's [`TenantFile`]: `<tenant id>/database/<database name>.sqlite` in the
+//! operator's [`SqliteDirectory`], or `<database name>.sqlite` in the flat layout.
+//! `TenantFile::for_tenant` refuses a moved directory, a Windows device
 //! name, a symlink, a directory, a hard-linked file and anything that resolves elsewhere, so a
 //! tenant can only ever reach its own file. Nothing here falls back to another file or to the
 //! central database: every refusal is an error.
 //!
-//! Framework facts (laravel-rust 0.4.0, verified in the cargo registry source):
+//! Framework facts (laravel-rust 0.5.0, verified in the cargo registry source):
 //!
 //! - `ConnectionConfig::sqlite(SqliteOptions)` builds a `Source::Sqlite` connection
-//!   (`laravel-rust-core-0.4.0/src/config/database.rs:250-254`, variant at `:586`); `Source`'s
+//!   (`laravel-rust-core-0.5.0/src/config/database.rs:250-254`, variant at `:586`); `Source`'s
 //!   `Debug` prints `Sqlite([redacted])`, never the path (`:1178-1193`).
 //! - `SqliteOptions::filename` sets the file and clears `in_memory` (`database.rs:1114-1118`);
 //!   `create_if_missing` defaults to `false` (`:1102`, setter `:1130`).
 //! - A relative filename is joined to the application base path
-//!   (`laravel-rust-database-0.4.0/src/db/driver/options.rs:109-110`); the tenant file is always
+//!   (`laravel-rust-database-0.5.0/src/db/driver/options.rs:109-110`); the tenant file is always
 //!   absolute (canonical directory), so that join never applies.
 //! - The driver opens the file with `rusqlite::Connection::open_with_flags`
-//!   (`laravel-rust-database-0.4.0/src/db/driver/sqlite.rs:422`); without `create_if_missing` a
+//!   (`laravel-rust-database-0.5.0/src/db/driver/sqlite.rs:422`); without `create_if_missing` a
 //!   missing file is an open error, not a new empty database.
 
 use laravel::config::database::{ConnectionConfig, SqliteOptions};
@@ -39,7 +40,7 @@ impl ConnectionSettings {
     ///
     /// # Errors
     ///
-    /// Any [`SqliteError`] from [`TenantFile::new`]: the directory moved or vanished, or the path
+    /// Any [`SqliteError`] from [`TenantFile::for_tenant`]: the directory moved or vanished, or the path
     /// is a device name, a link, a directory or resolves outside the directory.
     /// [`SqliteError::Io`] with kind `NotFound` when the file does not exist. The error text
     /// carries no path.
@@ -49,7 +50,7 @@ impl ConnectionSettings {
         tenant: &Tenant,
         max_connections: u32,
     ) -> Result<ConnectionConfig, SqliteError> {
-        let file = TenantFile::new(directory, &tenant.database.name)?;
+        let file = TenantFile::for_tenant(directory, &tenant.id, &tenant.database.name)?;
         ensure_exists(&file)?;
         let options = SqliteOptions::new()
             .filename(file.path())
@@ -61,7 +62,7 @@ impl ConnectionSettings {
     }
 }
 
-/// Refuses a tenant file that does not exist. [`TenantFile::new`] has already refused every
+/// Refuses a tenant file that does not exist. [`TenantFile::for_tenant`] has already refused every
 /// existing entry that is not a plain file, so only "missing" is left to check.
 fn ensure_exists(file: &TenantFile) -> Result<(), SqliteError> {
     match std::fs::symlink_metadata(file.path()) {

@@ -14,6 +14,7 @@ use crate::tenant::Tenant;
 
 /// One of the four transition events, as a listener receives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LifecycleEvent {
     /// See [`TenantCreated`].
     Created(TenantCreated),

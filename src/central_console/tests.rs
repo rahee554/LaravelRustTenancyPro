@@ -1,43 +1,53 @@
-//! The console provider in a real application: boot refusal, nothing mounted when off, and the
-//! guard on the mounted routes. Each app reads only the variables given here (`replace_env`).
+//! The test page in a real application: boot refusals, nothing there when off, and who gets in.
+//! Each application reads only the variables given here (`replace_env`).
+
+mod client;
+mod demo;
+mod demo_link;
+mod refusals;
+mod session;
+mod site;
+mod walk;
 
 use laravel::Application;
 use laravel::config::Env;
 use laravel::testing::MakesHttpRequests;
 
 use super::{ConsoleOptions, PREFIX, TenancyConsoleProvider};
-use crate::middleware::NOT_FOUND_BODY;
+use crate::{CentralDomains, TenancyAdminProvider};
+use site::{APP_KEY, HOST, Site, TOKEN};
 
-const PAGE: &str = "/_tenancy-pro";
-const PING: &str = "/_tenancy-pro/api/ping";
+const ON: [(&str, &str); 3] = [
+    ("APP_ENV", "local"),
+    ("TENANCY_PRO_CONSOLE", "true"),
+    ("TENANCY_PRO_STRICT_MODE", "false"),
+];
 
+/// The switches of an admin console that would start.
+const ADMIN: [(&str, &str); 4] = [
+    ("APP_KEY", APP_KEY),
+    ("TENANCY_PRO_ADMIN", "true"),
+    ("TENANCY_PRO_ADMIN_TOKEN", TOKEN),
+    ("TENANCY_PRO_ADMIN_SECOND_FACTOR", "false"),
+];
+
+/// Both console providers and nothing else: no database is opened.
 fn app_with(vars: &[(&'static str, &'static str)]) -> Application {
     Application::configure()
         .replace_env(Env::from_iter(vars.iter().copied()))
         .with_providers(|providers| {
+            let central = CentralDomains::parse(["localhost"]).expect("a domain");
+            providers.add(TenancyAdminProvider::new().with_central_domains(central));
             providers.add(TenancyConsoleProvider::new(ConsoleOptions::new()));
         })
         .create()
 }
 
-fn mounted() -> Application {
-    app_with(&[
-        ("APP_ENV", "local"),
-        ("TENANCY_PRO_CONSOLE", "true"),
-        ("TENANCY_PRO_STRICT_MODE", "false"),
-    ])
-}
-
+/// The console adds no route; the probes are the page's only ones.
 fn has_console_routes(app: &Application) -> bool {
     app.routes()
         .iter()
-        .any(|route| route.uri.starts_with(PREFIX))
-}
-
-fn assert_canonical_404(response: &laravel::testing::TestResponse, what: &str) {
-    response.assert_status(404);
-    assert_eq!(response.text().as_bytes(), NOT_FOUND_BODY, "{what}");
-    assert_eq!(response.header("cache-control"), Some("no-store"), "{what}");
+        .any(|route| route.uri.contains(PREFIX) || route.uri.contains("_tenancy-pro"))
 }
 
 #[laravel::test]
@@ -54,146 +64,138 @@ async fn the_flag_in_a_disallowed_environment_fails_boot_with_the_reason() {
     for (vars, reason) in refusals {
         let mut vars = vars.to_vec();
         vars.push(("TENANCY_PRO_CONSOLE", "true"));
-        let app = app_with(&vars);
-        let err = app.boot().await.expect_err("a refused console fails boot");
-        let message = format!("{err:#}");
-        assert!(
-            message.contains("TENANCY_PRO_CONSOLE=true is refused"),
-            "{message}"
-        );
-        assert!(message.contains(reason), "{vars:?}: {message}");
-        assert!(!has_console_routes(&app), "{vars:?}");
+        // The admin console being on changes nothing about it. Outside `local` and `testing` that
+        // needs an allow list, so that the test page's refusal is the one that is seen.
+        for admin in [false, true] {
+            let mut vars = vars.clone();
+            if admin {
+                vars.extend(ADMIN);
+                vars.retain(|(name, _)| *name != "TENANCY_PRO_ADMIN_SECOND_FACTOR");
+                vars.push(("TENANCY_PRO_ADMIN_ALLOW_IPS", "10.0.0.9"));
+                vars.push(("TENANCY_PRO_ADMIN_HOST", "localhost"));
+            }
+            let app = app_with(&vars);
+            let err = app.boot().await.expect_err("a refused page fails boot");
+            let message = format!("{err:#}");
+            assert!(
+                message.contains("TENANCY_PRO_CONSOLE=true is refused"),
+                "{message}"
+            );
+            assert!(message.contains(reason), "{vars:?}: {message}");
+            assert!(!has_console_routes(&app), "{vars:?}");
+        }
     }
-    // A bad console host is refused even where the gate would mount.
-    let app = app_with(&[
-        ("APP_ENV", "local"),
-        ("TENANCY_PRO_CONSOLE", "true"),
-        ("TENANCY_PRO_STRICT_MODE", "false"),
-        ("TENANCY_PRO_CONSOLE_HOST", "127.0.0.1:8000"),
-    ]);
-    let err = app.boot().await.expect_err("a bad host fails boot");
+}
+
+/// The page's host is the admin console's, which refuses the same bad values.
+#[laravel::test]
+async fn a_bad_host_or_api_prefix_is_refused_even_where_the_gate_would_mount() {
+    for host in [
+        "127.0.0.1:8000",
+        "*",
+        ".test",
+        "test.",
+        "a b",
+        "[]",
+        "[::1",
+        "evil.test/",
+    ] {
+        let mut vars = [&ON[..], &ADMIN[..]].concat();
+        vars.push(("TENANCY_PRO_ADMIN_HOST", host));
+        let err = app_with(&vars).boot().await.expect_err("a bad host");
+        let message = format!("{err:#}");
+        assert!(message.contains("TENANCY_PRO_ADMIN_HOST"), "{message}");
+    }
+    let mut vars = [&ON[..], &ADMIN[..]].concat();
+    vars.push(("TENANCY_PRO_CONSOLE_API_PREFIX", "api\"x"));
+    let err = app_with(&vars).boot().await.expect_err("a bad prefix");
+    let message = format!("{err:#}");
     assert!(
-        format!("{err:#}").contains("TENANCY_PRO_CONSOLE_HOST"),
-        "{err:#}"
+        message.contains("TENANCY_PRO_CONSOLE_API_PREFIX"),
+        "{message}"
     );
 }
 
 #[laravel::test]
-async fn with_the_flag_off_nothing_is_mounted_in_any_environment() {
+async fn with_the_flag_off_nothing_is_there_in_any_environment() {
     for vars in [
         &[("APP_ENV", "local"), ("TENANCY_PRO_STRICT_MODE", "false")][..],
         &[("APP_ENV", "production")][..],
         &[("APP_ENV", "local"), ("TENANCY_PRO_CONSOLE", "false")][..],
+        // Asked for, but without the console there is nowhere to show it.
+        &ON[..],
     ] {
         let app = app_with(vars);
         app.boot()
             .await
-            .expect("an unrequested console never fails boot");
+            .expect("a page that is not there never fails boot");
         assert!(!has_console_routes(&app), "{vars:?}");
-        // `localhost` is APP_URL's default host, so `TrustHosts` lets it through in production
-        // too and the router answers: no route.
-        for uri in [PAGE, PING] {
-            app.get(uri)
-                .header("host", "localhost")
-                .header("x-tenancy-console", "1")
-                .await
-                .assert_status(404);
+        for (_, uri) in crate::admin_console::test_page_addresses() {
+            app.get(format!("{HOST}{uri}")).await.assert_status(404);
         }
-    }
-}
-
-#[laravel::test(app = mounted)]
-async fn loopback_on_the_console_host_reaches_the_console(app: Application) {
-    assert!(has_console_routes(&app));
-    let page = app.get(PAGE).header("host", "127.0.0.1").await;
-    page.assert_status(200);
-    assert!(page.text().contains("TenancyPro central console"));
-    assert_eq!(page.header("x-frame-options"), Some("DENY"));
-    assert_eq!(page.header("cache-control"), Some("no-store"));
-    for site in ["none", "same-origin"] {
-        app.get(PAGE)
-            .header("host", "127.0.0.1:8000")
-            .header("sec-fetch-site", site)
-            .await
-            .assert_status(200);
-    }
-    let ping = app
-        .get(PING)
-        .header("host", "127.0.0.1")
-        .header("x-tenancy-console", "1")
-        .header("sec-fetch-site", "same-origin")
-        .await;
-    ping.assert_status(200);
-    assert!(ping.text().contains("tenancy-pro"));
-}
-
-#[laravel::test(app = mounted)]
-async fn wrong_host_cross_site_missing_header_or_remote_peer_get_the_canonical_404(
-    app: Application,
-) {
-    for uri in [PAGE, PING] {
-        let wrong_host = app
-            .get(uri)
-            .header("host", "rebind.attacker.test")
-            .header("x-tenancy-console", "1")
-            .await;
-        assert_canonical_404(&wrong_host, "wrong host");
-        let localhost = app
-            .get(uri)
-            .header("host", "localhost")
-            .header("x-tenancy-console", "1")
-            .await;
-        assert_canonical_404(&localhost, "localhost is not the configured host");
-        for site in ["cross-site", "same-site"] {
-            let cross = app
-                .get(uri)
-                .header("host", "127.0.0.1")
-                .header("x-tenancy-console", "1")
-                .header("sec-fetch-site", site)
-                .await;
-            assert_canonical_404(&cross, site);
-        }
-        let remote = app
-            .get(uri)
-            .header("host", "127.0.0.1")
-            .header("x-tenancy-console", "1")
-            .with_ip([10, 0, 0, 1])
-            .await;
-        assert_canonical_404(&remote, "remote peer");
-        // `X-Forwarded-For` from an untrusted peer is stripped by the framework; `X-Real-IP`
-        // from a local reverse proxy is not, and refuses.
-        let proxied = app
-            .get(uri)
-            .header("host", "127.0.0.1")
-            .header("x-tenancy-console", "1")
-            .header("x-real-ip", "203.0.113.7")
-            .await;
-        assert_canonical_404(&proxied, "x-real-ip");
-    }
-    for header in [None, Some("0")] {
-        let mut request = app.get(PING).header("host", "127.0.0.1");
-        if let Some(value) = header {
-            request = request.header("x-tenancy-console", value);
-        }
-        assert_canonical_404(&request.await, "missing console header");
     }
 }
 
 #[laravel::test]
-async fn the_testing_environment_and_a_custom_host_mount_too() {
-    let app = app_with(&[
-        ("APP_ENV", "testing"),
-        ("TENANCY_PRO_CONSOLE", "true"),
-        ("TENANCY_PRO_STRICT_MODE", "false"),
-        ("TENANCY_PRO_CONSOLE_HOST", "console.test"),
-    ]);
-    app.boot().await.expect("testing may mount the console");
-    app.get(PAGE)
-        .header("host", "Console.Test")
-        .await
-        .assert_status(200);
-    assert_canonical_404(
-        &app.get(PAGE).header("host", "127.0.0.1").await,
-        "default host",
+async fn an_owner_on_this_machine_reaches_the_page_in_the_consoles_frame() {
+    let site = Site::new("page").await;
+    let owner = site.sign_in("olivia", "owner").await;
+    let page = owner.get(&site, "/tests").await;
+    page.assert_status(200);
+    let text = page.text();
+    assert!(text.contains("TenancyPro <span>test console</span>"));
+    assert!(text.contains("Tenancy admin") && text.contains("Sign out"));
+    let link = format!("<a href=\"{PREFIX}/tests\" aria-current=\"page\">Tests</a>");
+    assert!(text.contains(&link), "{text}");
+    assert!(text.contains(&format!("data-csrf=\"{}\"", owner.csrf)));
+    assert_eq!(page.header("x-frame-options"), Some("DENY"));
+    assert_eq!(page.header("cache-control"), Some("no-store"));
+    let policy = page.header("content-security-policy").expect("a policy");
+    assert!(policy.contains("script-src 'self'; style-src 'self';"));
+    assert!(!policy.contains("unsafe") && !policy.contains("data:"));
+    // The console's other pages link to it.
+    let tenants = owner.get(&site, "/tenants").await;
+    assert!(
+        tenants
+            .text()
+            .contains(&format!("{PREFIX}/tests\">Tests</a>"))
     );
+    for fetch in ["none", "same-origin"] {
+        owner
+            .request(&site, "GET", "/tests")
+            .header("sec-fetch-site", fetch)
+            .await
+            .assert_status(200);
+    }
+    let ping = owner.get(&site, "/tests/api/ping").await;
+    ping.assert_status(200);
+    assert!(ping.text().contains("tenancy-pro"));
+    let script = owner.get(&site, "/tests/assets/core.js").await;
+    script.assert_status(200);
+    assert_eq!(
+        script.header("content-type"),
+        Some("text/javascript; charset=utf-8")
+    );
+    assert_eq!(script.header("x-content-type-options"), Some("nosniff"));
+}
+
+#[laravel::test]
+async fn the_testing_environment_may_have_the_page_too() {
+    let site = Site::with("testing", &[("APP_ENV", "testing")]).await;
+    let owner = site.sign_in("olivia", "owner").await;
+    owner.get(&site, "/tests").await.assert_status(200);
+}
+
+/// The console answers before the application's routes, so none can take its place; without a
+/// session the application's own answer stands.
+#[laravel::test]
+async fn an_application_route_below_the_prefix_does_not_shadow_the_page() {
+    let site = Site::build("shadow", &[], true).await;
+    let own = site.app.get(format!("{HOST}{PREFIX}/tests")).await;
+    assert_eq!(own.text(), "the application's own page");
+    let other = site.app.get(format!("{HOST}{PREFIX}/anything")).await;
+    assert_eq!(other.text(), "the application's own fallback");
+    let owner = site.sign_in("olivia", "owner").await;
+    let page = owner.get(&site, "/tests").await;
+    assert!(page.text().contains("test console"), "{}", page.text());
 }

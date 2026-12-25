@@ -133,6 +133,8 @@ fn asset_paths_stay_inside_the_requesting_tenant() {
         "/globex/logo.png",
         "C:/globex/logo.png",
         "..\\globex\\logo.png",
+        "../database/logo.png",
+        "../backups/logo.png",
     ] {
         assert!(
             matches!(

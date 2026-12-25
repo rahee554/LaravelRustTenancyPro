@@ -5,8 +5,9 @@
 use laravel::db;
 
 use crate::backend::{BackendResult, BoxFuture};
-use crate::commands::{ServerDirectory, TenantPlacement};
+use crate::commands::{RegisteredServer, ServerDirectory, TenantPlacement};
 use crate::mysql::central::{connection, fail};
+use crate::mysql::servers::registry;
 
 use super::MysqlTenantAdmin;
 use super::endpoint::admin_endpoint;
@@ -23,18 +24,47 @@ impl ServerDirectory for MysqlTenantAdmin {
     }
 
     /// Every tenant from `list::all`, which `tenant:list` uses too: a row that cannot be read
-    /// fails the call and names the tenant.
+    /// fails the call and names the tenant. A tenant stored as SQLite is on no server and left out.
     fn placements(&self) -> BoxFuture<'_, BackendResult<Vec<TenantPlacement>>> {
         Box::pin(async move {
             let conn = connection(&self.settings.central_connection)?;
             let tenants = list::all(&conn, &self.settings).await?;
             Ok(tenants
                 .into_iter()
+                .filter(|t| !t.host.is_empty())
                 .map(|t| TenantPlacement {
                     tenant: t.id,
                     server: t.host,
                 })
                 .collect())
+        })
+    }
+
+    fn registered(&self) -> BoxFuture<'_, BackendResult<Vec<RegisteredServer>>> {
+        Box::pin(async move {
+            let records = registry(&self.settings)
+                .list()
+                .await
+                .map_err(|e| fail("listing the registered servers failed", e))?;
+            Ok(records
+                .into_iter()
+                .map(|r| RegisteredServer {
+                    engine: r.engine.name().to_owned(),
+                    trusted: r.fingerprint.is_some(),
+                    name: r.name,
+                    address: r.address,
+                })
+                .collect())
+        })
+    }
+
+    fn check_registered<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            registry(&self.settings)
+                .check(name)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
         })
     }
 
