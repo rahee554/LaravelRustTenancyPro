@@ -159,6 +159,7 @@ The framework reads its own variables too, including `DB_CONNECTION`, `DATABASE_
 - Restore and scheduled deletion have fixes under review. Test them on a copy first.
 - An application with only SQLite tenants does not have some tenant commands.
 - Not in this beta: a maintenance page with redirect, conversion of a tenant between engines, a choice of database, files or both for a backup, and a JSON file for modules and tenant types.
+- Do not use the id of a dropped tenant again. A new tenant with the same id can read cache entries of the old one, and starts in maintenance if the old one was. A fix is being made.
 - The default shared-database mode is not served (ADR-0006).
 - Backup and restore of PostgreSQL tenants is experimental: findings of a review are not confirmed as fixed. Use `pg_dump` for data you need.
 - Shared-database mode is experimental. After you give a shared tenant its own database, code that still calls `SharedDatabase::run` for it writes to the old shared rows.
