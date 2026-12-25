@@ -2,6 +2,7 @@
 
 mod boot;
 mod claims;
+#[cfg(any(feature = "mysql", feature = "postgres"))]
 mod danger_live;
 #[cfg(feature = "central-console")]
 mod demo;

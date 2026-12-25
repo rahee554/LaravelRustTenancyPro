@@ -43,7 +43,7 @@ impl Cancel {
     }
 
     /// Never asks the work to stop.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "sqlite"))]
     pub(crate) fn never() -> Self {
         Self {
             dropped: Arc::default(),
@@ -55,7 +55,7 @@ impl Cancel {
     }
 
     /// Stops the work at the check after `passes` of them.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "sqlite"))]
     pub(crate) fn after(passes: u32) -> Self {
         Self {
             passes: Some(std::cell::Cell::new(passes)),

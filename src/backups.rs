@@ -21,7 +21,9 @@ use crate::ops::backup::{
 };
 use crate::ops::delete::{DeletionSchedule, PurgeEntry, StopBeforeDrop};
 use crate::ops::restore::{RestoreReport, RestoreRequest};
-use crate::ops::tenant_backup::{BackupEngine, BackupTenantBeforeDrop, TenantBackups};
+#[cfg(feature = "central-console")]
+use crate::ops::tenant_backup::BackupEngine;
+use crate::ops::tenant_backup::{BackupTenantBeforeDrop, TenantBackups};
 use crate::tenant_folder::TenantFolders;
 
 mod engine;
@@ -54,6 +56,7 @@ impl Setup {
     }
 
     /// For a caller that knows the engine of its tenant.
+    #[cfg(feature = "central-console")]
     pub(crate) async fn with_engine(engine: BackupEngine, routines: bool) -> laravel::Result<Self> {
         Self::with(Engines::only(engine), routines).await
     }

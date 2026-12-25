@@ -33,15 +33,17 @@ use crate::plan::{Target, modules_to_seed};
 use crate::seeding::{ModuleSeeders, SeedLedger};
 use crate::tenant::{Tenant, TenantId};
 
-#[cfg(any(test, all(feature = "sqlite", feature = "admin-console")))]
+#[cfg(all(feature = "sqlite", feature = "admin-console"))]
 pub(crate) use guard::during_create;
-#[cfg(any(test, feature = "mysql"))]
+#[cfg(feature = "mysql")]
 pub(crate) use guard::mysql_registered;
 pub(crate) use guard::{declare_stacks, problem as stack_problem, serve};
 pub use loader::{ModuleTenantConnections, ModuleTenantLoader};
 pub(crate) use row::Central;
 use row::{Home, TenantRow};
-pub(crate) use runner::{check_requested, names, run_locked};
+#[cfg(feature = "postgres")]
+pub(crate) use runner::run_locked;
+pub(crate) use runner::{check_requested, names};
 #[cfg(feature = "postgres")]
 pub(crate) use sets::differ;
 

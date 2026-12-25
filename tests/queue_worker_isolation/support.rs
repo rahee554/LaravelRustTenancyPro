@@ -23,6 +23,7 @@ use laravel_rust_tenancy_pro::{ConnectionSettings, PoolBudget, PoolLimits, Tenan
 /// Connection name of the database queue (the `jobs` table in the central database).
 pub const DATABASE_QUEUE: &str = "central_queue";
 /// Connection name of the Redis queue, and of the Redis connection it uses.
+#[cfg(feature = "redis")]
 pub const REDIS_QUEUE: &str = "tp_qwi_redis";
 
 /// A tag unique to this process (base 36 of its start time). Every database, table-owning name,

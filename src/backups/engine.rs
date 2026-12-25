@@ -31,6 +31,7 @@ pub(super) async fn registered() -> laravel::Result<Engines> {
 
 impl Engines {
     /// For a caller that knows the engine of its tenant.
+    #[cfg(feature = "central-console")]
     pub(super) fn only(engine: BackupEngine) -> Self {
         Self {
             served: None,

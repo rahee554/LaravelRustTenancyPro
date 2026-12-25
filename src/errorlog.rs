@@ -81,7 +81,7 @@ pub(crate) async fn dropped() -> u64 {
 }
 
 /// Writes what is queued now.
-#[cfg(test)]
+#[cfg(all(test, feature = "sqlite"))]
 pub(crate) async fn flush() {
     if let Ok(log) = laravel::resolve::<ErrorLog>().await {
         log.drain().await;
