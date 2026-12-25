@@ -12,15 +12,17 @@ use super::engine::TenantEngine;
 use super::engines::TenantEngines;
 use super::not_found::not_found;
 use super::outdated::forget_outdated;
-use super::routing::{RoutingError, route};
+use super::routing::{RoutingError, admit_shared, route};
 use super::settings::ConnectionSettings;
 use crate::config::TenancyConfig;
+use crate::identity::admission;
 use crate::pool::{
     ConnectionEngine, ConnectionSink, PoolBudget, PoolError, PoolLimits, PoolLimitsError,
 };
 use crate::queue::stamp_dispatch;
 #[cfg(feature = "postgres")]
 use crate::scope::TenantScope;
+use crate::servers::Pin;
 #[cfg(feature = "postgres")]
 use crate::shared_database::SharedDatabase;
 #[cfg(feature = "sqlite")]
@@ -38,6 +40,8 @@ struct ManagerSink<'a> {
     /// The engine `config` is for; the budget refuses an open pool of another engine or SQLite
     /// directory.
     engine: &'a TenantEngine,
+    /// The registered server's pin ([`ConnectionSink::pin`]).
+    pin: Option<&'a str>,
 }
 
 impl ConnectionSink for ManagerSink<'_> {
@@ -57,6 +61,10 @@ impl ConnectionSink for ManagerSink<'_> {
 
     fn directory(&self) -> Option<&Path> {
         self.engine.directory()
+    }
+
+    fn pin(&self) -> Option<&str> {
+        self.pin
     }
 }
 
@@ -197,21 +205,46 @@ impl TenantConnection {
 
 impl Middleware for TenantConnection {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        if let Err(err) = admit_shared(request.extension::<TenantContext>(), &self.pools) {
+            forget_outdated(&request, &self.pools);
+            return refuse(&err, request.wants_json());
+        }
         #[cfg(feature = "postgres")]
         if let Some((shared, scope)) = self.shared_for(&request) {
             return shared.serve(&scope, request, next).await;
         }
+        if let Some(context) = request.extension::<TenantContext>()
+            && let Ok(engine) = self.engines.resolve(&context.tenant().database)
+        {
+            let tenant = context.tenant();
+            engine.ready(&tenant.id, &tenant.database.name).await;
+        }
+        let servable = request
+            .extension::<TenantContext>()
+            .filter(|context| context.tenant().status.is_servable())
+            .cloned();
+        // Also for a pool that is open already: its server may have lost its trust since.
+        let pin = match &servable {
+            Some(context) => match admission::server(context.tenant()).await {
+                Ok(pin) => pin,
+                Err(refusal) => {
+                    forget_outdated(&request, &self.pools);
+                    return refuse(&refusal.into(), request.wants_json());
+                }
+            },
+            None => None,
+        };
         let lease = {
             let manager = db::manager();
-            let served = match request.extension::<TenantContext>() {
-                Some(context) if context.tenant().status.is_servable() => {
+            let served = match &servable {
+                Some(context) => {
                     Some(self.connection_config(context.tenant()).map_err(|err| {
                         // The old database of a moved tenant may be gone already.
                         forget_outdated(&request, &self.pools);
                         abort(&err)
                     })?)
                 }
-                _ => None,
+                None => None,
             };
             // Without a servable tenant `route` refuses before it uses the sink.
             let (engine, config) = match served {
@@ -222,6 +255,7 @@ impl Middleware for TenantConnection {
                 manager: &manager,
                 config,
                 engine,
+                pin: pin.as_ref().map(Pin::key),
             };
             route(request.extension::<TenantContext>(), &self.pools, &sink)
         };
@@ -232,9 +266,13 @@ impl Middleware for TenantConnection {
                 return refuse(&err, request.wants_json());
             }
         };
+        if let Err(refusal) = admission::pool(&lease, pin.as_ref()).await {
+            forget_outdated(&request, &self.pools);
+            return refuse(&refusal.into(), request.wants_json());
+        }
         // Jobs dispatched from this request carry the tenant id the resolver put in the request
         // extensions (never raw input). Reached only with a servable tenant: `route` refused the rest.
-        if let Some(context) = request.extension::<TenantContext>() {
+        if let Some(context) = &servable {
             stamp_dispatch(context);
             lend(&lease);
         }
@@ -269,7 +307,7 @@ fn refuse(err: &RoutingError, wants_json: bool) -> laravel::Result<Response> {
     match err {
         RoutingError::MissingTenant | RoutingError::NotServable(_) => Ok(not_found()),
         RoutingError::Pool(PoolError::EngineMismatch) => Err(abort(err)),
-        RoutingError::Pool(_) => Ok(busy(err, wants_json)),
+        RoutingError::Pool(_) | RoutingError::Unverified => Ok(busy(err, wants_json)),
         _ => Err(abort(err)),
     }
 }

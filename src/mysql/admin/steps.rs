@@ -7,6 +7,7 @@ use laravel::db::{AssertSqlSafe, Connection};
 
 use crate::backend::{BackendError, BackendResult, TenancyBackend};
 use crate::database_mode::DatabaseMode;
+use crate::identity::{MarkAction, admission};
 use crate::ops::admin::NewTenant;
 use crate::plan::Target;
 use crate::tenant::{DatabaseName, TenantId};
@@ -205,6 +206,9 @@ pub(super) async fn migrate_database(
     if !dedicated(settings) {
         return Ok(());
     }
+    // Before the first migration, with the setting on or off.
+    let marked = backend.database_mark(&new.id, MarkAction::Write).await?;
+    admission::created(&marked)?;
     let target = Target::Tenant(new.id.as_str().to_owned());
     let expected = backend.expected_migrations(&target).await?;
     let recorded = backend.recorded_migrations(&target).await?;

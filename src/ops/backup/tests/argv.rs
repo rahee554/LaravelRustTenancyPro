@@ -20,6 +20,7 @@ fn dump_argv_is_exact_and_has_no_password() {
             "--skip-routines",
             "--skip-triggers",
             "--skip-events",
+            "--ignore-table=tenant_a.tenancy_identity",
             "--no-tablespaces",
             "--databases",
             "tenant_a"

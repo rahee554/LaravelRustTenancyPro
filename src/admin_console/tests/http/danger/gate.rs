@@ -67,7 +67,13 @@ async fn the_exact_target_must_be_typed() {
     let (owner, actions) = ready().await;
     for action in &actions {
         let page = owner.page(&action.page).await;
-        for typed in ["", "yes", &action.word.to_uppercase(), "acme2"] {
+        for typed in [
+            "",
+            "yes",
+            &action.word.to_uppercase(),
+            "acme2",
+            &format!(" {} ", action.word),
+        ] {
             let refused = owner.send(&page, action.to, typed).await;
             assert_eq!(refused.status().as_u16(), 422, "{} {typed}", action.to);
             assert!(refused.text().contains("does not match"));

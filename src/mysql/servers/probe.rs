@@ -100,6 +100,14 @@ impl ServerProbe for MysqlServers {
         })
     }
 
+    fn confirm<'a>(
+        &'a self,
+        connection: &'a Connection,
+        record: &'a ServerRecord,
+    ) -> BoxFuture<'a, Result<(), ServerError>> {
+        Box::pin(confirm(connection, record))
+    }
+
     fn seal(&self, record: &ServerRecord) -> Result<String, ServerError> {
         let key = std::env::var(REGISTRY_KEY_ENV).map_err(|_| ServerError::NoKey)?;
         seal_with(&Secret::new(key), record)

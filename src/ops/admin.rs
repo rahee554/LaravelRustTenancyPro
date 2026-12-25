@@ -8,15 +8,14 @@
 mod create_step;
 mod error;
 #[cfg(feature = "laravel")]
+mod leftovers;
+#[cfg(feature = "laravel")]
 pub(crate) mod lookup;
 mod port;
 mod provision;
 #[cfg(feature = "admin-console")]
 mod rename;
-#[cfg(any(
-    feature = "postgres",
-    all(feature = "sqlite", feature = "admin-console")
-))]
+#[cfg(any(feature = "postgres", all(feature = "sqlite", feature = "laravel")))]
 pub(crate) mod rows;
 mod same_server;
 mod status;
@@ -24,6 +23,8 @@ mod status;
 pub use create_step::CreateStep;
 pub(crate) use create_step::StepReport;
 pub use error::AdminError;
+#[cfg(feature = "laravel")]
+pub use leftovers::clear_leftovers;
 pub use port::{DomainInsert, DomainSet, DueDrop, NewTenant, TenantAdmin, TenantSummary};
 pub use provision::create_tenant;
 pub(crate) use provision::{Wanted, create_tenant_reported};
@@ -86,7 +87,8 @@ pub async fn show_tenant(admin: &dyn TenantAdmin, id: &str) -> Result<TenantSumm
         .ok_or_else(|| AdminError::Unknown(id.to_string()))
 }
 
-/// `tenant:drop`: drops a tenant's own database. Every refusal happens before the port is called.
+/// Drops a tenant's own database at once and makes no backup: `tenant:drop --now --no-backup`.
+/// [`drop_now`](crate::ops::delete::drop_now) runs a hook, such as a backup, first. Every refusal happens before the port is called.
 ///
 /// Requires `confirm` to equal the tenant id exactly, an existing tenant that is not active, and a
 /// database name that is not the central one.
@@ -101,6 +103,17 @@ pub async fn drop_tenant(
     id: &str,
     confirm: Option<&str>,
 ) -> Result<TenantId, AdminError> {
+    let tenant = droppable(admin, id, confirm).await?;
+    drop_checked(admin, &tenant).await?;
+    Ok(tenant.id)
+}
+
+/// The checks of [`drop_tenant`], and the tenant that passed them. Writes nothing.
+pub(crate) async fn droppable(
+    admin: &dyn TenantAdmin,
+    id: &str,
+    confirm: Option<&str>,
+) -> Result<TenantSummary, AdminError> {
     let id = TenantId::new(id)?;
     if confirm != Some(id.as_str()) {
         return Err(AdminError::ConfirmationRequired(id.to_string()));
@@ -117,12 +130,30 @@ pub async fn drop_tenant(
             tenant.database.as_str().to_owned(),
         ));
     }
-    if !admin.drop_tenant(&id, &tenant.database).await? {
-        return Ok(id); // another run removed it meanwhile and sent the event
+    Ok(tenant)
+}
+
+/// Drops a tenant that passed [`droppable`], and tells the application.
+pub(crate) async fn drop_checked(
+    admin: &dyn TenantAdmin,
+    tenant: &TenantSummary,
+) -> Result<(), AdminError> {
+    if !admin.drop_tenant(&tenant.id, &tenant.database).await? {
+        return Ok(()); // another run removed it meanwhile and sent the event
     }
     #[cfg(feature = "laravel")]
-    let _ = crate::lifecycle::fire(crate::lifecycle::TenantDropped::new(&id, tenant.status)).await;
-    Ok(id)
+    let _ = crate::lifecycle::fire(crate::lifecycle::TenantDropped::new(
+        &tenant.id,
+        tenant.status,
+    ))
+    .await;
+    Ok(())
+}
+
+/// The command that removes a tenant whose creation, or whose deletion, stopped half way. There is
+/// no backup to make of it: its database may be gone or half made.
+pub(crate) fn give_up_command(id: &str) -> String {
+    format!("tenant:drop {id} --confirm={id} --now --no-backup")
 }
 
 /// `tenant:migrate-status`: read-only, reusing [`check`]. With an id it reports that tenant (an

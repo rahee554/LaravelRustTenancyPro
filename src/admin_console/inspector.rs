@@ -55,6 +55,7 @@ pub(crate) async fn look(id: &str) -> Result<Structure, Problem> {
         .map_err(|_| Problem::UnknownEngine)?;
     let config = laravel::config();
     let settings = ConnectionSettings::from_config(config.section::<TenancyConfig>());
+    engine.ready(&tenant.id, &tenant.database.name).await;
     let connection = engine
         .connection_config(&settings, &tenant, 1)
         .map_err(|_| Problem::Unreachable)?;

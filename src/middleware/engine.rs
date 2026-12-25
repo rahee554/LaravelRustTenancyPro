@@ -29,7 +29,7 @@ use crate::pool::ConnectionEngine;
 use crate::postgres::PostgresConnectionSettings;
 #[cfg(feature = "sqlite")]
 use crate::sqlite::SqliteDirectory;
-use crate::tenant::Tenant;
+use crate::tenant::{DatabaseName, Tenant, TenantId};
 
 /// An engine this process serves tenant databases on. `Debug` prints no path.
 ///
@@ -124,6 +124,19 @@ impl TenantEngine {
             .connection_config(tenant, max_connections)
             .map_err(|_| HostError),
         }
+    }
+
+    /// Before a tenant's connection is configured: puts back the SQLite file that a drop which was
+    /// cut off left aside. An error is logged; the missing file is then refused as always.
+    pub(crate) async fn ready(&self, id: &TenantId, database: &DatabaseName) {
+        #[cfg(feature = "sqlite")]
+        if let Self::Sqlite(directory) = self
+            && let Err(error) = crate::sqlite::dropping::recover(directory, id, database).await
+        {
+            tracing::error!(%error, "a tenant database could not be put back");
+        }
+        #[cfg(not(feature = "sqlite"))]
+        let _ = (id, database);
     }
 
     /// What tells one set of SQLite tenant files from another ([`SqliteDirectory::identity`]:

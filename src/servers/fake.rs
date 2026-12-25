@@ -54,13 +54,13 @@ impl ServerStore for Fake {
     fn set_fingerprint<'a>(
         &'a self,
         name: &'a str,
-        fingerprint: &'a str,
+        fingerprint: Option<&'a str>,
         seal: &'a str,
     ) -> BoxFuture<'a, Result<(), ServerError>> {
         Box::pin(async move {
             for record in self.records.lock().unwrap().iter_mut() {
                 if record.name == name {
-                    record.fingerprint = Some(fingerprint.to_owned());
+                    record.fingerprint = fingerprint.map(str::to_owned);
                     record.seal = Some(seal.to_owned());
                 }
             }
@@ -102,6 +102,21 @@ impl ServerProbe for Fake {
                 .unwrap()
                 .clone()
                 .ok_or_else(|| ServerError::Unreachable(record.name.clone()))
+        })
+    }
+
+    /// Whatever the connection is, the server on it is the one the test says is seen.
+    fn confirm<'a>(
+        &'a self,
+        _: &'a laravel::db::Connection,
+        record: &'a ServerRecord,
+    ) -> BoxFuture<'a, Result<(), ServerError>> {
+        Box::pin(async move {
+            let seen = self.fingerprint(record).await?;
+            match &record.fingerprint {
+                Some(trusted) if *trusted == seen => Ok(()),
+                _ => Err(ServerError::Untrusted(record.name.clone())),
+            }
         })
     }
 

@@ -12,15 +12,36 @@ pub struct PoolLease {
     state: Arc<Mutex<State>>,
     tenant: TenantId,
     connection: String,
+    #[cfg_attr(not(feature = "laravel"), allow(dead_code))]
+    check: Check,
 }
 
+/// The check of one registration (`check.rs`); nothing to check without the framework.
+#[cfg(feature = "laravel")]
+pub(super) type Check = Arc<super::PoolCheck>;
+/// The check of one registration; nothing to check without the framework.
+#[cfg(not(feature = "laravel"))]
+pub(super) type Check = [(); 0];
+
 impl PoolLease {
-    pub(super) fn new(state: Arc<Mutex<State>>, tenant: TenantId, connection: String) -> Self {
+    pub(super) fn new(
+        state: Arc<Mutex<State>>,
+        tenant: TenantId,
+        connection: String,
+        check: Check,
+    ) -> Self {
         Self {
             state,
             tenant,
             connection,
+            check,
         }
+    }
+
+    /// The check of the registration this lease was given on.
+    #[cfg(feature = "laravel")]
+    pub(crate) fn check(&self) -> &super::PoolCheck {
+        &self.check
     }
 
     /// The connection name to run the tenant's queries on.

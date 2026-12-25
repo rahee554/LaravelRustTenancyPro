@@ -46,7 +46,7 @@ pub use tenant_job::{JobPolicy, JobRefusal, RefusalAction, TenantStamp, run_in_t
 // framework request path, so it cannot pass an arbitrary loader to mint one without a job body.
 pub(crate) use tenant_job::restore_tenant;
 #[cfg(feature = "laravel")]
-pub(crate) use worker::Denied;
+pub(crate) use worker::{Denied, OUTDATED};
 #[cfg(feature = "laravel")]
 pub use worker::{TENANT_MARKER, TenantJob, TenantJobRuntime, TenantLoader};
 

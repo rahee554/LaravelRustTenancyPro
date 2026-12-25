@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use laravel::db::{Values, col};
 
-use super::{BASE, Site, World};
+use super::{BASE, Scratch, Site, World};
 use crate::admin_console::notices::ConsoleNotices;
 use crate::admin_console::tests::central;
 use crate::admin_console::tests::world::SHOP;
@@ -21,7 +21,11 @@ pub(super) struct Ready {
 
 pub(super) async fn ready(behind: &[&str]) -> Ready {
     let (site, world) = Site::with_world(behind).await;
-    seed(&site, &world).await;
+    signed_in(site, &world).await
+}
+
+async fn signed_in(site: Site, world: &World) -> Ready {
+    seed(&site, world).await;
     let cookie = site.sign_in().await;
     let token = site.token(&cookie).await;
     Ready {
@@ -105,6 +109,27 @@ impl Ready {
             .scope(async || ConsoleNotices::default().message("acme.test").await)
             .await
     }
+}
+
+/// The entry is saved for the commands that skip such a tenant, but the page may not say that
+/// visitors are stopped.
+#[laravel::test]
+async fn the_maintenance_button_names_the_line_an_application_lacks() {
+    let scratch = Scratch::new();
+    let world = World::new(&scratch.0, &[]).without_http();
+    let ready = signed_in(Site::build(scratch, Some(&world)).await, &world).await;
+    let form = [("csrf", ready.token.as_str()), ("state", "on")];
+    let url = format!("{BASE}/tenants/acme/maintenance");
+    let response = ready.site.post(&url, &form, Some(&ready.cookie)).await;
+    assert_eq!(response.status().as_u16(), 409);
+    let page = response.text();
+    assert!(page.contains("visitors do not see it"), "{page}");
+    assert!(page.contains("with_http(resolver, tenancy)"), "{page}");
+    assert_eq!(ready.site.count("tenancy_maintenance").await, 1);
+
+    // Nothing is left that visitors could see.
+    let off = [("state", "off")];
+    assert_eq!(ready.act("/tenants/acme/maintenance", &off).await.0, 303);
 }
 
 #[laravel::test]

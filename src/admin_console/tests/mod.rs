@@ -2,6 +2,7 @@
 
 mod boot;
 mod claims;
+#[cfg(any(feature = "mysql", feature = "postgres"))]
 mod danger_live;
 #[cfg(feature = "central-console")]
 mod demo;
@@ -10,7 +11,9 @@ mod jobs;
 mod module_seeding;
 mod modules;
 mod names;
+mod recreated;
 mod sign_in;
+mod sqlite_drops;
 mod sqlite_tenants;
 mod stores;
 mod world;

@@ -1,8 +1,10 @@
 //! Tests for the tenant resolution step.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 
 use laravel::Application;
+use laravel::axum::extract::ConnectInfo;
 use laravel::testing::MakesHttpRequests;
 
 use super::*;

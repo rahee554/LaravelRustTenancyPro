@@ -225,3 +225,25 @@ async fn link_body() {
     assert!(disk.get("link/acme.sqlite").await.is_err());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The files of a tenant are where its backup reads them, whatever folder the process started in:
+/// the framework puts a disk's relative root below the application's base path
+/// (`laravel-rust-http-0.5.0/src/storage.rs:145`), and so does `TenantFolders::of_application`.
+#[laravel::test]
+async fn the_disk_writes_where_backups_read_wherever_the_process_started() {
+    in_app(place_body).await;
+}
+
+async fn place_body() {
+    let base = base("place");
+    assert!(!std::env::current_dir().unwrap().starts_with(&base));
+    let manager = StorageManager::new(&Filesystems::default(), &base);
+    let ctx = context("place-acme", &db()).await;
+    let disk = tenant_disk(&manager, &ctx, &StorageSettings::local()).unwrap();
+    disk.put("a.txt", "mine").await.unwrap();
+    let folders = laravel_rust_tenancy_pro::TenantFolders::of_application(&base);
+    let file = folders.files(&ctx.tenant().id).join("a.txt");
+    assert_eq!(std::fs::read(file).unwrap(), b"mine");
+    assert!(!std::path::Path::new("storage/tenants/place-acme").exists());
+    let _ = std::fs::remove_dir_all(&base);
+}

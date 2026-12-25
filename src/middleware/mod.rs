@@ -42,7 +42,7 @@
 //! type and id, and `Auth::attempt(..).throttle(..)` counts by login and network, all in the default
 //! cache store and without the tenant
 //! (`laravel-rust-http-0.5.0/src/http/middleware/throttle.rs:184-213`, `src/auth/guard.rs:1125`).
-//! Unless that store is itself per tenant, two tenants share these counters, and a successful
+//! Unless that store is itself per tenant, as with `CACHE_STORE=tenant` (see [`cache`](crate::cache)), two tenants share these counters, and a successful
 //! sign-in on one tenant clears the login counter of the other (`guard.rs:1173`). On tenant routes
 //! use `TenantThrottle` instead of `Throttle`, and `laravel::rate_limit` with `tenant_login_key`
 //! instead of `.throttle(..)` (both feature `laravel`).
@@ -88,7 +88,11 @@ pub use layer::TenantConnection;
 #[cfg(feature = "laravel")]
 pub use login_limit::tenant_login_key;
 #[cfg(feature = "laravel")]
-pub use maintenance::{CentralMaintenance, maintenance_response};
+pub use maintenance::{
+    CentralMaintenance, MaintenancePage, MaintenanceVisit, maintenance_response,
+};
+#[cfg(feature = "laravel")]
+pub(crate) use maintenance::{MaintenanceFront, MaintenanceGuard};
 #[cfg(feature = "laravel")]
 pub use not_found::not_found;
 pub use not_found::{NOT_FOUND_BODY, NOT_FOUND_CONTENT_TYPE, NOT_FOUND_HEADERS, NOT_FOUND_STATUS};
@@ -97,16 +101,15 @@ pub(crate) use outdated::forget_outdated;
 #[cfg(feature = "laravel")]
 pub use primary_domain::RedirectToPrimaryDomain;
 #[cfg(feature = "laravel")]
-pub(crate) use resolution::request_host;
-#[cfg(feature = "laravel")]
 pub use resolution::{
     InitializeTenancy, ResolveRequestError, request_parts, resolve_cached, resolve_request,
 };
+#[cfg(feature = "laravel")]
+pub(crate) use resolution::{ResolverParts, request_host};
+pub(crate) use routing::admit_shared;
 pub use routing::{RoutingError, route};
 #[cfg(feature = "mysql")]
 pub(crate) use settings::as_mariadb;
-#[cfg(feature = "mysql")]
-pub(crate) use settings::require_verified_tls;
 #[cfg(feature = "laravel")]
 pub use settings::{ConnectionSettings, HostError};
 #[cfg(feature = "laravel")]

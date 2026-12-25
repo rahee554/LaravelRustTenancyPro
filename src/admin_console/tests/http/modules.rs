@@ -1,5 +1,6 @@
 //! The module pages and their forms.
 
+mod command;
 mod migrate;
 
 use std::time::Duration;

@@ -10,9 +10,8 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Connection};
 
 use crate::backend::{BackendError, BackendResult};
-use crate::middleware::require_verified_tls;
 use crate::pool::ConnectionEngine;
-use crate::servers::{ServerError, ServerRecord};
+use crate::servers::{ServerError, ServerRecord, pins};
 
 use crate::mysql::central::fail;
 use crate::mysql::engine::ensure_mysql;
@@ -80,7 +79,7 @@ pub(super) async fn admin_target(
         Ok(Some(record)) => {
             let config = server_config(settings, &record).map_err(refused)?;
             // Tenant connections this process opens there (login checks, migrations) verify too.
-            require_verified_tls(&record.address, &record.ca_file)
+            pins::require(&record.address, &record, &registry(settings))
                 .map_err(|e| fail("refusing", e))?;
             Ok(AdminTarget {
                 engine: Some(record.engine.engine()),

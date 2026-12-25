@@ -15,18 +15,19 @@ use crate::identifiers::validate_identifier;
 use crate::tenant::{TenantDatabase, TenantId};
 
 mod error;
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
+#[cfg(any(feature = "sqlite", feature = "laravel"))]
 pub(crate) mod files;
 mod location;
 mod lock;
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-mod manifest;
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
+#[cfg(any(feature = "sqlite", feature = "laravel"))]
+pub(crate) mod manifest;
+#[cfg(any(feature = "sqlite", feature = "laravel"))]
 pub(crate) mod offload;
 pub(crate) mod option_file;
 pub(crate) mod partial;
 pub(crate) mod process;
 mod run;
+pub(crate) mod scope;
 mod stop;
 mod tool;
 pub use error::BackupError;
@@ -34,6 +35,7 @@ pub use location::BackupLocation;
 pub(crate) use lock::OperationLock;
 pub use process::{SystemRunner, TOOL_TIMEOUT};
 pub use run::{BackupReport, backup_tenant};
+pub use scope::BackupScope;
 pub use stop::{StopFlag, StoppableRunner};
 pub use tool::{ProcessRunner, ToolCommand, ToolIo, ToolOutput};
 
@@ -149,6 +151,9 @@ pub fn dump_command(
     let mut args = connection_args(db)?;
     args.extend(["--set-gtid-purged=OFF", "--single-transaction"].map(str::to_owned));
     args.extend(routine_args(settings.routines).map(str::to_owned));
+    // The mark is about the database, not its data: a restore writes it itself.
+    let (name, mark) = (db.name.as_str(), crate::identity::MARK_TABLE);
+    args.push(format!("--ignore-table={name}.{mark}"));
     args.extend(["--no-tablespaces", "--databases"].map(str::to_owned));
     args.push(db.name.as_str().to_owned());
     Ok(ToolCommand {

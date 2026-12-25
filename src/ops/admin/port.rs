@@ -98,7 +98,7 @@ pub enum DomainInsert {
 ///
 /// # Operator recovery
 ///
-/// - After a failed `tenant:drop`, rerun the same `tenant:drop <id> --confirm=<id>` command. It is
+/// - After a failed `tenant:drop`, run `tenant:drop <id> --confirm=<id> --now --no-backup`. It is
 ///   safe to repeat and finishes whatever remains.
 /// - After a failed `tenant:create` the command rolls back what it made. If it reports leftovers,
 ///   rerun the same `tenant:create` (it resumes a row still marked provisioning) or remove them with

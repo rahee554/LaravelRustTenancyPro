@@ -15,7 +15,7 @@ use crate::pool::{PoolLease, ReadTime};
 use crate::queue::{
     JobPolicy, JobRefusal, TenantJobRuntime, TenantStamp, restore_tenant, stamp_dispatch,
 };
-use crate::run_each::lease_waiting;
+use crate::run_each::{NoLease, lease_waiting};
 use crate::tenant::TenantId;
 
 /// Runs `work` in the tenant `id`, from code that is in no tenant: a command, a scheduled task, a
@@ -24,7 +24,8 @@ use crate::tenant::TenantId;
 /// The tenant is loaded again each time through the registered [`TenantJobRuntime`], and only an
 /// active tenant is entered. `work` is called with the tenant on the tenant's connection, so what it
 /// does before its first `.await` is in the tenant too. Jobs it dispatches run for the tenant, and
-/// log lines carry the tenant's id. A full pool budget is waited for, two seconds at most.
+/// log lines carry the tenant's id. A full pool budget is waited for, two seconds at most, and a tenant
+/// that moves to another database meanwhile is loaded again.
 ///
 /// The caller's own state never changes, so there is nothing to restore after an error, a panic or
 /// a cancelled call. In the tenant there is no request: URL helpers start with `APP_URL`.
@@ -96,9 +97,13 @@ async fn open(id: &TenantId) -> Result<(TenantContext, Arc<PoolLease>), NoTenant
         _ => NoTenant::Unknown(id.clone()),
     })?
     .read_at(read);
-    let lease = lease_waiting(&runtime, &tenant)
-        .await
-        .map_err(NoTenant::Unavailable)?;
+    let (tenant, lease) =
+        lease_waiting(&runtime, tenant)
+            .await
+            .map_err(|refusal| match refusal {
+                NoLease::NotServable(_) => NoTenant::NotServable(id.clone()),
+                NoLease::Failed(message) => NoTenant::Unavailable(message),
+            })?;
     Ok((tenant, Arc::new(lease)))
 }
 

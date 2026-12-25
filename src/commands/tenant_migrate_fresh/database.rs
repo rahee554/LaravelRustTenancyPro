@@ -15,6 +15,7 @@ use laravel::db::{self, Connection, Driver};
 use crate::backend::{BackendError, BackendResult, BoxFuture, TenancyBackend};
 use crate::commands::TenantModuleStore;
 use crate::config::TenancyConfig;
+use crate::identity::{MarkAction, admission};
 use crate::middleware::{ConnectionSettings, TenantEngine, TenantEngines, registered_engines};
 use crate::modules::TenantModules;
 use crate::ops::fresh::{DatabaseIdentity, FreshDatabase};
@@ -225,6 +226,13 @@ impl FreshDatabase for FrameworkDatabase {
             let central = db::connection(&laravel::config().database.default)
                 .map_err(|e| fail("the central database connection is unavailable", e))?;
             let central = identity(&central).await?;
+            #[cfg(feature = "sqlite")]
+            if let Ok(BackupEngine::Sqlite(files)) = self.engine.engine_for(&tenant.database) {
+                let engine = TenantEngine::Sqlite(files);
+                engine.ready(&tenant.id, &tenant.database.name).await;
+            }
+            let mark = self.backend.database_mark(&tenant.id, MarkAction::Read);
+            admission::allowed(&mark.await?)?;
             let connection = self.open(tenant)?;
             let own = identity(&connection).await;
             connection.close().await;
@@ -237,7 +245,10 @@ impl FreshDatabase for FrameworkDatabase {
             let connection = self.open(tenant)?;
             let dropped = laravel_database::db::migrations::database::drop_all(&connection).await;
             connection.close().await;
-            dropped.map_err(|e| fail("the database refused the drop", e))
+            dropped.map_err(|e| fail("the database refused the drop", e))?;
+            // The mark went with the tables; the migrations that follow ask for it.
+            let mark = self.backend.database_mark(&tenant.id, MarkAction::Write);
+            admission::created(&mark.await?)
         })
     }
 

@@ -27,6 +27,10 @@ impl TenantResolver for PathResolver {
     fn resolve(&self, request: &RequestParts) -> Result<Option<TenantKey>, ResolveError> {
         first_segment(&request.path, is_default_reserved)
     }
+
+    fn address(&self, path: &str, tenant: &TenantId) -> String {
+        format!("/{tenant}{}", path.trim_end_matches('/'))
+    }
 }
 
 /// Like [`PathResolver`], with the application's own reserved names. `tenancy-pro`, the Admin
@@ -48,6 +52,10 @@ impl TenantResolver for ReservedPathResolver {
         first_segment(&request.path, |name| {
             name.eq_ignore_ascii_case(CONSOLE) || self.reserved.contains(name)
         })
+    }
+
+    fn address(&self, path: &str, tenant: &TenantId) -> String {
+        format!("/{tenant}{}", path.trim_end_matches('/'))
     }
 }
 

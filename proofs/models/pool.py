@@ -1,13 +1,13 @@
 """Model of the tenant pool budget, src/pool/budget.rs as it is on 2026-12-25 (called B).
 
-Every call runs under one lock (B:190, B:302, lease.rs:48), so a call is one step and the calls of all threads can come
+Every call runs under one lock (B:190, B:312, lease.rs:48), so a call is one step and the calls of all threads can come
 in any order. A request holds a lease for as long as its handler runs, and a transaction lives inside the handler.
 
 `acquire` never waits: a request that gets no pool is refused at once (503). Waiting with a time limit happens later,
 for a connection inside the leased pool, in the framework, and is not modelled.
 
 Left out: another database engine or directory (refused, B:188 and B:204), work started with `tokio::spawn` (it holds no lease,
-src/pool/mod.rs:46), and connections that an evicted pool still has to close.
+src/pool/mod.rs:47), and connections that an evicted pool still has to close.
 A record from before the tenant moved is refused before any of this (B:194): see `pool_place.py`.
 """
 from typing import NamedTuple
@@ -74,7 +74,7 @@ def release(slots, tenant):
 
 
 def evict(slots, tenant):
-    """B:301: (slots, whether it was removed)."""
+    """B:311: (slots, whether it was removed)."""
     for slot in slots:
         if slot.tenant == tenant and slot.leases == 0:
             return tuple(s for s in slots if s != slot), True

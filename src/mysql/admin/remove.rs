@@ -25,6 +25,8 @@ use crate::mysql::sql;
 use crate::mysql::user::{AccountAdmin, drop_user};
 
 use super::endpoint::{ServerEndpoint, ensure_same_server};
+use super::guard::RESERVED;
+use super::mark;
 use super::target::target_of;
 
 /// Whether the stored account is one of the two names generated for `database`: the one
@@ -135,12 +137,29 @@ async fn drop_locked(
                 }
             }
             let row = row_from(&row)?;
+            let stage = tx
+                .query("SELECT provisioning FROM tenants WHERE id = ?")
+                .bind(id.as_str())
+                .select_one()
+                .await?;
+            let stage = stage.map(|s| s.try_get::<i64>("provisioning"));
+            // The create stopped before it recorded a database of its own: one of this name is
+            // somebody else's, or the empty one it was about to record. Only the row goes.
+            let stage = stage.transpose()?;
+            let foreign = stage == Some(RESERVED);
+            // A create that stopped between making the database and marking it.
+            let unmarked = stage.is_some_and(|stage| stage != 0);
             check_and_drop(
                 settings,
                 &row,
                 database,
                 &target.endpoint,
-                async |db, account| drop_database_and_user(&admin, db, account).await,
+                async |db, account| {
+                    if !foreign {
+                        mark::refuse_other(&admin, id, db, unmarked).await?;
+                    }
+                    drop_what_it_made(&admin, id, db, account, foreign).await
+                },
             )
             .await?;
             tx.query("DELETE FROM tenants WHERE id = ?")
@@ -209,6 +228,23 @@ fn guard(status: &str, mode: Option<&str>) -> BackendResult<()> {
         ));
     }
     Ok(())
+}
+
+/// [`drop_database_and_user`], unless the tenant made no database of its own (`foreign`).
+async fn drop_what_it_made(
+    admin: &impl AccountAdmin,
+    id: &TenantId,
+    database: &DatabaseName,
+    account: Option<&(DbUser, DbHost)>,
+    foreign: bool,
+) -> BackendResult<()> {
+    if foreign {
+        tracing::warn!(target: "tenancy_pro::admin", tenant = id.as_str(),
+            "the unfinished tenant recorded no database of its own, so a database of that name \
+             stays");
+        return Ok(());
+    }
+    drop_database_and_user(admin, database, account).await
 }
 
 /// The DDL `drop_tenant` sends: `DROP DATABASE IF EXISTS`, then `DROP USER IF EXISTS` for the one

@@ -5,10 +5,14 @@
 //! framework `Migrations` set.
 
 mod error;
+mod extras;
 
 pub use error::{ModuleError, validate_key};
 
 use std::collections::{BTreeMap, BTreeSet};
+
+use crate::module_rules::{Rules, Start};
+use crate::module_types::TenantTypes;
 
 /// The always-enabled module. It is added to every tenant automatically.
 pub const CORE: &str = "core";
@@ -18,6 +22,8 @@ pub const CORE: &str = "core";
 pub struct ModuleSpec {
     key: String,
     requires: Vec<String>,
+    label: Option<String>,
+    start: Option<Start>,
 }
 
 impl ModuleSpec {
@@ -28,6 +34,8 @@ impl ModuleSpec {
         Ok(Self {
             key,
             requires: Vec::new(),
+            label: None,
+            start: None,
         })
     }
 
@@ -49,13 +57,25 @@ impl ModuleSpec {
 #[derive(Debug, Clone)]
 pub struct ModuleCatalog {
     specs: BTreeMap<String, Vec<String>>,
+    labels: BTreeMap<String, String>,
+    /// The rules written in the code; `None` when it states none.
+    rules: Option<Rules>,
+    types: TenantTypes,
 }
 
 impl ModuleCatalog {
     /// Builds a catalog. The core module is added if it is missing, so every tenant can have it.
     pub fn new(specs: impl IntoIterator<Item = ModuleSpec>) -> Result<Self, ModuleError> {
         let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut labels = BTreeMap::new();
+        let mut rules = Vec::new();
         for spec in specs {
+            if let Some(label) = spec.label {
+                labels.insert(spec.key.clone(), label);
+            }
+            if let Some(start) = spec.start {
+                rules.push((spec.key.clone(), start));
+            }
             if map.insert(spec.key.clone(), spec.requires).is_some() {
                 return Err(ModuleError::DuplicateKey(spec.key));
             }
@@ -73,7 +93,12 @@ impl ModuleCatalog {
             }
         }
 
-        let catalog = Self { specs: map };
+        let catalog = Self {
+            specs: map,
+            labels,
+            rules: (!rules.is_empty()).then(|| Rules::new(rules)),
+            types: TenantTypes::default(),
+        };
         catalog.check_acyclic()?;
         Ok(catalog)
     }

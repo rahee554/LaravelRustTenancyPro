@@ -1,10 +1,13 @@
 //! [`TenantModuleStore`] for [`MysqlBackend`]: the central `tenant_modules` table, written by
 //! `tenant:module:enable` and `tenant:module:disable`.
 
+use std::collections::BTreeMap;
+
 use crate::backend::{BackendResult, BoxFuture};
 use crate::commands::TenantModuleStore;
 use crate::module_rules::{Change, Diff, Refusal, Rules};
-use crate::module_store::{rules, sql};
+use crate::module_store::{rules, sql, types};
+use crate::module_types::{TenantProfile, TypeChange, TypeOrder};
 use crate::modules::ModuleCatalog;
 use crate::tenant::TenantId;
 
@@ -98,7 +101,7 @@ impl TenantModuleStore for MysqlBackend {
     }
 
     fn rules(&self) -> BoxFuture<'_, BackendResult<Rules>> {
-        Box::pin(rules::read())
+        Box::pin(rules::read(&self.catalog))
     }
 
     fn rules_revision(&self) -> BoxFuture<'_, BackendResult<u64>> {
@@ -111,7 +114,7 @@ impl TenantModuleStore for MysqlBackend {
         by: &'a str,
         revision: u64,
     ) -> BoxFuture<'a, BackendResult<bool>> {
-        Box::pin(rules::save(rules, by, revision))
+        Box::pin(rules::save(&self.catalog, rules, by, revision))
     }
 
     fn everyone(&self) -> BoxFuture<'_, BackendResult<Option<Vec<(String, String)>>>> {
@@ -120,5 +123,26 @@ impl TenantModuleStore for MysqlBackend {
                 .await
                 .map(Some)
         })
+    }
+
+    fn profile<'a>(&'a self, tenant: &'a TenantId) -> BoxFuture<'a, BackendResult<TenantProfile>> {
+        Box::pin(types::profile(
+            &self.settings.central_connection,
+            tenant.as_str(),
+        ))
+    }
+
+    fn profiles(&self) -> BoxFuture<'_, BackendResult<BTreeMap<String, TenantProfile>>> {
+        Box::pin(types::profiles(&self.settings.central_connection))
+    }
+
+    fn set_type<'a>(
+        &'a self,
+        tenant: &'a TenantId,
+        order: &'a TypeOrder,
+        by: &'a str,
+    ) -> BoxFuture<'a, BackendResult<Option<Result<TypeChange, Refusal>>>> {
+        let name = &self.settings.central_connection;
+        Box::pin(types::set_type(name, &self.catalog, tenant, order, by))
     }
 }

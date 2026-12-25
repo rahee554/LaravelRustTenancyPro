@@ -6,7 +6,7 @@
 //!
 //! # Scopes
 //!
-//! - [`MaintenanceScope::Tenant`]: one tenant. Its requests get a 503 with the maintenance message.
+//! - [`MaintenanceScope::Tenant`]: one tenant. Every address of it leads to its maintenance page.
 //! - [`MaintenanceScope::AllTenants`]: every tenant. When a tenant has its own entry too, its own
 //!   message and `Retry-After` are shown.
 //! - [`MaintenanceScope::Central`]: the central application. This crate does not serve central
@@ -22,8 +22,9 @@
 //! model as the [`TenantRegistry`](crate::registry::TenantRegistry).
 //! [`MaintenanceCache::invalidate`] drops it in this process at once; other processes (the console
 //! command runs in its own) see a change when their snapshot expires, so maintenance starts and
-//! ends up to one TTL late there. A failed load is never cached and is answered fail closed: a 503
-//! for tenant requests, `true` from [`MaintenanceCache::is_central_in_maintenance`].
+//! ends up to one TTL late there. `TenancyServiceProvider` registers the cache and puts the check in
+//! front of the application by itself. A failed load is never cached and is answered fail closed: a
+//! 503 for tenant requests, `true` from [`MaintenanceCache::is_central_in_maintenance`].
 //!
 //! # What is shown
 //!
@@ -44,6 +45,8 @@ mod store;
 
 pub use cache::{DEFAULT_MAINTENANCE_TTL, MaintenanceCache};
 pub use snapshot::MaintenanceSnapshot;
+#[cfg(feature = "laravel")]
+pub(crate) use sql::no_table;
 #[cfg(feature = "laravel")]
 pub use sql::{MAINTENANCE_TABLE, SqlMaintenanceStore};
 pub use store::{MaintenanceStore, MemoryMaintenanceStore};

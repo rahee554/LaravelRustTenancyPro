@@ -8,6 +8,8 @@ use laravel::db::Driver;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SharedDatabaseError {
+    /// The tenant has its own database. Rows of it that are still in the shared one are old.
+    NotShared,
     /// The connection is not PostgreSQL, the only supported engine with row-level security.
     Engine(Driver),
     /// The connection has a `read` endpoint. It may log in as somebody else, and only the login of
@@ -24,6 +26,9 @@ pub enum SharedDatabaseError {
 impl fmt::Display for SharedDatabaseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NotShared => f.write_str(
+                "the tenant has its own database, so it is not served from the shared one",
+            ),
             Self::Engine(driver) => write!(
                 f,
                 "shared-database mode needs PostgreSQL; {driver} has no row-level security. \

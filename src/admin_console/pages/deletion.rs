@@ -89,7 +89,7 @@ fn not_scheduled(frame: &Frame<'_>, plan: &Plan) -> laravel::Result<Html> {
         .part(confirm::list([
             "Nothing is deleted now. The deletion can be cancelled until it is carried out.",
             "After the days below an owner can delete the tenant: its database, its domains and \
-             its record. A backup is written right before.",
+             its record. A backup of its database and its files is written right before. Files on S3 are in no backup.",
         ]));
     if let Some(why) = plan.blocked {
         return Ok(html.part(parts::paragraph(why)));

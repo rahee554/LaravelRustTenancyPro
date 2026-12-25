@@ -13,7 +13,8 @@ use super::{SkipReason, TaskFailure, TenantOutcome, TenantResult};
 use crate::middleware::TenantContext;
 use crate::pool::{PoolLease, ReadTime};
 use crate::queue::{
-    Denied, JobPolicy, TenantJobRuntime, TenantStamp, restore_tenant, stamp_dispatch,
+    Denied, JobPolicy, JobRefusal, OUTDATED, TenantJobRuntime, TenantStamp, restore_tenant,
+    stamp_dispatch,
 };
 use crate::scope::TenantScope;
 use crate::tenancy::lend;
@@ -72,14 +73,11 @@ where
             return failed("the tenant could not be loaded");
         }
     };
-    let skip = match tenant.status {
-        TenantStatus::Active => in_maintenance.then_some(SkipReason::Maintenance),
-        TenantStatus::Inactive => Some(SkipReason::Inactive),
-        TenantStatus::Suspended => Some(SkipReason::Suspended),
-        TenantStatus::Blocked => Some(SkipReason::Blocked),
-    };
-    if let Some(reason) = skip {
+    if let Some(reason) = not_served(tenant.status) {
         return TenantResult::Skipped(reason);
+    }
+    if in_maintenance {
+        return TenantResult::Skipped(SkipReason::Maintenance);
     }
     let Ok(stamp) = TenantStamp::from_payload(Some(id.as_str())) else {
         return failed("unknown tenant");
@@ -92,10 +90,13 @@ where
     let Ok(context) = restored else {
         return failed("unknown tenant");
     };
-    let context = context.read_at(read);
-    let lease = match lease(runtime, &context).await {
-        Ok(lease) => Arc::new(lease),
-        Err(message) => return failed(message),
+    let (context, lease) = match lease(runtime, context.read_at(read)).await {
+        Ok((context, lease)) => (context, Arc::new(lease)),
+        Err(NoLease::NotServable(status)) => {
+            let unavailable = || failed("the tenant is not available");
+            return not_served(status).map_or_else(unavailable, TenantResult::Skipped);
+        }
+        Err(NoLease::Failed(message)) => return failed(message),
     };
     let Ok(scope) = TenantScope::of(&context) else {
         return failed("the tenant is not available");
@@ -135,22 +136,75 @@ where
     }
 }
 
-/// The tenant's pool, waiting a moment when other work has the budget full.
+/// Why a tenant with this status is skipped; `None` when it is served.
+fn not_served(status: TenantStatus) -> Option<SkipReason> {
+    match status {
+        TenantStatus::Active => None,
+        TenantStatus::Inactive => Some(SkipReason::Inactive),
+        TenantStatus::Suspended => Some(SkipReason::Suspended),
+        TenantStatus::Blocked => Some(SkipReason::Blocked),
+    }
+}
+
+/// Why [`lease`] gave no pool.
+pub(crate) enum NoLease {
+    /// The record that was read again has this status, which serves nothing.
+    NotServable(TenantStatus),
+    /// A fixed, safe message.
+    Failed(&'static str),
+}
+
+/// The tenant's pool, waiting a moment when other work has the budget full. A record that turns out
+/// to be from before the tenant moved is read again, within the same number of tries. The context
+/// that comes back is the one the pool belongs to.
 pub(crate) async fn lease(
     runtime: &TenantJobRuntime,
-    context: &TenantContext,
-) -> Result<PoolLease, &'static str> {
+    mut context: TenantContext,
+) -> Result<(TenantContext, PoolLease), NoLease> {
     let mut tries = 0;
     loop {
-        match runtime.lease_context(context).await {
-            Ok(lease) => return Ok(lease),
-            Err(Denied::Busy) if tries < BUSY_TRIES => {
+        match runtime.lease_context(&context).await {
+            Ok(lease) => return Ok((context, lease)),
+            Err(denied @ (Denied::Busy | Denied::Outdated)) if tries < BUSY_TRIES => {
                 tries += 1;
                 laravel::task::sleep(BUSY_PAUSE).await;
+                if matches!(denied, Denied::Outdated) {
+                    context = read_again(runtime, &context).await?;
+                }
             }
-            Err(Denied::Busy) => return Err("tenant connections are busy"),
-            Err(Denied::Unavailable(message)) => return Err(message),
-            Err(Denied::Refused(_)) => return Err("the tenant is not available"),
+            Err(Denied::Busy) => return Err(NoLease::Failed("tenant connections are busy")),
+            Err(Denied::Outdated) => return Err(NoLease::Failed(OUTDATED)),
+            Err(Denied::Unavailable(message)) => return Err(NoLease::Failed(message)),
+            Err(Denied::Refused(_)) => {
+                return Err(NoLease::Failed("the tenant is not available"));
+            }
         }
+    }
+}
+
+/// The tenant's record as it is now, with the same checks as the first time.
+async fn read_again(
+    runtime: &TenantJobRuntime,
+    old: &TenantContext,
+) -> Result<TenantContext, NoLease> {
+    let id = &old.tenant().id;
+    let Ok(stamp) = TenantStamp::from_payload(Some(id.as_str())) else {
+        return Err(NoLease::Failed("unknown tenant"));
+    };
+    let (loaded, read) = ReadTime::of(|| runtime.loader().load(id)).await;
+    let loaded = loaded.map_err(|error| {
+        let cause = laravel::Error::msg(error.to_string());
+        crate::errorlog::for_tenant(id.as_str(), || laravel::report(cause));
+        NoLease::Failed("the tenant could not be loaded")
+    })?;
+    let status = loaded.as_ref().map(|tenant| tenant.status);
+    let restored = restore_tenant(&stamp, JobPolicy::default(), |_| async move {
+        Ok::<_, ()>(loaded)
+    })
+    .await;
+    match (restored, status) {
+        (Ok(context), _) => Ok(context.read_at(read)),
+        (Err(JobRefusal::UnservableTenant(..)), Some(status)) => Err(NoLease::NotServable(status)),
+        (Err(_), _) => Err(NoLease::Failed("unknown tenant")),
     }
 }

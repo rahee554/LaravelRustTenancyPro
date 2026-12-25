@@ -24,7 +24,7 @@ laravel-rust-tenancy-pro lets one Laravel Rust application serve many customers 
 | Back up and restore a tenant | `tenant:backup`, `tenant:restore` for MySQL, MariaDB, SQLite and PostgreSQL | ready for MySQL and MariaDB; SQLite: tested on real files (13 tests). PostgreSQL: in progress, not tested yet. Need a `TenantConnections`, and the client tools of MySQL or PostgreSQL |
 | Test console in the browser | A section of the Admin Console that tests every tenant, for signed-in owners, with load tests, comparisons and tenant operations; can bring its own demo tenants (feature `central-console`) | beta, off by default; owner sign-in in the Admin Console (`/tenancy-pro/tests`) |
 | Look up a tenant by domain | Domain, subdomain, path, header, query or origin resolver and a cached registry | ready; the loader that reads the central database is yours |
-| Tenant cache, sessions, queues, files, broadcast channels | Kept separate per tenant | ready as code (`TenantCache`, session guard, `TenantJob`, `TenantDisk`, channel names); live Redis and MySQL tests are not run |
+| Tenant cache, sessions, queues, files, broadcast channels | Kept separate per tenant | ready as code (`CACHE_STORE=tenant`, `TenantCache`, session guard, `TenantJob`, `TenantDisk`, channel names); live Redis and MySQL tests are not run |
 | Tenant mail | Tenant sender and settings | partly ready: settings and helpers only. The framework has no per-tenant mailer |
 | Per-tenant homepage | A tenant-branded page from the tenant's own profile file | ready |
 | Suspend or block a tenant | Stop a tenant from being served | `tenant:suspend` and `tenant:activate` (see above); only `active` is served |
@@ -46,7 +46,7 @@ laravel-rust-tenancy-pro lets one Laravel Rust application serve many customers 
    [dependencies]
    laravel-rust-tenancy-pro = { version = "0.1.0-beta.1", features = ["mysql"] }
    ```
-   Use `features = ["laravel"]` instead if you do not need MySQL. The `redis` feature only lets the tests build the framework Redis cache store.
+   Use `features = ["laravel"]` instead if you do not need MySQL. Add `redis` to keep the `tenant` cache store in Redis.
 
 2. Build the project to check that everything resolves:
    ```
@@ -366,9 +366,14 @@ Do not use a tenant table whose key the tenant also generates by itself, such as
 
 **Engines:** the central database can be MySQL, MariaDB, PostgreSQL or SQLite. Tenant databases can be MySQL, MariaDB, SQLite or PostgreSQL, each on the engine stored with the tenant; a tenant on an engine your runtime does not have fails. No live run yet on PostgreSQL. The command needs the registered `TenantJobRuntime` of your queue worker.
 
+### Give each kind of tenant its own tables
+A shop and a pharmacy can use the same application with different tables and columns. You write the modules, their migrations and the types of tenant in one JSON file, and create a tenant with `tenant:create <id> --domain=<host> --type=<type>`. [MODULES.md](MODULES.md) shows a complete example, step by step.
+
 ### Seed a module when you enable it
 
-Enabling a module (`ModuleAssignments::enable`) only records it. It does not run the module's seeders. Pass the keys it returns to `seeding::on_modules_enabled` with the seed ledger, the module seeders and the tenant's seed target. A module's seed data is missing until you do.
+`tenant:module:enable` and `tenant:create` only turn a module on. Add its default data with `tenant:seed --domain=<host> --module=<module>`, or press "Migrate and seed" on the tenant's Modules page.
+
+In your own code, enabling a module (`ModuleAssignments::enable`) only records it. It does not run the module's seeders. Pass the keys it returns to `seeding::on_modules_enabled` with the seed ledger, the module seeders and the tenant's seed target. A module's seed data is missing until you do.
 
 Module seeders, run this way or by `tenant:seed`, do not run inside a transaction. After a lost connection laravel-rust 0.5.0 sends a query again, so one write can apply twice. Make every seeder idempotent (`upsert` or `first_or_create` on a unique key), or open a transaction in the seeder. A transaction stops the repeated write, but a seeder can still run again after a crash, so it must be safe to repeat in both cases.
 
@@ -378,7 +383,7 @@ Module seeders, run this way or by `tenant:seed`, do not run inside a transactio
 3. Fix each listed problem and start again.
 
 ### Set up an application (`tenancy:install`)
-First add the dependency with `features = ["mysql"]` and `providers.add(TenancyServiceProvider::new())`, so that the command exists. Then, from the application's root:
+First add the dependency with the feature of your tenant databases (`mysql`, `postgres` or `sqlite`) and `providers.add(TenancyServiceProvider::new())`, so that the command exists. Then, from the application's root:
 
 ```
 cargo run -- tenancy:install --dry-run
@@ -389,7 +394,7 @@ created       src/tenancy.rs
 created       src/tenant_migrations/core/2026_01_01_000001_create_sessions_table.rs
 created       src/tenant_migrations/inventory/2026_02_02_000001_create_items_table.rs
 ```
-After these lines it prints what to add to `Cargo.toml`, your source files, `build.rs` and `.env`. It only creates files: an existing one is kept, so a second run changes nothing. It never reads or writes `.env`. Use `--engine=mariadb` for a MariaDB server. SQLite and PostgreSQL tenants are refused, because the crate has no ready-made backend for them.
+After these lines it prints what to add to `Cargo.toml`, your source files, `build.rs` and `.env`. It only creates files: an existing one is kept, so a second run changes nothing. It never reads or writes `.env`. The tenant databases are MySQL unless you say otherwise: `--engine=mariadb`, `--engine=postgres` or `--engine=sqlite`. Each writes the wiring for that engine. The last printed step says how to add the Admin Console: the provider line, the settings and the first sign-in.
 
 ### Find what is wrong (`tenant:doctor`)
 ```
@@ -484,17 +489,55 @@ The command only reads. It lists pending migrations and seeders, for example `pe
 Strict mode is on by default. Leave `TENANCY_PRO_STRICT_MODE` as `true`. A request with no known tenant then gets a 404. The central fallback cannot be turned on together with strict mode.
 
 ### Create, show and drop a tenant
-These commands need a `TenantAdmin` registered with `Registrar::instance_as::<dyn TenantAdmin>` (see `src/commands/tenant_admin.rs`); with the `mysql` feature `MysqlTenantAdmin` is one. The crate's live setup test runs `tenant:create`, `tenant:list` and `tenant:drop` on MariaDB 10.4 and MySQL 8.4.13.
+These commands need a `TenantAdmin` in the container. `MysqlTenancy`, `PostgresTenancy` and, for SQLite tenants, `TenancyModules::with_backend` register one; your own goes in with `Registrar::instance_as::<dyn TenantAdmin>`. The crate's live setup test runs `tenant:create`, `tenant:list` and `tenant:drop` on MariaDB 10.4 and MySQL 8.4.13.
 
 ```
 tenant:create acme --domain=acme.example.com --database=tenant_acme --username=acme_app --password-file=./acme.pw
 tenant:list
 tenant:show acme
-tenant:drop acme --confirm=acme
+tenant:suspend acme
+tenant:schedule-drop acme --confirm=acme
+tenant:purge-due --execute
 ```
-`tenant:create` makes the tenant `inactive`. `tenant:drop` refuses an active tenant and needs `--confirm=<tenant id>`. `--username` and `--password-file` are optional and go together. `--username` names a database user that already exists: the command stores its login and password, and does not create the user. A per-tenant user is made only when `DbUserSettings` is enabled (ADR-0005). The password is read from a file so it never appears in the shell history or argv.
+`tenant:create` makes the tenant `inactive`.
 
-`tenant:suspend acme` stops a tenant from being served. `tenant:activate acme` serves it again. Both take `--connection` for the central database connection. Both refuse an unknown tenant and the central database row. The crate's live setup test ran both on MariaDB 10.4 and MySQL 8.4.13. `tenant:activate` also refuses a tenant whose `tenant:create` has not finished. Setting the status a tenant already has changes nothing. Running servers see the change when their tenant cache entry expires, or at once when the application calls `registry().invalidate_tenant`.
+**An id can be used again after a drop.** Before the new tenant is finished, `tenant:create` and the console remove what is still stored under its id outside its database: cache entries and locks (the `tenant` store, and every `TenantCache`), the maintenance entry, sign-in links that were not used, and the errors, sizes and notes of the Admin Console. An impersonation that was never ended is ended. The audit log, the reports of rollouts and the record of past impersonations stay. When the cache store or the central database cannot be reached, the create fails, is undone, and says so.
+
+- With the `memory` cache, each process has its own. The process that creates the tenant forgets the old entries, and the others do not: restart them before you use an id again, or keep the cache in `database` or `redis`.
+- A `TenantCache` over a store that is neither the default one nor the one of `TENANCY_PRO_CACHE_BACKEND`: name that store in `TENANCY_PRO_TENANT_CACHE_STORES`, or its old entries stay.
+- Counters that the crate's `TenantThrottle` keeps in a shared framework store end with their time window.
+- Jobs of the old tenant that still wait in the queue, or that failed and are tried again, run for the new one: they name the tenant by its id. Let the queue run empty before the drop, and remove its failed jobs with `queue:forget`.
+- Files stay when the tenant was dropped with `--no-backup`, or with a backup without files. Remove the tenant's folder in `storage/tenants` before you use the id again.
+- Code that makes a tenant without `ops::admin::create_tenant` calls `ops::admin::clear_leftovers(&id)` before the tenant can serve.
+
+**Delete a tenant.** Suspend it, schedule the deletion, and let `tenant:purge-due --execute` back it up and drop it when the waiting period (30 days, or `--days=N`) is over. `tenant:drop acme --confirm=acme` drops nothing: it prints these commands. To drop a tenant at once:
+
+| Command | What it does |
+|---|---|
+| `tenant:drop acme --confirm=acme --now` | makes a backup, then drops. If the backup fails, nothing is dropped |
+| `tenant:drop acme --confirm=acme --now --no-backup` | drops without a backup. Use it to finish a drop that stopped half-way, or to give up a tenant whose creation never finished |
+
+Both are refused while a backup or restore of the tenant runs, and none can start until the drop is over (`tenant:purge-due --execute` does the same). An active tenant is always refused. On Windows the file of a SQLite tenant cannot be removed while a server that served it still has it open: the command says so and keeps the tenant; run it again when the connections were idle for `TENANCY_PRO_POOL_IDLE_TIMEOUT` seconds. A tenant whose creation stopped before it made its own database is given up with `--now --no-backup`: its record goes, and a database or file of the same name is not touched. A purge refuses it.
+ `--username` and `--password-file` are optional and go together. `--username` names a database user that already exists: the command stores its login and password, and does not create the user. A per-tenant user is made only when `DbUserSettings` is enabled (ADR-0005). The password is read from a file so it never appears in the shell history or argv.
+
+`tenant:suspend acme` stops a tenant from being served. `tenant:activate acme` serves it again. Both take `--connection` for the central database connection. Both refuse an unknown tenant and the central database row. The crate's live setup test ran both on MariaDB 10.4 and MySQL 8.4.13. `tenant:activate` also refuses a tenant whose `tenant:create` has not finished. Setting the status a tenant already has changes nothing. Running servers follow within about 30 seconds, or at once when the application calls `registry().invalidate_tenant`.
+
+### Migrate one tenant or all
+```
+tenant:migrate acme
+tenant:migrate --domain=acme.example.com
+tenant:migrate --all --dry-run
+tenant:migrate --all
+```
+Name one tenant by its id or its domain, or give `--all`. With `--all` the tenants run one after the other and each has its own line: `up to date`, `migrated N` or `FAILED` with the reason. One that fails does not stop the others, and the command then ends with an error. For many tenants at a time, with a trial group first, use `tenant:rollout`.
+
+### Choose which modules tenants get
+```
+tenant:module:rules
+tenant:module:rules sales=always reports=default
+tenant:module:rules sales=always reports=default --save
+```
+A module is `always` (every tenant has it), `default` (ticked for a new tenant) or `request` (only on request). The first command shows the rules. The second shows what would change and which tenants would get a module, and saves nothing. `--save` saves the rules and turns the `always` modules on where they are missing; then run `tenant:migrate --all`. A module you do not name keeps its rule. This is the same as the Modules page of the Admin Console, and it is written to the same audit log. The rules are kept in a table of the console, so add `TenancyAdminProvider` and run your central migrations first; the console itself can stay off.
 
 ### Create a tenant in the Admin Console
 
@@ -507,7 +550,7 @@ An owner can do this in the browser. The page, its styles, the job and the creat
 
 You are never asked for a database password. The server makes the tenant's own, as `tenant:create` does.
 
-**If it stops half-way**, the page says at which step and what is left. Send the form again with the same id and domain: it continues, on the same database server. To give the tenant up instead, open its page. With MySQL or MariaDB it names the `tenant:drop` command. With SQLite it has a form: type the id and press **Give up this tenant**. That removes the tenant and its domains; a database file stays in the tenant's folder, and you must move or delete it before you use the id again. The console does not show the reason of a database failure, because such texts can hold connection details. Run `tenant:create ID --domain=DOMAIN` on the server to see it. Some ids cannot be used, such as `www`, `new` and the names in `TENANCY_PRO_RESERVED_NAMES`.
+**If it stops half-way**, the page says at which step and what is left. Send the form again with the same id and domain: it continues, on the same database server. To give the tenant up instead, open its page. It names the `tenant:drop` command. An application with SQLite tenants that registers no `TenantAdmin` has a form instead: type the id and press **Give up this tenant**. That removes the tenant and its domains; a database file stays in the tenant's folder, and you must move or delete it before you use the id again. The console does not show the reason of a database failure, because such texts can hold connection details. Run `tenant:create ID --domain=DOMAIN` on the server to see it. Some ids cannot be used, such as `www`, `new` and the names in `TENANCY_PRO_RESERVED_NAMES`.
 
 **Name and domains** on a tenant's page changes the name, adds a domain, makes one primary or removes one. A domain of the central application, of the console or of another tenant is refused. To remove the last domain, type the tenant's id. Other servers follow when their cache expires.
 
@@ -579,7 +622,11 @@ and seeder names, or `register` refuses and registers nothing.
 
 **SQLite tenants** need no PostgreSQL:
 `TenancyModules::new(catalog, migrations, seeders).with_backend().register(app)` registers the
-same backend and loader. It refuses PostgreSQL tenants. A lock file beside each tenant's database
+same backend and loader (with a [module file](MODULES.md):
+`TenancyModules::from(app_modules).with_backend()`), and what the `tenant:*` commands need to create, change and drop tenants.
+Register the engine too (`with_http` does, or `app.instance(TenantEngine::sqlite(directory))`), and give
+your own domains with `.with_central_domains(..)` so that no tenant can take one. To use an admin of
+your own, register it after this call. It refuses PostgreSQL tenants. A lock file beside each tenant's database
 keeps two processes of one machine from migrating it at once.
 
 **If a create stops half-way**, run the same command again. It finishes the database it made,
@@ -694,7 +741,7 @@ Database: tenant_pool_k3v9q0f2m8x1c7ab (pre-created)
 - If `tenant:create` stops after taking a database, run the same command again: it takes the same one. A database left in state `building` is removed by `tenant:pending-clear`.
 
 ### Put a tenant, every tenant or the central app in maintenance
-Maintenance answers requests with a 503 and your message, without changing the tenant's status. Pick one scope: a tenant id, `--all` (every tenant) or `--central` (your landlord application).
+While a tenant is in maintenance nothing of it works: every address leads to its `/maintenance` page with your message. The tenant's status does not change. Pick one scope: a tenant id, `--all` (every tenant) or `--central` (your landlord application).
 
 ```
 tenant:maintenance on acme --confirm=acme --message="Back at 14:00" --retry-after=600
@@ -706,23 +753,45 @@ tenant:maintenance status
 
 - `on` needs `--confirm` with the exact tenant id, `all` or `central`; anything else is refused before anything is read or written. A tenant must exist. Running `on` again with a new `--message` or `--retry-after` updates the entry and keeps its start time; the same values change nothing.
 - `off` needs no confirmation. `status` lists every entry. All three take `--connection` for the central database connection, and need a `TenantAdmin` registered, like `tenant:drop`.
-- The message is at most 500 characters, not blank, with no control characters. Without one, the 503 says `Service Unavailable: down for maintenance`. `--retry-after` is 1 to 604800 seconds (default 60).
+- The message is at most 500 characters, not blank, with no control characters. Without one, the page shows its fixed text, and a JSON answer says `Service Unavailable: down for maintenance`. `--retry-after` is 1 to 604800 seconds (default 60).
 - A tenant entry sends `TenantMaintenanceStarted` when it starts or its message changes, and `TenantMaintenanceEnded` when it ends. `--all` and `--central` send no event.
 
-Entries live in the central `tenancy_maintenance` table, which the central `create_tenants_table` migration creates. To enforce them, build one cache and give it to the tenant middleware and, if you want, to your central routes:
+**Nothing to add in your application.** `TenancyServiceProvider` checks maintenance in front of everything else when it has `with_http` or `with_homepage`. Entries live in the central `tenancy_maintenance` table, which the central `create_tenants_table` migration creates. When no request of your application would ask about maintenance, `tenant:maintenance on` saves the entry, fails and names the line that is missing; the Admin Console and `tenant:doctor` say the same.
+
+What a visitor of a tenant in maintenance gets:
+
+| Request | Answer |
+|---|---|
+| any address and method, also files and unknown addresses | `302` to `/maintenance` (`303` after a form was sent), `Cache-Control: no-store` |
+| a request that wants or sends JSON | `503` with your message as JSON, `Retry-After`, `no-store` |
+| `/maintenance` | `503` with the page, `Retry-After`, `no-store` |
+
+- No handler, session or tenant database is used. Nobody gets past, the tests of the Admin Console neither.
+- The page shows the tenant's name, and the colour and logo of its homepage when it has them. It needs no outside file, works without scripts, and goes back to `/` by itself when maintenance ends.
+- With maintenance off, `/maintenance` leads to `/`. A route of your own with that address is left alone.
+- With the `path` resolver the page is `/acme/maintenance`; with `query` it keeps `?tenant=acme`.
+- The central domain, the Admin Console and other tenants are not affected. An unknown or suspended tenant still gets the normal 404. A tenant's own entry wins over the `--all` one.
+- If the table cannot be read, tenant requests get the usual "Service Unavailable" 503: it fails closed. A table that was never created counts as nobody in maintenance.
+- A resolver step of your own that does not go by domain gets the 503 in place instead of the redirect.
+
+Your own page: implement `MaintenancePage` and register it in `with_services` with `app.instance_as::<dyn MaintenancePage>(Arc::new(MyPage))`. It gets the tenant, the message and the time to retry after.
+
+**When it takes effect.** At once in the process that changed it. Each server process reads the table again after 30 seconds, so the others follow within about 30 seconds. To use another time or another place for the entries, register your own cache; it takes the place of the package's:
 
 ```rust
-let maintenance = MaintenanceCache::with_default_ttl(Arc::new(SqlMaintenanceStore::new("mysql")));
-let resolution = InitializeTenancy::from_config(resolver, backend, loader, "X-Tenant", &config)
-    .with_maintenance(maintenance.clone());
-// Central routes you want closed during central maintenance:
+app.instance(MaintenanceCache::new(Arc::new(SqlMaintenanceStore::new("mysql")), Duration::from_secs(5)));
+```
+
+An application whose default connection is not the central one, and that registers neither `MysqlTenancy` nor `PostgresTenancy`, needs that line with the name of its central connection.
+
+Your central routes are closed only where you ask for it:
+
+```rust
 route.get("/dashboard", dashboard).middleware(CentralMaintenance::new(maintenance.clone()));
 // Or ask directly: maintenance.is_central_in_maintenance().await
 ```
 
-A tenant in maintenance gets the 503 (`Cache-Control: no-store`, `Retry-After`, your message) before its database pool is touched. An unknown or suspended tenant still gets the normal 404. A tenant's own entry wins over the `--all` one. If the table cannot be read, tenant requests get the usual "Service Unavailable" 503 and `is_central_in_maintenance` returns `true`: it fails closed.
-
-Each process caches the table for 30 seconds (`DEFAULT_MAINTENANCE_TTL`; pick another with `MaintenanceCache::new`). The command runs in its own process, so servers start and stop maintenance up to 30 seconds late, unless your application calls `maintenance.invalidate()`. Tested in-process and on a SQLite central table; not run against a live MySQL database.
+If the table cannot be read, `is_central_in_maintenance` returns `true`. Tested in process and on a SQLite central table; not run against a live MySQL database.
 
 ### See the database servers
 ```
@@ -824,13 +893,48 @@ tenant:create acme --domain=acme.example.com --database=tenant_acme --server=eu
 ```
 `server-trust` prints `Trusted server `eu`: sha256:...`. The fingerprint covers the CA file, the host and the server's own identity. It is checked again before every create and drop there, on the connection that runs the statements; when it differs, the command refuses until you run `tenancy:server-trust eu --confirm=eu`. It does not cover the certificate itself: a new one from the same CA for the same host is accepted.
 
-`tenancy:server-remove eu --confirm=eu` is refused while a tenant is stored on the server. In production, removing and replacing a trusted identity also need `--force`.
+`tenancy:server-remove eu --confirm=eu` is refused while a tenant is stored on the server. In production, removing a server, taking its trust back and replacing a trusted identity also need `--force`.
 
 The tenant is stored with the server's engine in `tenants.db_engine`. If you registered several engines, the server's engine must be one of them, and a tenant whose stored engine differs from its server's is refused.
 
-**Tenant connections.** When `MysqlTenantLoader` (registry, queue worker) or a migration opens a tenant on a registered server, the connection must verify the server's certificate and host name against the record's CA file. It is refused when the server is not trusted, when a record was changed, or when the registry cannot be read (so run the central migrations). A loader you wrote yourself does not do this. `tenant:backup` and `tenant:restore` refuse such a tenant, because the client tools would not verify the certificate. The identity (fingerprint) is checked on admin connections only, not on tenant connections.
+**Tenant connections.** When `MysqlTenantLoader` (registry, queue worker) or a migration opens a tenant on a registered server, the connection must verify the server's certificate and host name against the record's CA file. It is refused when the server is not trusted, when a record was changed, or when the registry cannot be read (so run the central migrations). `tenant:backup` and `tenant:restore` refuse such a tenant, because the client tools would not verify the certificate.
+
+- The connection trusts only that CA file. A certificate signed by any other CA, also a public one, is refused.
+- The fingerprint is checked once on each new tenant pool too, with two small queries before the pool is used.
+- Every request and job of such a tenant asks the registry first, also when its pool is open already. That is one small central query, and only for tenants on registered servers. So a server that is no longer trusted, is removed or has a changed record is refused from the next request or job on: status 500, or a failed job. When the central database does not answer, the answer is 503, or the job is tried again later.
+- A loader you wrote yourself must read its tenants through `MysqlTenantLoader`, or the registry is never looked at. A host that is written in another way than in the registry (an IP address, an alias) is not recognised.
+
+`tenancy:server-distrust eu --confirm=eu` takes the trust back at once, for example when the server's key may be known to someone else. Its tenants are refused until you run `tenancy:server-trust eu` again. A request that is running at that moment finishes.
 
 Two things the registry does not do. The application's own tenant connections use its usual login (or the tenant's own user), so that login must exist on the new server. And existing tenants are not moved.
+
+### Make each database say whose it is
+The central `tenants` table says where a tenant's database is. If that record is wrong (a row edited by hand, an old central backup), a tenant could be served another tenant's data. With
+
+```
+TENANCY_PRO_DATABASE_IDENTITY=true
+```
+
+a tenant uses only a database that is marked as its own. The mark is one row in the table `tenancy_identity` of the tenant's database. Requests, jobs, seeders and commands are refused before their first query when the mark is another tenant's or is missing. It works on MySQL, MariaDB, PostgreSQL and SQLite.
+
+The setting is off by default. `tenant:create` marks every database it makes, with the setting on or off. For tenants you had before:
+
+```
+cargo run -- tenant:mark --all           # shows what it would do, writes nothing
+cargo run -- tenant:mark --all --apply
+```
+
+Check the first list: the mark says that the database the record names today is the right one. A database with another tenant's mark is never changed, and the exit status is 1. Set the variable after that and restart.
+
+- **Cost:** one small query for each new connection pool, not for each request. A pool that is open is not asked again.
+- **What a client sees:** status 500 with a fixed text; the log (`tenancy_pro::identity`) names the tenant and the reason. When the database does not answer, 503. After you correct a row of `tenants`, running servers use it when `TENANCY_PRO_CACHE_TTL` ends or after a restart.
+- **Restore:** `tenant:restore` writes the mark back when the backup is from before it. With `--force` and a backup of another tenant, the data belongs to the tenant you restore to.
+- **Always checked:** `tenant:drop`, `tenant:migrate-fresh`, `tenant:backup` and `tenant:restore` refuse a database with another tenant's mark, also with the setting off.
+- **Not checked:** the size and structure views of the Admin Console, `tenant:usage`, and login tests. They show no rows of the application.
+- **Not a protection against an attacker:** a tenant's own login can usually change its database, the mark too.
+- Tenants that share one database (row-level security) have no mark.
+
+If your code makes or copies a tenant's database itself, leave the table `tenancy_identity` out of the copy and call `identity::write_mark(&connection, &tenant_id)` on the new one. A backend of your own implements `TenancyBackend::database_mark`; without it `tenant:mark` reports the tenant as skipped.
 
 ### Back up and restore a tenant
 Works for MySQL and MariaDB. SQLite: tested on real files (13 tests). PostgreSQL: in progress, not tested yet. The engine comes from your application's wiring, never from the backup file: a file of another engine is refused. `with_http` registers the engine it serves tenants on; without it register one yourself, for MySQL `app.instance(TenantEngine::MySql)`. **There is no default:** with no engine registered, or with a `BackupEngine` and a `TenantEngine` that are not known to be the same databases, nothing is backed up, restored or purged.
@@ -1238,6 +1342,41 @@ The central record is read on every request of an impersonated session, so an en
 - Links are for tenants found by host or path. With the header, query or origin resolver a browser cannot open them. With the path resolver, register the routes inside `route.prefix("{tenant}")`; all tenants then share one cookie, so signing in to one signs you out of the other.
 - There is no request limit on the routes. The secret half of a token has about 285 bits, so it cannot be guessed; add the framework's `Throttle` if you want fewer tries in your log.
 
+### Keep each tenant's cache apart (`CACHE_STORE=tenant`)
+`cache::remember`, `cache::lock`, `laravel::rate_limit`, `Throttle`, `Auth::attempt(..).throttle(..)`, `Passwords`, unique jobs and debounced jobs all use the framework's default cache store. Make the crate's `tenant` store the default, and each of them keeps to the tenant of the running code:
+
+```env
+CACHE_STORE=tenant
+TENANCY_PRO_CACHE_BACKEND=database
+```
+
+The other choices are `redis` (with the crate's feature `redis`) and `memory`. `TENANCY_PRO_CACHE_BACKEND` names the framework store whose settings are used. `database` keeps all entries on the central connection, so put `laravel::cache::tables!();` in your central migrations. `redis` uses the connections of your `redis` store. `memory` lasts as long as one process and is not shared between servers. Any other store is refused by name at start, also without strict mode.
+
+```rust
+cache::put("report", &report, 1.hours()).await?;          // this tenant's entry
+cache::store("central")?.put("plans", &plans, 1.hours()).await?; // the central entry, named
+cache::flush().await?;                                     // clears this tenant's entries only
+```
+
+**Outside a tenant the store refuses.** Central code has two ways:
+
+- Name the store: `cache::store("central")`. For scheduled tasks: `schedule.use_cache("central")`.
+- Framework code that cannot be given a store (`Throttle`, `Passwords`, sign-in throttling): put the `CentralCache` middleware in front of those central routes, or wrap the call in `cache::in_central_cache(..)`. Inside a tenant both change nothing: the tenant's own entries are used.
+
+**Queue workers.** A worker reads its restart and pause signals, and the error count of jobs with `max_errors`, from the default store and outside every tenant. With `TENANCY_PRO_CACHE_WORKER_KEYS=true` those keys, and only those, go to the central entries. Without it `queue:restart` and `queue:pause` fail and `max_errors` is not enforced. Turn it on when you run workers.
+
+Good to know:
+
+- **Locks** stay in the tenant that took them. A guard that is refreshed or dropped after a tenant switch still releases its own tenant's lock, and so does the queue worker for a unique job. `is_locked`, `is_owned` and `force_release` do not tell the store who the owner is, so they look in the current tenant. Do not choose the same owner text for two tenants with `restore_lock`: while one holds the lock, the other is told that it is busy.
+- **One store call uses one tenant.** `remember` makes several calls. If you move such a future out of its tenant, wrap it with `tenancy::hold().run(..)`.
+- **`cache::flexible`** refreshes in the background. The tenant is kept there, `in_central_cache` is not: central code uses `cache::store("central")?.flexible(..)`.
+- **Clearing** makes entries unreadable at once. They are removed when their own time ends. Held locks stay held. No entry is kept longer than 400 days.
+- **A tenant created again** with the id of a dropped one starts with an empty cache and no held locks. With `memory`, restart the other processes first (see [an id used again](#create-show-and-drop-a-tenant)).
+- **The framework's own stores are still shared.** `cache::store("redis")` or `cache::store("database")` in tenant code skips this isolation, and `flush` on them empties everything.
+- On MariaDB the central connection must use `mariadb://`. With `mysql://` the framework writes MySQL 8 statements that MariaDB refuses.
+- With `database`, a cache call inside an open central transaction may need a second central connection.
+- If your application replaces the whole `cache` configuration section, call `laravel_rust_tenancy_pro::cache::configure(config, env)` in `with_config`. Otherwise the start fails with "default cache store `tenant` isn't defined".
+
 ### Run tenant jobs on a queue worker
 Give each tenant job the `TenantJob` middleware and more than one try:
 
@@ -1324,9 +1463,13 @@ All settings are environment variables. Each one has a default, so you only set 
 | `TENANCY_PRO_MAX_ACTIVE_POOLS` | Tenant pools open at once. The idle pool used least recently closes first. At least 1 | `100` | `100` |
 | `TENANCY_PRO_POOL_IDLE_TIMEOUT` | Seconds an unused tenant pool stays open | `300` | `300` |
 | `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT` | Seconds the database driver waits for a free connection in one tenant's pool, then the query fails. A full connection budget gets a 503 at once | `10` | `10` |
+| `TENANCY_PRO_CACHE_BACKEND` | What the cache stores `tenant` and `central` keep entries in: `memory`, `database` or `redis`. Needed with `CACHE_STORE=tenant` | unset | `database` |
+| `TENANCY_PRO_CACHE_WORKER_KEYS` | `true` lets queue workers use the central entries for restart, pause and `max_errors` | `false` | `true` |
+| `TENANCY_PRO_TENANT_CACHE_STORES` | More cache stores that your code gives to a `TenantCache`, separated by commas. They are cleared for an id that is used again. The default store and that of `TENANCY_PRO_CACHE_BACKEND` always are | empty | `redis,reports` |
 | `TENANCY_PRO_CACHE_TTL` | Seconds a found tenant stays in the cache | `300` | `300` |
 | `TENANCY_PRO_NEGATIVE_CACHE_TTL` | Seconds an unknown host is remembered | `60` | `60` |
 | `TENANCY_PRO_CACHE_MAX_ENTRIES` | Tenants the cache may hold. At least 1 | `10000` | `10000` |
+| `TENANCY_PRO_DATABASE_IDENTITY` | A tenant uses only a database that is marked as its own. Run `tenant:mark --all --apply` first if you have tenants | `false` | `true` |
 
 Notes:
 - `TENANCY_PRO_RESOLVER` is a field of `TenancyConfig`; your application passes `resolver_kind()` to `resolver::build`. To apply the base domains and reserved names, and always for `subdomain`, call `resolver::build_with(kind, header, proxies, &config.resolver_options()?)`.

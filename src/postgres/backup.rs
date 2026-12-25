@@ -172,6 +172,12 @@ impl PgBackup {
         let own = [
             "--format=custom".to_owned(),
             format!("--schema=\"{}\"", self.schema),
+            // The mark is about the database, not its data: a restore writes it itself.
+            format!(
+                "--exclude-table=\"{}\".\"{}\"",
+                self.schema,
+                crate::identity::MARK_TABLE
+            ),
         ];
         self.command(&self.dump_program, &own, settings, db, pass, name)
     }

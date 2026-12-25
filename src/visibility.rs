@@ -20,11 +20,17 @@ mod gate {
     use laravel::http::{Middleware, Next, Request, Response};
 
     use super::is_visible;
+    use crate::commands::TenantModuleStore;
+    use crate::middleware::TenantContext;
+    use crate::module_store::modules_of;
     use crate::modules::{TenantModules, validate_key};
+    use crate::optional::optional;
 
-    /// Middleware for the routes of one module. Reads the [`TenantModules`] that tenant
-    /// resolution put in the request extensions and answers 404 when the tenant lacks the
-    /// module, or when no [`TenantModules`] is present (fail closed).
+    /// Middleware for the routes of one module: 404 when the tenant lacks it, or when there is no
+    /// tenant (fail closed). It reads the tenant's modules from the central database once for each
+    /// request and leaves them in the request extensions as [`TenantModules`], for the handler and
+    /// for gates inside this one. [`TenantModules`] that are there already are used as they are.
+    /// When they cannot be read the request fails.
     ///
     /// ```ignore
     /// route.middleware(ModuleGate::new("pos")?).group(|route| { /* pos routes */ });
@@ -44,7 +50,18 @@ mod gate {
     }
 
     impl Middleware for ModuleGate {
-        async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
+            if request.extension::<TenantModules>().is_none() {
+                let tenant = request.extension::<TenantContext>();
+                let id = tenant.map(|context| context.tenant().id.clone());
+                // Without registered modules no tenant has one: 404 below.
+                if let Some(id) = id
+                    && optional::<dyn TenantModuleStore>().await?.is_some()
+                {
+                    let modules = modules_of(&id).await?;
+                    request.extensions_mut().insert(modules);
+                }
+            }
             if !is_visible(request.extension::<TenantModules>(), &self.module) {
                 // 404, not 403: do not reveal that the module exists.
                 return Err(laravel::abort(404));

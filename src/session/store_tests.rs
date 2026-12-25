@@ -152,6 +152,13 @@ fn configure(provider: TenancyServiceProvider, tenancy: TenantConnection) -> App
             providers.add(ProbeDriver);
             providers.add(provider);
         })
+        .with_services(|app| {
+            // This application has no central database to read maintenance from.
+            let store = Arc::new(crate::maintenance::MemoryMaintenanceStore::new());
+            app.instance(crate::maintenance::MaintenanceCache::with_default_ttl(
+                store,
+            ));
+        })
         .with_routing(move |routing, _| {
             routing.web(move |route| {
                 // Route-level tenancy inside the group's: must not lease the pool a second time.

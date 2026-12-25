@@ -9,6 +9,7 @@ use laravel::container::Registrar;
 
 mod central;
 mod host;
+mod maintenance;
 mod orphans;
 mod report;
 mod tenants;
@@ -26,6 +27,7 @@ async fn diagnose(only: Option<&str>) -> Report {
     wiring::replaced(&mut report).await;
     central::check(&mut report, &wiring).await;
     wiring::server(&mut report, &wiring).await;
+    maintenance::check(&mut report).await;
     host::check(&mut report, &wiring).await;
     tenants::check(&mut report, &wiring, only).await;
     report

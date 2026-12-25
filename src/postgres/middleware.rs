@@ -9,6 +9,7 @@ use laravel::http::{Middleware, Next, Request, Response};
 use super::connection::PostgresConnectionSettings;
 use super::routing::route_postgres;
 use crate::config::TenancyConfig;
+use crate::identity::admission;
 use crate::middleware::{
     ConnectionSettings, RoutingError, TenantContext, forget_outdated, not_found,
 };
@@ -74,6 +75,9 @@ impl Middleware for PostgresTenantConnection {
                 return refuse(&err);
             }
         };
+        if let Err(refusal) = admission::pool(&lease, None).await {
+            return refuse(&refusal.into());
+        }
         // Reached only with a servable tenant: `route_postgres` refused the rest.
         if let Some(context) = request.extension::<TenantContext>() {
             stamp_dispatch(context);
@@ -99,7 +103,9 @@ fn refuse(err: &RoutingError) -> laravel::Result<Response> {
             let answer = RoutingError::InvalidSettings;
             Err(laravel::abort_with(answer.status(), answer.to_string()))
         }
-        RoutingError::Pool(_) => Err(laravel::abort_with(err.status(), BUSY_MESSAGE)),
+        RoutingError::Pool(_) | RoutingError::Unverified => {
+            Err(laravel::abort_with(err.status(), BUSY_MESSAGE))
+        }
         RoutingError::InvalidSettings => Err(laravel::abort_with(err.status(), err.to_string())),
     }
 }

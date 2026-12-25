@@ -315,5 +315,7 @@ impl TenantRegistry {
     }
 }
 
+#[cfg(feature = "laravel")]
+mod follow;
 #[cfg(test)]
 mod tests;

@@ -14,10 +14,11 @@
 //! write (a key or message that does not check) fails the whole load: the request path then answers
 //! 503 rather than guessing. Errors name the step, never the row's values.
 
-use laravel::db::{self, Connection, Row};
+use laravel::db::{self, Connection, DatabaseError, Row};
 
 use super::{MaintenanceScope, MaintenanceSnapshot, MaintenanceState, MaintenanceStore};
 use crate::backend::{BackendError, BackendResult, BoxFuture};
+use crate::request_path::central_name;
 
 /// The central table that holds maintenance entries.
 pub const MAINTENANCE_TABLE: &str = "tenancy_maintenance";
@@ -28,21 +29,52 @@ const SELECT: &str = "SELECT scope, message, retry_after, started_at FROM tenanc
 /// named at construction (the central one).
 #[derive(Debug, Clone)]
 pub struct SqlMaintenanceStore {
-    connection: String,
+    /// `None`: the application's central connection, see [`of_application`](Self::of_application).
+    connection: Option<String>,
 }
 
 impl SqlMaintenanceStore {
     /// Uses the framework connection `connection`, which must reach the central database.
     pub fn new(connection: impl Into<String>) -> Self {
         Self {
-            connection: connection.into(),
+            connection: Some(connection.into()),
         }
     }
 
-    fn connection(&self) -> BackendResult<Connection> {
-        db::connection(&self.connection)
-            .map_err(|e| failed("the central database connection is unavailable", e))
+    /// The store `TenancyServiceProvider` uses when the application gave it none: on the central
+    /// connection of the registered tenancy stack, or else the application's default.
+    ///
+    /// Without the table nothing is in maintenance: the application has not run the package's
+    /// central migrations, so nothing can start it there either. Every other failure to read is
+    /// an error, also a login that may not read the table.
+    pub(crate) const fn of_application() -> Self {
+        Self { connection: None }
     }
+
+    async fn connection(&self) -> BackendResult<Connection> {
+        let unavailable =
+            |e: laravel::Error| failed("the central database connection is unavailable", e);
+        match &self.connection {
+            Some(name) => db::connection(name),
+            None => db::connection(&central_name().await.map_err(unavailable)?),
+        }
+        .map_err(unavailable)
+    }
+}
+
+/// Whether the statement failed because `table` does not exist.
+pub(crate) fn no_table(error: &laravel::Error, table: &str) -> bool {
+    let Some(error) = error.downcast_ref::<DatabaseError>() else {
+        return false;
+    };
+    let server = error.as_server_error();
+    let code = server.and_then(|server| server.code.as_deref());
+    let errno = server.and_then(|server| server.mysql_errno);
+    code == Some("42P01")
+        || errno == Some(1146)
+        || error
+            .to_string()
+            .contains(&format!("no such table: {table}"))
 }
 
 /// A database failure. The framework's message holds no credential (bound values, typed options).
@@ -114,13 +146,13 @@ async fn insert(
 impl MaintenanceStore for SqlMaintenanceStore {
     fn load(&self) -> BoxFuture<'_, BackendResult<MaintenanceSnapshot>> {
         Box::pin(async move {
-            let rows = self
-                .connection()?
-                .query(SELECT)
-                .use_write_connection()
-                .select()
-                .await
-                .map_err(|e| failed("reading maintenance entries failed", e))?;
+            let conn = self.connection().await?;
+            let rows = match conn.query(SELECT).use_write_connection().select().await {
+                Err(error) if self.connection.is_none() && no_table(&error, MAINTENANCE_TABLE) => {
+                    Vec::new()
+                }
+                rows => rows.map_err(|e| failed("reading maintenance entries failed", e))?,
+            };
             let entries = rows.iter().map(decode).collect::<BackendResult<Vec<_>>>()?;
             Ok(MaintenanceSnapshot::from_entries(entries))
         })
@@ -132,7 +164,7 @@ impl MaintenanceStore for SqlMaintenanceStore {
         state: &'a MaintenanceState,
     ) -> BoxFuture<'a, BackendResult<()>> {
         Box::pin(async move {
-            let conn = self.connection()?;
+            let conn = self.connection().await?;
             let key = scope.key();
             let message = state.message.as_deref();
             let retry_after = state.retry_after_seconds.map(column).transpose()?;
@@ -161,13 +193,19 @@ impl MaintenanceStore for SqlMaintenanceStore {
 
     fn remove<'a>(&'a self, scope: &'a MaintenanceScope) -> BoxFuture<'a, BackendResult<bool>> {
         Box::pin(async move {
-            let conn = self.connection()?;
+            let conn = self.connection().await?;
             let key = scope.key();
             let removed = db::query!(conn, "DELETE FROM tenancy_maintenance WHERE scope = {key}")
                 .delete()
-                .await
-                .map_err(|e| failed("removing the maintenance entry failed", e))?;
-            Ok(removed > 0)
+                .await;
+            match removed {
+                Err(error) if self.connection.is_none() && no_table(&error, MAINTENANCE_TABLE) => {
+                    Ok(false)
+                }
+                removed => removed
+                    .map(|rows| rows > 0)
+                    .map_err(|e| failed("removing the maintenance entry failed", e)),
+            }
         })
     }
 }

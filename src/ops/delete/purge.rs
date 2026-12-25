@@ -92,7 +92,10 @@ async fn purge_one(
         }
         Err(outcome) => return outcome,
     };
-    let dropped = back_up_and_drop(admin, schedule, hook, &tenant, now).await;
+    let mut dropped = back_up_and_drop(admin, schedule, hook, &tenant, now).await;
+    if let Ok(note) = &mut dropped {
+        *note = with_more(note.take(), hook, id).await;
+    }
     // The drop has returned: whatever the hook holds (the tenant's lock) is free again.
     hook.after_drop(id);
     let note = match dropped {
@@ -109,6 +112,21 @@ async fn purge_one(
         }
     };
     PurgeOutcome::Purged(note)
+}
+
+/// `note`, and what the hook does and says after the drop.
+pub(super) async fn with_more(
+    note: Option<String>,
+    hook: &dyn BeforeDrop,
+    id: &TenantId,
+) -> Option<String> {
+    let Some(more) = hook.dropped(id).await else {
+        return note;
+    };
+    Some(match note {
+        Some(note) => format!("{note}; {more}"),
+        None => more,
+    })
 }
 
 /// The hook, one more look at the schedule, and the drop. Returns the hook's note.

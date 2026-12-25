@@ -1,24 +1,33 @@
-//! Dropping a SQLite tenant: its file, then its rows, with the tenant's row held.
+//! Dropping a SQLite tenant: its rows and its file, with the tenant's row held.
 
-use laravel::db::{self, Values, col};
+use std::path::Path;
 
+use laravel::db::{self, Connection, Driver, Values, col};
+
+use super::files;
 use super::rows::{central, failed};
 use crate::backend::{BackendError, BackendResult};
 use crate::ops::admin::DueDrop;
+use crate::sqlite::{MAIN_FILE_SQL, SqliteDirectory, dropping};
 use crate::tenant::{DatabaseName, TenantId, TenantStatus};
 
 const DELETIONS: &str = "tenant_deletions";
 
 /// What the decision reads from the held row.
-type Row = (String, Option<String>, Option<String>, Option<String>);
+type Row = (String, Option<String>, Option<String>, Option<String>, bool);
 
 fn refused(text: &str) -> BackendError {
     BackendError::new(text)
 }
 
-/// The checks on the held row (the callers' own are advisory).
-fn guard(row: &Row, database: &DatabaseName) -> BackendResult<()> {
-    let (status, stored, mode, engine) = row;
+/// The checks on the held row (the callers' own are advisory). `made`: whether an unfinished create
+/// made the file.
+fn guard(
+    row: &Row,
+    database: &DatabaseName,
+    made: impl FnOnce() -> BackendResult<bool>,
+) -> BackendResult<()> {
+    let (status, stored, mode, engine, provisioning) = row;
     // A status that cannot be read may be an active one.
     if !status
         .parse::<TenantStatus>()
@@ -37,19 +46,48 @@ fn guard(row: &Row, database: &DatabaseName) -> BackendResult<()> {
     if stored.as_deref() != Some(database.as_str()) {
         return Err(refused("refusing: the tenant row names another database"));
     }
+    // Its file may be one that was there before, such as an earlier tenant's.
+    if *provisioning && !made()? {
+        return Err(refused(
+            "refusing: the create of this tenant did not finish and did not make its database; \
+             give the tenant up instead",
+        ));
+    }
     Ok(())
 }
 
-/// Runs `remove`, then deletes the rows. With `due_at`, only while the scheduled deletion of `id`
-/// is due at that time. When `remove` fails, the rows stay and the next run finishes.
+/// Whether `file` is the central database. A central file whose place cannot be told is an error.
+async fn is_central(conn: &Connection, file: &Path) -> laravel::Result<BackendResult<bool>> {
+    if conn.driver() != Driver::Sqlite {
+        return Ok(Ok(false));
+    }
+    let reported = conn.query(MAIN_FILE_SQL).scalar::<String>().await?;
+    let reported = reported.unwrap_or_default();
+    // An in-memory database has no file.
+    if reported.is_empty() || !file.exists() {
+        return Ok(Ok(false));
+    }
+    let place = |path: &Path| {
+        std::fs::canonicalize(path)
+            .map_err(|_| refused("refusing: the place of the central database cannot be read"))
+    };
+    Ok(place(Path::new(&reported)).and_then(|central| Ok(central == place(file)?)))
+}
+
+/// Deletes the rows and the file. With `due_at`, only while the scheduled deletion of `id` is due
+/// at that time. The file is moved aside in the transaction and removed after it, so a run that is
+/// cut off or fails leaves the tenant with its data ([`dropping`]) or finished.
 pub(super) async fn drop_tenant(
+    on: &str,
+    directory: &SqliteDirectory,
     id: &TenantId,
     database: &DatabaseName,
     due_at: Option<u64>,
-    remove: impl FnOnce() -> BackendResult<()>,
 ) -> BackendResult<DueDrop> {
-    let conn = central()?;
+    let conn = central(on)?;
+    let file = files::place(directory, id, database)?;
     let mut kept = None;
+    let mut moved = false;
     let done = conn
         .transaction(async |_| {
             let own = || conn.table("tenants").filter(col("id").eq(id.as_str()));
@@ -58,15 +96,31 @@ pub(super) async fn drop_tenant(
                 .update(Values::new().set("status", db::raw!("status")))
                 .await?;
             let row = own()
-                .select(["status", "database", "database_mode", "db_engine"])
+                .select([
+                    "status",
+                    "database",
+                    "database_mode",
+                    "db_engine",
+                    "provisioning",
+                ])
                 .use_write_connection()
                 .first::<Row>()
                 .await?;
             let Some(row) = row else {
                 return Ok(Ok(DueDrop::Gone));
             };
-            if let Err(why) = guard(&row, database) {
+            // What a drop that was cut off left, before anything is decided on the files.
+            let made = || {
+                dropping::put_back(&file)?;
+                files::made(directory, id, database)
+            };
+            if let Err(why) = guard(&row, database, made) {
                 return Ok(Err(why));
+            }
+            match is_central(&conn, &file).await? {
+                Ok(false) => {}
+                Ok(true) => return Ok(Err(refused("refusing: this is the central database"))),
+                Err(why) => return Ok(Err(why)),
             }
             let schedule = || {
                 conn.table(DELETIONS)
@@ -91,20 +145,45 @@ pub(super) async fn drop_tenant(
                 .delete()
                 .await?;
             own().delete().await?;
-            match remove() {
-                Ok(()) => Ok(Ok(DueDrop::Dropped)),
-                // An error, so that the rows come back.
-                Err(why) => {
+            moved = true;
+            dropping::put_back(&file)
+                .and_then(|()| dropping::set_aside(&file))
+                .map(|()| Ok(DueDrop::Dropped))
+                .map_err(|why| {
+                    // An error, so that the rows come back.
                     kept = Some(why);
-                    Err(laravel::Error::msg("refused"))
-                }
-            }
+                    laravel::Error::msg("refused")
+                })
         })
         .await;
-    match (done, kept) {
-        (Ok(done), _) => done,
-        (Err(_), Some(why)) => Err(why),
-        (Err(error), None) => Err(failed("dropping the tenant")(error)),
+    let error = match (done, kept) {
+        (Ok(Ok(DueDrop::Dropped)), _) => {
+            finish(&file);
+            return Ok(DueDrop::Dropped);
+        }
+        (Ok(done), _) => return done,
+        (Err(_), Some(why)) => why,
+        (Err(error), None) => failed("dropping the tenant")(error),
+    };
+    if moved {
+        // A failed commit may have been carried out: the row says so. When that cannot be read
+        // now, the next use of the tenant puts the file back.
+        match dropping::settle(on, &file, id, database).await {
+            Ok(true) => {}
+            Ok(false) => {
+                finish(&file);
+                return Ok(DueDrop::Dropped);
+            }
+            Err(why) => tracing::error!(%why, "a tenant database is still moved aside"),
+        }
+    }
+    Err(error)
+}
+
+/// The tenant is gone, whatever happens here. What stays is removed when its id is used again.
+fn finish(file: &Path) {
+    if let Err(why) = dropping::discard(file) {
+        tracing::error!(%why, "the file of a dropped tenant is still in its folder");
     }
 }
 
@@ -121,8 +200,10 @@ mod tests {
                 Some(database.to_owned()),
                 Some(mode.to_owned()),
                 engine.map(str::to_owned),
+                false,
             )
         };
+        let guard = |row: &Row, name: &DatabaseName| guard(row, name, || Ok(false));
         for status in ["inactive", "suspended", "blocked"] {
             let fine = row(status, "tenant_acme", "dedicated", Some("sqlite"));
             assert!(guard(&fine, &name).is_ok(), "{status}");
@@ -137,5 +218,16 @@ mod tests {
         ] {
             assert!(guard(&bad, &name).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn an_unfinished_tenant_passes_only_with_a_file_its_create_made() {
+        let name = DatabaseName::new("tenant_acme").expect("a name");
+        let text = |text: &str| Some(text.to_owned());
+        let status = "inactive".to_owned();
+        let row = (status, text("tenant_acme"), text("dedicated"), None, true);
+        assert!(guard(&row, &name, || Ok(true)).is_ok());
+        assert!(guard(&row, &name, || Ok(false)).is_err());
+        assert!(guard(&row, &name, || Err(refused("unread"))).is_err());
     }
 }

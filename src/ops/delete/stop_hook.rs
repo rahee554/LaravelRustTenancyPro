@@ -40,6 +40,10 @@ impl BeforeDrop for StopBeforeDrop<'_> {
         })
     }
 
+    fn dropped<'a>(&'a self, id: &'a TenantId) -> BoxFuture<'a, Option<String>> {
+        self.inner.dropped(id)
+    }
+
     fn after_drop(&self, id: &TenantId) {
         self.inner.after_drop(id);
     }

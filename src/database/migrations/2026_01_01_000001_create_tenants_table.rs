@@ -41,8 +41,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 
 /// Central `tenancy_maintenance` table (`crate::maintenance`): one row per scope in maintenance.
 /// `scope` is `tenant:<id>`, `all` or `central` (a tenant id is at most 64 characters). No foreign
-/// key: `all` and `central` name no tenant, and a row left by a dropped tenant is harmless and can
-/// be removed with `tenant:maintenance off <id>`. `message` is the 503 body (`NULL` for the default
+/// key: `all` and `central` name no tenant. A row left by a dropped tenant is removed when its id is
+/// used again (`ops::admin::clear_leftovers`). `message` is the 503 body (`NULL` for the default
 /// text); `retry_after` and `started_at` are seconds (`started_at` since the Unix epoch), stored as
 /// signed integers every dialect has.
 fn define_maintenance(table: &mut Blueprint) {

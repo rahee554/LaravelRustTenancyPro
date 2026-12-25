@@ -19,7 +19,7 @@ tokio::task_local! {
 }
 
 /// Runs a create's own migration step.
-#[cfg(any(test, all(feature = "sqlite", feature = "admin-console")))]
+#[cfg(any(test, feature = "sqlite"))]
 pub(crate) async fn during_create<F: std::future::Future>(work: F) -> F::Output {
     CREATING.scope((), work).await
 }

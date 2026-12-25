@@ -180,7 +180,7 @@ fn the_earlier_data_is_moved_and_dropped_only_at_the_end() {
     assert!(begin[2].contains("SET SCHEMA %I', kind, name, 'tenancy_pro_before_restore'"));
     assert_eq!(begin.len(), 3, "no role to grant to");
     assert!(begin.iter().all(|sql| !sql.contains("DROP")));
-    let finish = swap.finish(true).unwrap();
+    let finish = swap.finish(true, Vec::new()).unwrap();
     assert_eq!(finish[3], format!("DROP SCHEMA {KEPT} CASCADE"));
     assert_eq!(finish.len(), 4, "no role, and stored code is accepted");
     // Before anything goes: the tools of a run that lost its lock are ended, and what one of them
@@ -204,7 +204,7 @@ fn a_run_ends_or_undoes_only_what_carries_its_own_mark() {
     for owner in [false, true] {
         let swap = swap("tr_a", owner);
         let mark = "IS DISTINCT FROM 'tenancy-pro-7-ab'";
-        let (finish, undo) = (swap.finish(false).unwrap(), swap.undo());
+        let (finish, undo) = (swap.finish(false, Vec::new()).unwrap(), swap.undo());
         assert_eq!(at(&finish, mark), 0);
         assert!(at(&undo, mark) < at(&undo, "DROP"));
         // Without a mark: one that drops nothing, and one for which a backup was made.
@@ -239,7 +239,7 @@ fn with_an_owner_the_tenants_role_gets_no_way_to_the_earlier_data() {
 #[test]
 fn what_the_owner_takes_over_is_checked_and_its_rights_are_set_anew() {
     let swap = swap("tr_a", true);
-    let strict = swap.finish(false).unwrap();
+    let strict = swap.finish(false, Vec::new()).unwrap();
     let order = [
         "GRANT \"tr_a\" TO CURRENT_USER",
         "pg_terminate_backend",
@@ -268,7 +268,7 @@ fn what_the_owner_takes_over_is_checked_and_its_rights_are_set_anew() {
     for check in after.iter().filter(|sql| sql.contains("RAISE EXCEPTION")) {
         assert!(!check.contains("nspname = 'app'"), "every schema: {check}");
     }
-    let with_code = swap.finish(true).unwrap();
+    let with_code = swap.finish(true, Vec::new()).unwrap();
     at(&with_code, "p.prosecdef"); // never accepted
     assert!(with_code.iter().all(|sql| !sql.contains("pg_trigger")));
 }

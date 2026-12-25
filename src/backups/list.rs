@@ -1,9 +1,12 @@
 //! The backup files of one tenant, as the commands name them: `<id>-<time>.<extension>`, with an
-//! optional `<file>.manifest`. Listing reads only; it creates no folder.
+//! optional `<file>.manifest`. A backup of the database and the files is three files; it is one line
+//! here, under the name to restore it by. Listing reads only; it creates no folder.
 
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use crate::ops::backup::BackupScope;
+use crate::ops::tenant_backup::scoped::set::parts_of;
 use crate::tenant::TenantId;
 use crate::tenant_folder::TenantFolders;
 
@@ -11,11 +14,16 @@ use crate::tenant_folder::TenantFolders;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct BackupFile {
     pub(crate) name: String,
+    pub(crate) scope: BackupScope,
+    /// Whether a restore loads it over the present data (MySQL), so that half of it can be there.
+    pub(crate) in_place: bool,
     /// The time in the file name, Unix seconds.
     pub(crate) taken_at: i64,
+    /// With both parts, for a backup of both.
     pub(crate) bytes: u64,
     /// When the file was last written, in nanoseconds; 0 when the system does not say.
     pub(crate) modified: u128,
+    /// For a backup of both: that of its archive of files.
     pub(crate) manifest: bool,
 }
 
@@ -78,6 +86,8 @@ fn read(dir: &Path, tenant: &str) -> Vec<BackupFile> {
             let facts = entry.metadata().ok().filter(std::fs::Metadata::is_file)?;
             Some(BackupFile {
                 manifest: dir.join(format!("{name}.manifest")).is_file(),
+                scope: BackupScope::of_file(&name),
+                in_place: name.ends_with(".sql"),
                 name,
                 taken_at,
                 bytes: facts.len(),
@@ -89,6 +99,7 @@ fn read(dir: &Path, tenant: &str) -> Vec<BackupFile> {
             })
         })
         .collect();
+    join_sets(dir, &mut files);
     files.sort_by(|a, b| {
         b.taken_at
             .cmp(&a.taken_at)
@@ -97,12 +108,37 @@ fn read(dir: &Path, tenant: &str) -> Vec<BackupFile> {
     files
 }
 
+/// Makes one line of a backup of both. One without both its parts cannot be restored, so it is left
+/// out and what there is of it stays by itself.
+fn join_sets(dir: &Path, files: &mut Vec<BackupFile>) {
+    let (sets, mut single): (Vec<_>, Vec<_>) = std::mem::take(files)
+        .into_iter()
+        .partition(|file| file.scope == BackupScope::Both);
+    for mut set in sets {
+        let Some(parts) = parts_of(&dir.join(&set.name)) else {
+            continue;
+        };
+        single.retain(|part| {
+            if !parts.contains(&part.name) {
+                return true;
+            }
+            set.bytes += part.bytes;
+            set.in_place |= part.in_place;
+            set.modified = set.modified.max(part.modified);
+            set.manifest |= part.scope == BackupScope::Files && part.manifest;
+            false
+        });
+        files.push(set);
+    }
+    files.append(&mut single);
+}
+
 /// The time of `<tenant>-<digits>.<extension>`; `None` for any other name, so `acme` never lists
 /// a file of `acme-2`.
 fn time_of(name: &str, tenant: &str) -> Option<i64> {
     let rest = name.strip_prefix(tenant)?.strip_prefix('-')?;
     let (digits, extension) = rest.split_once('.')?;
-    if !["sql", "sqlite", "dump"].contains(&extension)
+    if !["sql", "sqlite", "dump", "files.tar", "both"].contains(&extension)
         || digits.is_empty()
         || !digits.bytes().all(|b| b.is_ascii_digit())
     {
@@ -135,6 +171,8 @@ mod tests {
             time_of("acme-2-1700000000.sqlite", "acme-2"),
             Some(1_700_000_000)
         );
+        assert_eq!(time_of("acme-5.files.tar", "acme"), Some(5));
+        assert_eq!(time_of("acme-5.both", "acme"), Some(5));
         for other in [
             "acme-2-1700000000.sql",
             "acmex-1.sql",
@@ -142,6 +180,9 @@ mod tests {
             "acme-1.sql.partial",
             "acme-.sql",
             "acme-1.txt",
+            "acme-1.tar",
+            "acme-1.files.tar.manifest",
+            "acme-2-1.files.tar",
             "acme.sql",
         ] {
             assert_eq!(time_of(other, "acme"), None, "{other}");

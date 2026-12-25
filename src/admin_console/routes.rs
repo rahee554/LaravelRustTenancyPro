@@ -84,6 +84,7 @@ pub(crate) enum Handler {
     SeedAll,
     TenantModules,
     SwitchModule,
+    SetTenantType,
     SetupModules,
     SeedModules,
     Homepage,

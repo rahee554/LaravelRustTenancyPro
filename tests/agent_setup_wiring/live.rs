@@ -232,7 +232,7 @@ async fn serve_and_drop(app: &Application, setup: &Connection) {
     ok(app, "tenant:module:disable acme inventory").await;
     assert_eq!(tables(setup, ACME).await, 2, "disabling keeps the tables");
 
-    let active = "tenant:drop globex --confirm=globex";
+    let active = "tenant:drop globex --confirm=globex --now --no-backup";
     app.command(active).await.assert_failed();
     ok(app, "tenant:suspend globex").await;
     ok(app, active).await;

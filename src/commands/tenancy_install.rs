@@ -11,34 +11,42 @@ mod steps;
 
 use files::State;
 
-/// Which tenant servers the written code is for.
+/// Which tenant databases the written code is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Engine {
     MySql,
     MariaDb,
+    Sqlite,
+    Postgres,
 }
 
-/// An engine without a ready-made backend is refused by name, before anything is written.
+impl Engine {
+    /// The feature of this crate that the written code needs, and whether it is on.
+    const fn feature(self) -> (&'static str, bool) {
+        match self {
+            Self::MySql | Self::MariaDb => ("mysql", cfg!(feature = "mysql")),
+            Self::Sqlite => ("sqlite", cfg!(feature = "sqlite")),
+            Self::Postgres => ("postgres", cfg!(feature = "postgres")),
+        }
+    }
+}
+
+/// Another name is refused before anything is written.
 fn engine(name: &str) -> Result<Engine, String> {
-    let without_backend = match name {
-        "mysql" => return Ok(Engine::MySql),
-        "mariadb" => return Ok(Engine::MariaDb),
-        "sqlite" => "SQLite",
-        "postgres" | "postgresql" | "pgsql" => "PostgreSQL",
-        _ => return Err("unknown --engine: use mysql or mariadb".to_owned()),
-    };
-    Err(format!(
-        "tenancy:install does not set up {without_backend} tenants: the crate has no ready-made \
-         backend (TenancyBackend, TenantAdmin) for them. Nothing was written. Use --engine=mysql \
-         or --engine=mariadb, or write your own ports (docs/AGENT-SETUP.md, section 11)."
-    ))
+    match name {
+        "mysql" => Ok(Engine::MySql),
+        "mariadb" => Ok(Engine::MariaDb),
+        "sqlite" => Ok(Engine::Sqlite),
+        "postgres" | "postgresql" | "pgsql" => Ok(Engine::Postgres),
+        _ => Err("unknown --engine: use mysql, mariadb, postgres or sqlite".to_owned()),
+    }
 }
 
 /// Set up tenancy in this application. Creates new files only and prints the rest.
 #[derive(clap::Parser)]
 #[command(name = "tenancy:install")]
 struct TenancyInstall {
-    /// The tenant database server: mysql or mariadb.
+    /// The tenant databases: mysql, mariadb, postgres or sqlite.
     #[arg(long, default_value = "mysql")]
     engine: String,
     /// Show what would be written and write nothing.
@@ -50,11 +58,12 @@ struct TenancyInstall {
 impl TenancyInstall {
     async fn handle(self, console: &mut Console) -> laravel::Result<u8> {
         let engine = engine(&self.engine).map_err(laravel::Error::msg)?;
-        if !cfg!(feature = "mysql") {
-            return Err(laravel::Error::msg(
-                "tenancy:install writes code that needs this crate's `mysql` feature: add \
-                 features = [\"mysql\"] to the dependency and run it again",
-            ));
+        let (feature, on) = engine.feature();
+        if !on {
+            return Err(laravel::Error::msg(format!(
+                "tenancy:install writes code that needs this crate's `{feature}` feature: add \
+                 features = [\"{feature}\"] to the dependency and run it again"
+            )));
         }
         let base = laravel::config().app.base_path.clone();
         if !base.join("Cargo.toml").is_file() || !base.join("src").is_dir() {
@@ -64,7 +73,7 @@ impl TenancyInstall {
             ));
         }
         let mut blocked = false;
-        for file in files::plan(&base) {
+        for file in files::plan(&base, engine) {
             let state = if self.dry_run {
                 file.state
             } else {

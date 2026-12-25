@@ -26,6 +26,22 @@ pub(crate) fn app_claims(path: &str, host: &str) -> bool {
     routed || path == "/" && laravel::config().app.public_path("index.html").is_file()
 }
 
+/// Whether the application has a route that could answer `path` on `host`. Unlike in
+/// [`app_claims`] its fallback, which answers whatever no route does, does not count.
+pub(crate) fn app_has_route(path: &str, host: &str) -> bool {
+    let Some(context) = Context::current() else {
+        return true;
+    };
+    let Some(table) = context.try_part::<RouteTable>() else {
+        return true;
+    };
+    table.iter().any(|route| {
+        !route.uri.ends_with("{fallback}")
+            && on_host(route.domain.as_deref(), host)
+            && could_answer(&route.uri, path)
+    })
+}
+
 /// Whether the application ships a public file at the address of this decoded asset path.
 pub(super) fn public_file(asset: &str) -> bool {
     let file = format!("{}{asset}", ASSET_PREFIX.trim_start_matches('/'));

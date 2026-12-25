@@ -11,6 +11,7 @@ use crate::admin_console::params;
 use crate::admin_console::registry::TenantRow;
 use crate::admin_console::routes::PREFIX;
 use crate::admin_console::tenant_port::TenantPort;
+use crate::ops::admin::give_up_command;
 
 /// What a refused form held and why it was refused. Empty when the page is first shown.
 #[derive(Debug, Default)]
@@ -28,14 +29,15 @@ pub(super) fn section(frame: &Frame<'_>, port: &TenantPort, id: &str, refused: &
         .raw("/tenants/new\">New tenant</a>.</p>");
     html.part(if port.has_commands() {
         parts::paragraph(&format!(
-            "To give it up, run `tenant:drop {id} --confirm={id}` on the server."
+            "To give it up, run `{}` on the server.",
+            give_up_command(id)
         ))
     } else {
         give_up(frame, id, refused)
     })
 }
 
-/// For the crate's own SQLite tenants, which `tenant:drop` does not know.
+/// For SQLite tenants of an application that registers no `TenantAdmin`: `tenant:drop` needs one.
 fn give_up(frame: &Frame<'_>, id: &str, refused: &Refused) -> Html {
     let typed = Field {
         name: "abandon",

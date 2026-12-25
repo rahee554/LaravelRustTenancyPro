@@ -34,6 +34,7 @@ use laravel::db;
 use laravel::foundation::ApplicationBuilder;
 use laravel::time::ExactDuration;
 
+use crate::identity::MARK_TABLE;
 use crate::middleware::{ConnectionSettings, InitializeTenancy, TenantConnection};
 use crate::pool::{PoolBudget, PoolLimits};
 use crate::provider::TenancyServiceProvider;
@@ -143,6 +144,15 @@ impl TestTenants {
         for tenant in made.tenants.iter() {
             execute(&made.file(tenant), TENANT_SCHEMA);
             let id = tenant.id.as_str();
+            // The mark of `crate::identity`, for an application that switches the check on.
+            execute(
+                &made.file(tenant),
+                &format!(
+                    "CREATE TABLE {MARK_TABLE} (id BIGINT NOT NULL PRIMARY KEY, \
+                     tenant_id VARCHAR(64) NOT NULL);
+                     INSERT INTO {MARK_TABLE} VALUES (1, '{id}');"
+                ),
+            );
             // A tenant id is `[a-z0-9_-]`, so it needs no quoting.
             execute(
                 &made.central(),

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "modules": {
+    "core": {
+      "migrations": ["create_sessions_table", "create_customers_table"]
+    },
+    "activity": {
+      "label": "Activity log",
+      "rule": "always",
+      "migrations": ["create_activity_log_table"]
+    },
+    "inventory": {
+      "label": "Stock",
+      "migrations": ["create_units_table", "create_products_table"],
+      "seeders": ["UnitsSeeder"]
+    },
+    "sales": {
+      "label": "Sales",
+      "needs": ["inventory"],
+      "migrations": [
+        "create_invoices_table",
+        "create_invoice_lines_table",
+        { "name": "add_batch_no_to_invoice_lines_table", "with": ["pharmacy"] }
+      ]
+    },
+    "loyalty": {
+      "label": "Loyalty points",
+      "needs": ["sales"],
+      "rule": "default",
+      "migrations": ["create_loyalty_points_table"]
+    },
+    "repairs": {
+      "label": "Repairs",
+      "migrations": ["create_repair_jobs_table"]
+    },
+    "pharmacy": {
+      "label": "Pharmacy",
+      "needs": ["inventory"],
+      "migrations": ["add_expires_on_to_products_table"]
+    }
+  },
+  "tenant_types": {
+    "shop": { "label": "Shop", "modules": ["sales"] },
+    "pharmacy": { "label": "Pharmacy", "modules": ["sales", "pharmacy"] },
+    "workshop": { "label": "Workshop", "modules": ["inventory", "repairs"] }
+  }
+}

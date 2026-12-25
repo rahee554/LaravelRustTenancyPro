@@ -18,6 +18,7 @@ use super::body::Body;
 use super::head::{self, Cur};
 use super::row_alias::RowAlias;
 use super::tok::{Refuse, Tok};
+use crate::identity::MARK_TABLE;
 
 const HEAD_CAP: usize = 4096;
 
@@ -25,6 +26,10 @@ const HEAD_CAP: usize = 4096;
 const FORBIDDEN: [&str; 5] = ["prepare", "execute", "outfile", "dumpfile", "load_file"];
 
 const USER_VAR: Refuse = "a user or system variable (`@x`, `@@x`) in a CREATE statement or body";
+
+/// It would replace what says that a restore is not finished, or whose the database is.
+const MARK: Refuse = "the table `tenancy_identity`, which says whose a database is and is no part of \
+     its data; leave it out of the dump (`mysqldump --ignore-table=<database>.tenancy_identity`)";
 
 pub(super) fn add_name(names: &mut Vec<String>, name: String) {
     if !names.contains(&name) {
@@ -204,6 +209,9 @@ impl Stmt {
             matches!(tok, Tok::Quoted(q) if q.trim_end().eq_ignore_ascii_case("load_file"));
         if load_file || FORBIDDEN.iter().any(|f| tok.is(f)) {
             return Err("dynamic SQL or server file access");
+        }
+        if matches!(tok, Tok::Word(w) | Tok::Quoted(w) if w.eq_ignore_ascii_case(MARK_TABLE)) {
+            return Err(MARK);
         }
         self.body.step(&self.head, tok)?;
         if self.in_values && !literal(tok) {

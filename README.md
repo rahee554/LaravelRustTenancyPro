@@ -93,7 +93,7 @@ Using an AI coding agent? Start with [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md).
 | `admin-console` | The Admin Console. Needs `TENANCY_PRO_ADMIN=true` at run time too. |
 | `central-console` | The test page inside the Admin Console, for development. Includes `admin-console` and `sqlite`. |
 | `testing` | Throw-away SQLite tenants for your own tests. Use it in `[dev-dependencies]` only. |
-| `redis` | The Redis cache store, used by the crate's tests. |
+| `redis` | Redis for the `tenant` cache store. |
 
 ## Commands
 
@@ -101,17 +101,20 @@ Registered by `TenancyServiceProvider`. Run them as `cargo run -- <command>`.
 
 | Command | Purpose |
 |---|---|
-| `tenancy:install` | Set up a new application. |
+| `tenancy:install [--engine=mysql\|mariadb\|sqlite\|postgres]` | Set up a new application. |
 | `tenancy:check` | Report pending migrations and seeders. Read only. |
 | `tenant:create <id> --domain=<host> --database=<name>` | Register a tenant, inactive, and make its database. |
 | `tenant:list`, `tenant:show <id>` | List tenants, or show one. |
 | `tenant:activate <id>`, `tenant:suspend <id>` | Switch a tenant on or off. |
-| `tenant:maintenance on\|off\|status` | Maintenance (503) for one tenant, all tenants or the central app. |
-| `tenant:migrate`, `tenant:migrate-status`, `tenant:seed` | Migrations and seeders per tenant. |
+| `tenant:maintenance on\|off\|status` | Every address of the tenant leads to its maintenance page with your message. Also for all tenants or the central app. |
+| `tenant:migrate <id>\|--domain=<host>\|--all`, `tenant:migrate-status`, `tenant:seed` | Migrations and seeders per tenant. |
 | `tenant:module:enable`, `tenant:module:disable` | Turn a module on or off for one tenant. Disabling keeps the data. |
+| `tenant:module:rules [<module>=always\|default\|request ...] [--save]` | Show or change which modules tenants get. |
+| `tenant:module:type <id> <type> [--save]` | Give a tenant one of the types in your [module file](docs/MODULES.md). It only adds modules. |
+| `tenant:module:check`, `tenant:module:plan [--save]` | Compare tenants with the module file, and show or turn on what is missing. |
 | `tenant:backup <id>`, `tenant:restore <id> <file> --confirm=<id>` | Back up and restore one tenant database. |
 | `tenant:schedule-drop <id> --confirm=<id>`, `tenant:purge-due` | Delete after a grace period. |
-| `tenant:drop <id> --confirm=<id>` | Drop a tenant that is not active. It makes no backup. |
+| `tenant:drop <id> --confirm=<id> --now [--no-backup]` | Back up and drop a tenant that is not active, at once. Without `--now` it drops nothing and names `tenant:schedule-drop`. |
 | `tenant:rollout` | Migrate tenants in steps, with pause, resume and cancel. |
 | `tenant:run COMMAND` | Run a registered handler once per tenant. |
 | `tenancy:server-*` | List, show, check and manage database servers. Never prints credentials. |
@@ -146,6 +149,10 @@ The main settings. The full list is in [docs/GUIDE.md](docs/GUIDE.md).
 | `TENANCY_PRO_RESOLVER` | `domain` | Which resolver finds the tenant. An unknown name stops boot. |
 | `TENANCY_PRO_BASE_DOMAINS` | empty | Base domains for the `subdomain` resolver. |
 | `TENANCY_PRO_POOL_MAX_CONNECTIONS` | `3` | Connections one tenant pool may open. |
+| `TENANCY_PRO_DATABASE_IDENTITY` | `false` | `true`: a tenant uses only a database that is marked as its own. Run `tenant:mark --all --apply` first if you have tenants |
+| `TENANCY_PRO_CACHE_BACKEND` | unset | What the `tenant` cache store uses: `memory`, `database` or `redis`. See [the guide](docs/GUIDE.md#keep-each-tenants-cache-apart-cache_storetenant). |
+| `TENANCY_PRO_TENANT_CACHE_STORES` | empty | More cache stores used with `TenantCache`, cleared when a tenant id is used again. |
+| `TENANCY_PRO_CACHE_WORKER_KEYS` | `false` | `true` lets queue workers keep their own keys in the central entries of that store. |
 | `TENANCY_PRO_BACKUP_DIR` | `storage/tenants/<id>/backups/` | Where backups go. |
 | `TENANCY_PRO_ERROR_LOG` | `true` | Keeps the error log. |
 
@@ -153,15 +160,12 @@ The framework reads its own variables too, including `DB_CONNECTION`, `DATABASE_
 
 ## Known limits of this beta
 
-- `tenancy:install` does not turn on maintenance mode by itself. A tenant in maintenance can show an empty 404, or it can stay reachable.
-- `tenant:drop` makes no backup. Run `tenant:backup` first.
 - A restore on MySQL or MariaDB can leave tables made after the backup.
 - Restore and scheduled deletion have fixes under review. Test them on a copy first.
-- An application with only SQLite tenants does not have some tenant commands.
-- Not in this beta: a maintenance page with redirect, conversion of a tenant between engines, a choice of database, files or both for a backup, and a JSON file for modules and tenant types.
+- Not in this beta: conversion of a tenant from one engine to another.
 - The default shared-database mode is not served (ADR-0006).
 - Backup and restore of PostgreSQL tenants is experimental: findings of a review are not confirmed as fixed. Use `pg_dump` for data you need.
-- Shared-database mode is experimental. After you give a shared tenant its own database, code that still calls `SharedDatabase::run` for it writes to the old shared rows.
+- Shared-database mode is experimental.
 - PostgreSQL 13 and 14 have not been run.
 
 The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
@@ -172,6 +176,7 @@ The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
 |---|---|
 | [Installation](docs/INSTALLATION.md) | Adding the crate, the environment file, the first run |
 | [Usage guide](docs/GUIDE.md) | Everyday tasks, configuration, troubleshooting |
+| [Modules and types of tenant](docs/MODULES.md) | One JSON file that says which tenant gets which tables and columns |
 | [AI agent runbook](docs/AGENT-SETUP.md) | Step-by-step setup for an agent or a person |
 | [Existing app migration](docs/MIGRATE-EXISTING-APP.md) | Turning a single-database app into a multi-tenant one |
 | [AI guide](docs/AI-GUIDE.md) | Rules and API names for AI coding assistants |

@@ -4,8 +4,8 @@
 
 use crate::backend::{BackendError, BackendResult};
 use crate::database::endpoint::{join_host_port, split_endpoint};
-use crate::middleware::require_verified_tls;
 use crate::pool::ConnectionEngine;
+use crate::servers::pins;
 use crate::tenant::TenantDatabase;
 
 use super::super::settings::MysqlSettings;
@@ -41,14 +41,15 @@ pub(in crate::mysql) async fn verify_tenant(
     if address(&settings.server.host).as_ref() == Some(&server) {
         return Ok(false);
     }
-    let found = registry(settings)
+    let registry = registry(settings);
+    let found = registry
         .pinned(&server)
         .await
         .map_err(|e| BackendError::new(format!("refusing: {e}")))?;
     let Some(record) = found else {
         return Ok(false);
     };
-    require_verified_tls(&database.host, &record.ca_file)
+    pins::require(&database.host, &record, &registry)
         .map_err(|e| BackendError::new(format!("refusing: {e}")))?;
     Ok(true)
 }

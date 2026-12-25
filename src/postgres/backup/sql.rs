@@ -119,7 +119,8 @@ pub(super) const STATE: &str = concat!(
         FROM pg_catalog.pg_namespace WHERE nspname = $2::text), '') AS mark, \
      (SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n \
         ON n.oid = c.relnamespace \
-        WHERE n.nspname = $1::text AND c.relkind IN ('r','p','v','m','S','f') AND ",
+        WHERE n.nspname = $1::text AND c.relkind IN ('r','p','v','m','S','f') \
+        AND c.relname <> 'tenancy_identity' AND ",
     own!("'pg_catalog.pg_class'::regclass", "c.oid"),
     ") AS relations, ",
     objects!("n.nspname = $1::text"),

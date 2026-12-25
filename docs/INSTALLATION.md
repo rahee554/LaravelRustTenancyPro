@@ -29,7 +29,7 @@ Feature choices:
 | *(none)* | the framework-independent core only |
 | `laravel` | the framework integration (provider, config, migrations, middleware) |
 | `mysql` | `laravel`, plus the MySQL driver |
-| `redis` | `laravel`, plus the framework Redis cache store. Used by the tests only (`src/cache/tests/redis.rs`) |
+| `redis` | `laravel`, plus Redis for the `tenant` cache store (`TENANCY_PRO_CACHE_BACKEND=redis`) |
 | `postgres` | `laravel`, plus the framework PostgreSQL driver. Compiled and tested: the live canary passed on PostgreSQL 16 (2026-12-21) |
 
 PostgreSQL tenant connections require TLS by default (`SslMode::Require`), so they never fall back to plaintext. For a local server without TLS, call `with_ssl_mode` on `PostgresConnectionSettings` with a mode that does not require TLS (see `src/postgres/connection.rs`).
@@ -60,9 +60,13 @@ Set the central database connection with the framework's variables (`DB_CONNECTI
 | `TENANCY_PRO_MAX_ACTIVE_POOLS` | `100` | tenant pools open at once |
 | `TENANCY_PRO_POOL_IDLE_TIMEOUT` | `300` | seconds before an idle pool closes |
 | `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT` | `10` | seconds the driver waits for a free connection in one tenant's pool, then the query fails |
+| `TENANCY_PRO_CACHE_BACKEND` | unset | what the `tenant` and `central` cache stores use: `memory`, `database` or `redis`. Checked at boot |
+| `TENANCY_PRO_TENANT_CACHE_STORES` | empty | more cache stores used with `TenantCache`, cleared when a tenant id is used again. An unknown name stops the start |
+| `TENANCY_PRO_CACHE_WORKER_KEYS` | `false` | `true` lets queue workers keep their own keys in the central entries of the `tenant` store |
 | `TENANCY_PRO_CACHE_TTL` | `300` | seconds a resolved tenant stays cached |
 | `TENANCY_PRO_NEGATIVE_CACHE_TTL` | `60` | seconds an unknown host is remembered |
 | `TENANCY_PRO_CACHE_MAX_ENTRIES` | `10000` | tenant entries the cache may hold |
+| `TENANCY_PRO_DATABASE_IDENTITY` | `false` | `true`: a tenant uses only a database that is marked as its own; `tenant:mark` marks the tenants you had before |
 | `TENANCY_PRO_REGISTRY_KEY` | unset | needed for the database server registry (`mysql`): a random value of at least 32 characters, the same in every process, that seals the server records; see "Put tenants on another database server" in [GUIDE.md](GUIDE.md). Not checked at boot |
 
 These variables are read by the backup commands directly (`src/commands/backup.rs`), not by `TenancyConfig`, so boot does not validate them:
@@ -138,7 +142,8 @@ CI runs the `postgres` and `sqlite` clippy and test commands too (`.github/workf
 | MySQL or MariaDB | `TENANCY_PRO_TEST_MYSQL_URL` | `--features mysql`: `mysql_integration`, `concurrency`, `central_migrations_live`, `agent_setup_wiring`, `backup_live`, `ops_backup` (the last two need `mysqldump` and `mysql` on `PATH`). Write the URL as `mysql://`, also for MariaDB, except for `agent_setup_wiring`, which needs `mariadb://` there |
 | MySQL 8 | `TENANCY_PRO_TEST_MYSQL_URL` | `--features mysql`: `tenant_user` |
 | PostgreSQL 13 or later | `TENANCY_PG_URL` | `--features postgres`: `postgres_canary`; `--features mysql,postgres`: `postgres_central_live` |
-| Redis | `REDIS_URL` | `--features redis --lib cache::tests::redis` |
+| Redis | `REDIS_URL` | `--features redis --lib cache::tests::redis`; `--features redis --lib cache::isolated::tests::live` |
+| MySQL, MariaDB or PostgreSQL, for the `tenant` cache store | as above | `--features mysql,postgres --lib cache::isolated::tests::live` |
 
 Run one with, for example, `cargo test --features mysql --test concurrency -- --ignored`.
 

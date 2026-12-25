@@ -5,7 +5,7 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db::DatabaseManager;
 
 use super::connection::PostgresConnectionSettings;
-use crate::middleware::{RoutingError, TenantContext, route};
+use crate::middleware::{RoutingError, TenantContext, admit_shared, route};
 use crate::pool::{ConnectionEngine, ConnectionSink, PoolBudget, PoolLease};
 use crate::tenant::Tenant;
 
@@ -70,6 +70,7 @@ pub fn route_postgres(
     settings: &PostgresConnectionSettings,
     registrar: &dyn ConnectionRegistrar,
 ) -> Result<PoolLease, RoutingError> {
+    admit_shared(context, pools)?;
     let config = match context {
         Some(context) if context.tenant().status.is_servable() => Some(
             settings

@@ -12,13 +12,15 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, DatabaseManager};
 
 use crate::backend::{BackendError, BoxFuture};
+use crate::identity::{Refusal, admission};
 use crate::middleware::{
-    ConnectionSettings, RoutingError, TenantContext, TenantEngine, TenantEngines,
+    ConnectionSettings, RoutingError, TenantContext, TenantEngine, TenantEngines, admit_shared,
     registered_engines, route,
 };
 use crate::pool::{ConnectionEngine, ConnectionSink, PoolBudget, PoolError, PoolLease};
 use crate::queue::{JobPolicy, JobRefusal, TenantStamp, restore_tenant};
 use crate::scope::TenantScope;
+use crate::servers::Pin;
 use crate::tenant::{Tenant, TenantDatabase, TenantId};
 
 /// Loads a tenant by id from the central registry (the `tenants` table). The worker calls it
@@ -38,6 +40,9 @@ pub(crate) enum Denied {
     Refused(JobRefusal),
     /// The pool budget is full. The job is released and tried again later.
     Busy,
+    /// The tenant moved to another database after its record was read. Trying again helps only with
+    /// a record that is read again.
+    Outdated,
     /// A fixed, safe message. The job fails; it is never run without a tenant.
     Unavailable(&'static str),
 }
@@ -203,7 +208,20 @@ impl TenantJobRuntime {
 
     /// Leases the pool of a tenant that is resolved already. Must run inside the application.
     pub(crate) async fn lease_context(&self, context: &TenantContext) -> Result<PoolLease, Denied> {
+        let lease = self.lease_resolved(context).await;
+        // Whatever the refusal was, a record from before a move is the reason to look at first.
+        if lease.is_err() && self.pools.is_outdated(context.tenant(), context.read()) {
+            return Err(Denied::Outdated);
+        }
+        lease
+    }
+
+    async fn lease_resolved(&self, context: &TenantContext) -> Result<PoolLease, Denied> {
+        admit_shared(Some(context), &self.pools).map_err(|_| Denied::Outdated)?;
+        let pin = admission::server(context.tenant()).await.map_err(denied)?;
         let engine = self.job_engine(&context.tenant().database).await?;
+        let tenant = context.tenant();
+        engine.ready(&tenant.id, &tenant.database.name).await;
         let config = engine
             .connection_config(
                 &self.settings,
@@ -216,17 +234,32 @@ impl TenantJobRuntime {
             manager: &manager,
             config,
             engine: &engine,
+            pin: pin.as_ref().map(Pin::key),
         };
-        route(Some(context), &self.pools, &sink).map_err(|err| match err {
+        let lease = route(Some(context), &self.pools, &sink).map_err(|err| match err {
             RoutingError::Pool(PoolError::EngineMismatch) => Denied::Unavailable(OTHER_ENGINE),
-            RoutingError::Pool(_) => Denied::Busy,
+            RoutingError::Pool(_) | RoutingError::Unverified => Denied::Busy,
             RoutingError::NotServable(_) | RoutingError::MissingTenant => {
                 Denied::Unavailable("tenant is not available")
             }
             RoutingError::InvalidSettings => {
                 Denied::Unavailable("tenant database settings are invalid")
             }
-        })
+        })?;
+        admission::pool(&lease, pin.as_ref())
+            .await
+            .map_err(denied)?;
+        Ok(lease)
+    }
+}
+
+/// A database or server that does not answer now is tried again later, like a full budget.
+fn denied(refusal: Refusal) -> Denied {
+    match refusal {
+        Refusal::Refused => Denied::Unavailable(
+            "the tenant's database is not its own, or its server is not trusted",
+        ),
+        Refusal::Unavailable => Denied::Busy,
     }
 }
 
@@ -237,6 +270,7 @@ struct ManagerSink<'a> {
     manager: &'a DatabaseManager,
     config: ConnectionConfig,
     engine: &'a TenantEngine,
+    pin: Option<&'a str>,
 }
 
 impl ConnectionSink for ManagerSink<'_> {
@@ -254,5 +288,9 @@ impl ConnectionSink for ManagerSink<'_> {
 
     fn directory(&self) -> Option<&Path> {
         self.engine.directory()
+    }
+
+    fn pin(&self) -> Option<&str> {
+        self.pin
     }
 }

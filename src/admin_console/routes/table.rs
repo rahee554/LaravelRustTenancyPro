@@ -92,6 +92,13 @@ pub(crate) static ROUTES: &[AdminRoute] = &[
     ),
     route(
         Method::POST,
+        "/tenants/{id}/modules/type",
+        OPERATOR,
+        Change,
+        Handler::SetTenantType,
+    ),
+    route(
+        Method::POST,
         "/tenants/{id}/modules/setup",
         OPERATOR,
         Change,
@@ -165,6 +172,7 @@ pub(crate) static ROUTES: &[AdminRoute] = &[
         Handler::Migrations,
     ),
     route(Method::GET, "/backups", VIEWER, Read, Handler::Backups),
+    route(Method::POST, "/backups", OPERATOR, Change, Handler::Backup),
     route(Method::GET, "/databases", VIEWER, Read, Handler::Databases),
     route(
         Method::POST,

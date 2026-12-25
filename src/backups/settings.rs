@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crate::ops::backup::BackupSettings;
+use crate::ops::tenant_backup::scoped::FileLimits;
 
 /// `TENANCY_PRO_BACKUP_DIR`, when it is set.
 pub(super) fn backup_dir() -> Option<String> {
@@ -40,6 +41,25 @@ fn backup_timeout(value: Option<String>) -> laravel::Result<Option<Duration>> {
             )),
         },
     }
+}
+
+/// `TENANCY_PRO_BACKUP_FILES_MAX_GB`: the most GiB of files that one backup holds, and that a restore
+/// unpacks. Unset or empty: 100. Zero and anything else is refused.
+fn most_files(value: Option<String>) -> laravel::Result<FileLimits> {
+    match value.as_deref().map(str::trim) {
+        None | Some("") => Ok(FileLimits::default()),
+        Some(text) => match text.parse::<u64>() {
+            Ok(gib) if gib > 0 => Ok(FileLimits::of_gib(gib)),
+            _ => Err(laravel::Error::msg(
+                "TENANCY_PRO_BACKUP_FILES_MAX_GB must be a whole number of GiB, at least 1",
+            )),
+        },
+    }
+}
+
+/// [`most_files`] of the environment.
+pub(super) fn file_limits() -> laravel::Result<FileLimits> {
+    most_files(std::env::var("TENANCY_PRO_BACKUP_FILES_MAX_GB").ok())
 }
 
 /// `TENANCY_PRO_BACKUP_ROUTINES`: `true` or `1` makes `tenant:backup` dump routines, triggers and
@@ -83,6 +103,21 @@ mod tests {
         for bad in ["0", "-1", "1.5", "2h", "none"] {
             let err = read(bad).unwrap_err().to_string();
             assert!(err.contains("TENANCY_PRO_BACKUP_TIMEOUT"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn the_most_files_is_a_positive_number_of_gib() {
+        let read = |text: &str| most_files(Some(text.to_owned()));
+        assert_eq!(most_files(None).unwrap(), FileLimits::default());
+        assert_eq!(read(" ").unwrap(), FileLimits::default());
+        assert_eq!(read(" 2 ").unwrap().bytes, 2 << 30);
+        for bad in ["0", "-1", "1.5", "2G", "none"] {
+            let err = read(bad).unwrap_err().to_string();
+            assert!(
+                err.contains("TENANCY_PRO_BACKUP_FILES_MAX_GB"),
+                "{bad}: {err}"
+            );
         }
     }
 

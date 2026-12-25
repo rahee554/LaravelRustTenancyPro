@@ -13,7 +13,9 @@ use super::super::world::World;
 use super::super::{APP_KEY, CENTRAL, Scratch, admin, central};
 use crate::backend::{BackendError, BoxFuture, TenancyBackend};
 use crate::middleware::TenantEngine;
+use crate::module_rules::Start;
 use crate::module_store::TenancyModules;
+use crate::module_types::{TenantType, TenantTypes};
 use crate::modules::{ModuleCatalog, ModuleSpec};
 use crate::ops::admin::TenantAdmin;
 use crate::ops::backup::TenantConnections;
@@ -31,6 +33,29 @@ pub(in crate::admin_console::tests) fn catalog() -> ModuleCatalog {
         spec("sales").requires("stock").expect("a key"),
         spec("extra"),
     ])
+    .expect("a catalog")
+}
+
+/// The same modules as a module file would give them: with labels, a rule for `sales`, and types.
+fn typed_catalog() -> ModuleCatalog {
+    let spec = |key: &str| ModuleSpec::new(key).expect("a key");
+    let types = TenantTypes::new([
+        ("shop", TenantType::new(["sales"]).label("Shop")),
+        (
+            "workshop",
+            TenantType::new(["extra"]).label("Work & repair"),
+        ),
+    ]);
+    ModuleCatalog::new([
+        spec("stock").label("Stock"),
+        spec("sales")
+            .requires("stock")
+            .expect("a key")
+            .label("Sales")
+            .start(Start::Default),
+        spec("extra").label("Extra"),
+    ])
+    .and_then(|catalog| catalog.with_types(types?))
     .expect("a catalog")
 }
 
@@ -96,7 +121,7 @@ fn seeder(email: &'static str, marker: Option<PathBuf>) -> SeederFn {
     })
 }
 
-fn modules(base: &Path) -> TenancyModules {
+fn modules(base: &Path, typed: bool) -> TenancyModules {
     let migrations = ModuleMigrations::new()
         .register("core", <Migrations as Default>::default)
         // Only their names are read: any set with names will do.
@@ -109,11 +134,13 @@ fn modules(base: &Path) -> TenancyModules {
             "sales",
             seeder("sales@example.com", Some(base.join("broken-seeder"))),
         );
-    TenancyModules::new(catalog(), migrations, seeders)
+    let catalog = if typed { typed_catalog() } else { catalog() };
+    TenancyModules::new(catalog, migrations, seeders)
 }
 
-/// The application: its world, and the backend that stands for its migrations.
-struct Shop(World, Arc<dyn TenancyBackend>);
+/// The application: its world, the backend that stands for its migrations, and whether it has types
+/// of tenant.
+struct Shop(World, Arc<dyn TenancyBackend>, bool);
 
 impl ServiceProvider for Shop {
     fn register(&self, app: &mut Registrar) {
@@ -123,8 +150,11 @@ impl ServiceProvider for Shop {
         app.instance_as::<dyn TenantLoader>(Arc::new(Registry(self.0.clone())));
         app.instance_as::<dyn TenancyBackend>(self.1.clone());
         app.instance_as::<dyn TenantConnections>(world.clone());
-        app.instance_as::<dyn TenantAdmin>(world);
-        modules(&self.0.base).register(app);
+        // With types the crate's own admin makes the tenants.
+        if !self.2 {
+            app.instance_as::<dyn TenantAdmin>(world);
+        }
+        modules(&self.0.base, self.2).register(app);
     }
 }
 
@@ -137,14 +167,30 @@ pub(in crate::admin_console::tests) fn app(
     app_with(scratch, env, world, Arc::new(world.clone()))
 }
 
+/// [`app`] with types of tenant.
+pub(in crate::admin_console::tests) fn app_typed(
+    scratch: &Scratch,
+    env: &[(&str, &str)],
+    world: &World,
+) -> Application {
+    build(
+        scratch,
+        env,
+        Shop(world.clone(), Arc::new(world.clone()), true),
+    )
+}
+
 pub(in crate::admin_console::tests) fn app_with(
     scratch: &Scratch,
     env: &[(&str, &str)],
     world: &World,
     backend: Arc<dyn TenancyBackend>,
 ) -> Application {
+    build(scratch, env, Shop(world.clone(), backend, false))
+}
+
+fn build(scratch: &Scratch, env: &[(&str, &str)], shop: Shop) -> Application {
     let file = scratch.0.join("central.sqlite");
-    let world = world.clone();
     let mut builder = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("SESSION_DRIVER", "database")
@@ -165,7 +211,7 @@ pub(in crate::admin_console::tests) fn app_with(
         .with_providers(move |providers| {
             providers.add(TenancyServiceProvider::new());
             providers.add(admin());
-            providers.add(Shop(world, backend));
+            providers.add(shop);
         })
         .create()
 }

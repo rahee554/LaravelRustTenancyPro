@@ -45,14 +45,18 @@ pub(crate) use central::{Record, Saved};
 #[cfg(feature = "admin-console")]
 pub(crate) use claimed::app_claims;
 #[cfg(feature = "laravel")]
+pub(crate) use claimed::app_has_route;
+#[cfg(feature = "laravel")]
 pub(crate) use draft::Draft;
 #[cfg(feature = "admin-console")]
 pub(crate) use draft::{SectionText, Slot};
 pub use file_source::{FileSiteSource, MAX_PROFILE_BYTES, PROFILE_FILE};
 #[cfg(feature = "laravel")]
-pub(crate) use front::{HomepageFront, HomepageMounted};
+pub(crate) use front::{HomepageFront, HomepageMounted, owner};
 #[cfg(feature = "admin-console")]
 pub(crate) use render::document as preview_document;
+#[cfg(feature = "laravel")]
+pub(crate) use render::esc;
 pub(crate) use render::homepage_response;
 pub use render::render_homepage;
 #[cfg(feature = "laravel")]

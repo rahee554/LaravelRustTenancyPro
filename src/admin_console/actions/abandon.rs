@@ -12,6 +12,7 @@ use crate::admin_console::pages::abandon::{self as page, Refused};
 use crate::admin_console::store::jobs;
 use crate::admin_console::tenant_port::{self, tenant_port};
 use crate::admin_console::{audit_log, layout, registry, respond, tenant_domains};
+use crate::ops::admin::give_up_command;
 use crate::tenant::{TenantId, TenantStatus};
 
 const UNREADABLE: &str = "This tenant could not be read.";
@@ -37,7 +38,7 @@ pub(super) async fn submit(post: &Post<'_>, request: &mut Request) -> laravel::R
         return Ok(post.refuse(unprocessable, tenant_port::NONE));
     };
     if port.has_commands() {
-        let words = format!("Run tenant:drop {id} --confirm={id} on the server.");
+        let words = format!("Run {} on the server.", give_up_command(id.as_str()));
         return Ok(post.refuse(unprocessable, &words));
     }
     // The store's own words are not repeated.

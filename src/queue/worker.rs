@@ -96,9 +96,10 @@ async fn enter_waiting(attempt: &Attempt) -> Result<crate::pool::PoolLease, Deni
     let mut waits = retry::BusyWaits::start();
     loop {
         match enter(attempt).await {
-            Err(Denied::Busy) => match waits.next_pause() {
+            // Each try reads the tenant again.
+            Err(denied @ (Denied::Busy | Denied::Outdated)) => match waits.next_pause() {
                 Some(pause) => laravel::task::sleep(pause).await,
-                None => return Err(Denied::Busy),
+                None => return Err(denied),
             },
             entered => return entered,
         }
@@ -130,6 +131,9 @@ fn marker() -> Result<TenantStamp, JobRefusal> {
 /// Fixed text for a job that found the pool budget full.
 const BUSY: &str = "tenant connections are busy";
 
+/// Fixed text for a job whose tenant kept moving to another database while its record was read.
+pub(crate) const OUTDATED: &str = "the tenant has just moved to another database; try again";
+
 /// Ends the attempt without running the job. Temporary failures (a full budget, a failed lookup)
 /// release the job; on `sync`, which drops released jobs, they fail it.
 fn deny(attempt: &Attempt, denied: Denied) {
@@ -143,9 +147,14 @@ fn deny(attempt: &Attempt, denied: Denied) {
             RefusalAction::Fail => attempt.fail(refusal),
             RefusalAction::Discard => attempt.delete(),
         },
-        Denied::Busy => {
-            if !retry_later(attempt, BUSY) {
-                attempt.fail(laravel::Error::msg(BUSY));
+        Denied::Busy | Denied::Outdated => {
+            let message = if matches!(denied, Denied::Busy) {
+                BUSY
+            } else {
+                OUTDATED
+            };
+            if !retry_later(attempt, message) {
+                attempt.fail(laravel::Error::msg(message));
             }
         }
         Denied::Unavailable(message) => attempt.fail(laravel::Error::msg(message)),

@@ -43,8 +43,8 @@ impl TenantBackups<'_> {
     ) -> Result<(), BackupError> {
         let state = swapping.state().await?;
         if !state.interrupted {
-            return Err(refused(
-                "no restore of this tenant was cut off; there is nothing to put back",
+            return Err(BackupError::NothingToPutBack(
+                "no restore of this tenant was cut off; there is nothing to put back".to_owned(),
             ));
         }
         if state.objects == 0 {

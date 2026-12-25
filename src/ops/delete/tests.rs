@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use super::*;
 
 mod during_a_run;
+mod locked;
 mod other_database;
 mod stopped;
 
@@ -17,6 +18,8 @@ struct Admin {
     fail_drop: bool,
     /// What `drop_due_tenant` finds in the schedule's row; `None`: it is still due.
     rechecks: Mutex<Option<DueDrop>>,
+    /// Called while the tenant is dropped.
+    during_drop: Option<Box<dyn Fn(&TenantId) + Send + Sync>>,
 }
 
 fn row(id: &str, status: TenantStatus, db: &str) -> TenantSummary {
@@ -87,6 +90,9 @@ impl TenantAdmin for Admin {
         _: &'a DatabaseName,
     ) -> BoxFuture<'a, Result<bool, BackendError>> {
         Box::pin(async move {
+            if let Some(look) = &self.during_drop {
+                look(id);
+            }
             if self.fail_drop {
                 return Err(BackendError::new("drop exploded"));
             }
@@ -183,6 +189,7 @@ fn admin(rows: Vec<TenantSummary>) -> Admin {
         dropped: Mutex::default(),
         fail_drop: false,
         rechecks: Mutex::default(),
+        during_drop: None,
     }
 }
 

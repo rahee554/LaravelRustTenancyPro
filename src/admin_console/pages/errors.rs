@@ -18,7 +18,8 @@ use crate::tenant::TenantId;
 const CENTRAL: &str = "@central";
 
 /// What a page says instead of a list before `migrate` ran.
-pub(super) const NOT_MIGRATED: &str = "The table `tenancy_error_log` is missing: run `migrate`.";
+pub(super) const NOT_MIGRATED: &str = "The table `tenancy_error_log` is missing, or this \
+     login may not read it: run `migrate`.";
 
 /// What a page says while nothing is recorded.
 pub(super) const OFF: &str =

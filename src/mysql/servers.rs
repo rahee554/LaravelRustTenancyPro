@@ -139,17 +139,18 @@ impl ServerStore for MysqlServers {
     fn set_fingerprint<'a>(
         &'a self,
         name: &'a str,
-        fingerprint: &'a str,
+        fingerprint: Option<&'a str>,
         seal: &'a str,
     ) -> BoxFuture<'a, Result<(), ServerError>> {
         Box::pin(async move {
             self.central()?
                 .query(
-                    "UPDATE database_servers SET fingerprint = ?, seal = ?, trusted_at = NOW(), \
-                     updated_at = NOW() WHERE name = ?",
+                    "UPDATE database_servers SET fingerprint = ?, seal = ?, \
+                     trusted_at = IF(? = 1, NOW(), NULL), updated_at = NOW() WHERE name = ?",
                 )
-                .bind(fingerprint)
+                .bind(fingerprint.map(str::to_owned))
                 .bind(seal)
+                .bind(i64::from(fingerprint.is_some()))
                 .bind(name)
                 .update()
                 .await

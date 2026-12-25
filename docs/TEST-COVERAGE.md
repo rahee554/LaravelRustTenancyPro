@@ -26,6 +26,7 @@ These runs used throw-away servers and one local computer. None of them ran in C
 | 2026-12-25 | Browser tests of a sample application, every test | Redis, MySQL 8 and PostgreSQL, data in memory. The four that could not run are sessions on the second and third servers | 262 passed, 0 failed, 4 not testable, no browser console messages |
 | 2026-12-25 | Mixed load for one minute: 14 tenants and 56 clients on MySQL 8, PostgreSQL 16 and SQLite at the same time | One local computer. MySQL and PostgreSQL on Docker tmpfs. SQLite on a file on disk | 35,043 replies, 2,102,580 database operations, 0 errors, 0 answers from another tenant |
 | 2026-12-25 | Mixed load for twenty seconds with MariaDB added | Same as the row above | 11,944 replies, 716,640 database operations, 0 errors, 0 answers from another tenant |
+| 2026-12-25 | The `tenant` cache store: one suite of entries, counters, locks, rate limits and clearing (`--lib cache::isolated::tests::live`) | MariaDB 10.4 (`mariadb://`), MySQL 8.4, PostgreSQL 17 and Redis, throw-away | 4 of 4 passed |
 
 Throughput, the median of the runs on 2026-12-25 (operations per second at 1, 16 and 64 clients; SQLite on a file on disk, the servers on Docker tmpfs):
 

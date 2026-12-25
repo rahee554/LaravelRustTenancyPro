@@ -23,6 +23,7 @@ mod sign_in;
 mod sizes;
 mod tabs;
 mod tenant_details;
+mod tenant_types;
 mod walk;
 
 use laravel::Application;

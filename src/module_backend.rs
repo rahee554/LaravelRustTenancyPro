@@ -24,6 +24,7 @@ use laravel::db::{self, Connection, Migrations};
 use crate::backend::{BackendError, BackendResult, TenancyBackend};
 use crate::commands::TenantModuleStore;
 use crate::config::TenancyConfig;
+use crate::identity::admission;
 use crate::laravel::ModuleMigrations;
 use crate::middleware::{ConnectionSettings, registered_engines};
 use crate::module_store::{SqlSeedLedger, sql};
@@ -33,15 +34,17 @@ use crate::plan::{Target, modules_to_seed};
 use crate::seeding::{ModuleSeeders, SeedLedger};
 use crate::tenant::{Tenant, TenantId};
 
-#[cfg(any(test, all(feature = "sqlite", feature = "admin-console")))]
+#[cfg(feature = "sqlite")]
 pub(crate) use guard::during_create;
-#[cfg(any(test, feature = "mysql"))]
+#[cfg(feature = "mysql")]
 pub(crate) use guard::mysql_registered;
 pub(crate) use guard::{declare_stacks, problem as stack_problem, serve};
 pub use loader::{ModuleTenantConnections, ModuleTenantLoader};
 pub(crate) use row::Central;
 use row::{Home, TenantRow};
-pub(crate) use runner::{check_requested, names, run_locked};
+#[cfg(feature = "postgres")]
+pub(crate) use runner::run_locked;
+pub(crate) use runner::{check_requested, names};
 #[cfg(feature = "postgres")]
 pub(crate) use sets::differ;
 
@@ -156,21 +159,32 @@ impl ModuleBackend {
         }
     }
 
-    /// Where the migrations of an own target run.
+    /// Where the migrations of an own target run. A database that is not the tenant's is refused
+    /// ([`crate::identity`]).
     async fn config(&self, route: Route<'_>) -> BackendResult<ConnectionConfig> {
         let Route::Tenant(tenant) = route else {
             return db::manager()
                 .configuration(&self.central.name())
                 .map_err(|_| refused("the central database connection is unavailable"));
         };
-        let (row, home) = *tenant;
+        let (tenant, config) = self.tenant_config(*tenant).await?;
+        admission::config(&config, &tenant.id, &tenant.database).await?;
+        Ok(config)
+    }
+
+    /// The tenant of a row and its configuration; the database is not checked here.
+    async fn tenant_config(
+        &self,
+        (row, home): (TenantRow, Home),
+    ) -> BackendResult<(Tenant, ConnectionConfig)> {
         let tenant = self.central.tenant(row, home)?;
         if home == Home::Postgres {
-            return self
+            let login = self
                 .postgres
                 .as_ref()
                 .ok_or_else(|| refused("no PostgreSQL administrator is configured"))?
-                .login(&tenant);
+                .login(&tenant)?;
+            return Ok((tenant, login));
         }
         let engines = registered_engines()
             .await
@@ -183,14 +197,15 @@ impl ModuleBackend {
             .get::<TenancyConfig>()
             .cloned()
             .unwrap_or_default();
-        engines
-            .resolve(&tenant.database)
-            .map_err(|error| {
-                tracing::error!(%error, "a tenant's database engine is refused");
-                refused("refusing: the tenant's database engine is not registered")
-            })?
+        let engine = engines.resolve(&tenant.database).map_err(|error| {
+            tracing::error!(%error, "a tenant's database engine is refused");
+            refused("refusing: the tenant's database engine is not registered")
+        })?;
+        engine.ready(&tenant.id, &tenant.database.name).await;
+        let config = engine
             .connection_config(&ConnectionSettings::from_config(&config), &tenant, 2)
-            .map_err(|_| refused("the tenant's database settings are invalid"))
+            .map_err(|_| refused("the tenant's database settings are invalid"))?;
+        Ok((tenant, config))
     }
 
     async fn open(&self, route: Route<'_>) -> BackendResult<Connection> {

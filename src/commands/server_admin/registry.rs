@@ -9,12 +9,12 @@ use laravel::container::{Inject, Registrar};
 
 use crate::servers::{ServerError, ServerRecord, ServerRegistry};
 
-fn failure(err: ServerError) -> laravel::Error {
+pub(super) fn failure(err: ServerError) -> laravel::Error {
     laravel::Error::msg(err.to_string())
 }
 
 /// In production, replacing a trusted identity and removing a server also need `--force`.
-fn production_guard(force: bool) -> laravel::Result<()> {
+pub(super) fn production_guard(force: bool) -> laravel::Result<()> {
     if !force && laravel::config().app.env.as_str() == "production" {
         return Err(laravel::Error::msg(
             "APP_ENV is production: add --force to do this",

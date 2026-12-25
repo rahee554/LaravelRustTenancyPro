@@ -214,7 +214,8 @@ pub(super) async fn purge(post: &Post<'_>, request: &mut Request) -> laravel::Re
     let mut options = Options::default();
     let mut targets = Vec::with_capacity(plan.due.len());
     for due in plan.due {
-        let entry = format!("{}:{}", due.tenant.id, due.purge_after);
+        let database = danger::purge::short(due.tenant.database.as_deref().unwrap_or_default());
+        let entry = format!("{}:{}:{database}", due.tenant.id, due.purge_after);
         options = options.with("due", &entry);
         targets.push(due.tenant.id);
     }

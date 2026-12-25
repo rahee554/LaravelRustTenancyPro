@@ -145,6 +145,13 @@ async fn run_steps(
         return Err(fail(CreateStep::Migrate, e, left));
     }
     report.begins(CreateStep::Finish).await;
+    // Last before the tenant is finished, and for every kind of admin: nothing an earlier tenant
+    // with this id left may be read by this one.
+    #[cfg(feature = "laravel")]
+    if let Err(e) = super::clear_leftovers(&new.id).await {
+        let left = roll_back(admin, new, made_db, reserved).await;
+        return Err(fail(CreateStep::Finish, e, left));
+    }
     if let Err(e) = admin.finish_create(&new.id).await {
         let left = match admin.provisioning(&new.id).await {
             Ok(true) => roll_back(admin, new, made_db, reserved).await,

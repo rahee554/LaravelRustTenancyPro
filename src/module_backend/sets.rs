@@ -1,33 +1,9 @@
 //! Two stacks in one application must give a tenant the same modules, migrations and seeders:
 //! the commands read one registration of each, whichever stack serves the tenant.
 
-use std::collections::BTreeMap;
-
-use laravel::db::Migrations;
-
-use super::names;
 use crate::laravel::ModuleMigrations;
-use crate::modules::{ModuleCatalog, TenantModules};
+use crate::modules::ModuleCatalog;
 use crate::seeding::ModuleSeeders;
-
-/// The migration names of each module of `catalog`; `None` when they cannot be listed.
-fn migration_names(
-    catalog: &ModuleCatalog,
-    migrations: &ModuleMigrations,
-) -> Option<BTreeMap<String, Vec<String>>> {
-    let all = TenantModules::from_selection(catalog, catalog.keys()).ok()?;
-    let selected = migrations.selection(catalog, &all).ok()?;
-    Some(
-        selected
-            .into_iter()
-            .map(|(key, migrations)| {
-                let mut set = Migrations::default();
-                set.add(migrations());
-                (key, names(&set))
-            })
-            .collect(),
-    )
-}
 
 /// What differs between the two, if anything.
 pub(crate) fn differ(
@@ -37,8 +13,11 @@ pub(crate) fn differ(
     if !ours.0.keys().eq(theirs.0.keys()) {
         return Some("module keys");
     }
-    let listed = migration_names(ours.0, ours.1);
-    if listed.is_none() || listed != migration_names(theirs.0, theirs.1) {
+    if ours.0.types() != theirs.0.types() {
+        return Some("tenant types");
+    }
+    let listed = ours.1.lines(ours.0).ok();
+    if listed.is_none() || listed != theirs.1.lines(theirs.0).ok() {
         return Some("migration names");
     }
     if ours
@@ -54,6 +33,8 @@ pub(crate) fn differ(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+
+    use laravel::db::Migrations;
 
     use super::*;
     use crate::modules::ModuleSpec;

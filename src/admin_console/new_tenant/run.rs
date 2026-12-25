@@ -8,7 +8,7 @@ use crate::admin_console::{audit_log, central};
 use crate::backend::BoxFuture;
 use crate::ops::admin::{AdminError, CreateStep, StepReport, rename_tenant};
 use crate::ops::new_tenant::{self, NewTenantError, Order};
-use crate::ops::tenant_start::start_modules;
+use crate::ops::tenant_start::start_typed;
 use crate::optional::optional;
 use crate::registry::TenantRegistry;
 use crate::secret::Secret;
@@ -81,7 +81,8 @@ pub(crate) async fn run(ctx: &ItemContext) -> Result<String, String> {
         audit_log::log_failure("new tenant homepage", &error);
         words.push_str(" The homepage switch could not be set: set it on its Homepage tab.");
     }
-    match start_modules(&created.id, typed.modules.as_deref(), &ctx.actor).await {
+    let chosen = typed.modules.as_deref();
+    match start_typed(&created.id, typed.tenant_type(), chosen, &ctx.actor).await {
         Ok(modules) if modules.is_empty() => {}
         Ok(modules) => words.push_str(&format!(" Modules: {}.", modules.join(", "))),
         Err(why) => words.push_str(&format!(" {why}")),

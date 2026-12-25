@@ -206,8 +206,13 @@ impl Swap {
     }
 
     /// `routines`: stored code is accepted (`--allow-routines`), but never a function that would run
-    /// with the owner login's rights.
-    pub(crate) fn finish(&self, routines: bool) -> Result<Vec<String>, BackupError> {
+    /// with the owner login's rights. `mark` runs when the acting login owns what was restored, and
+    /// before the tenant's role gets its rights.
+    pub(crate) fn finish(
+        &self,
+        routines: bool,
+        mark: Vec<String>,
+    ) -> Result<Vec<String>, BackupError> {
         let schema = &self.schema;
         let mut out = vec![self.only_ours()];
         out.extend(self.for_role(|r| format!("GRANT {r} TO CURRENT_USER")));
@@ -231,6 +236,7 @@ impl Swap {
         if !routines {
             out.extend(refuse_routines());
         }
+        out.extend(mark);
         if let Some(role) = &self.role {
             // The archive can have given rights away, or taken more than a tenant's role has.
             for kind in ["ALL TABLES IN SCHEMA", "ALL SEQUENCES IN SCHEMA"] {

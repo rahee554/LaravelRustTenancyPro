@@ -32,6 +32,7 @@ pub(super) fn part(subject: &Subject<'_>) -> laravel::Result<Html> {
         }
         None => on("", "Start maintenance"),
     };
-    let says = "Visitors read a maintenance page with your message. No data changes.";
+    let says = "Every address of the tenant leads to a maintenance page with your message. No data \
+                changes.";
     Ok(group("Maintenance", says, forms))
 }

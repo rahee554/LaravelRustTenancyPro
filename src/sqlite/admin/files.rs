@@ -3,46 +3,26 @@
 //! such as one left by an earlier tenant of the same id.
 
 use std::fs::OpenOptions;
-use std::io::{Error, ErrorKind};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::backend::{BackendError, BackendResult};
+use crate::sqlite::dropping::{self, SIDE_FILES, beside, failed, is_there, marker};
 use crate::sqlite::{SqliteDirectory, SqliteError, TenantFile};
 use crate::tenant::{DatabaseName, TenantId};
-
-/// What SQLite keeps beside a database.
-const SIDE_FILES: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 /// `SqliteError` holds no path.
 fn refused(error: SqliteError) -> BackendError {
     BackendError::new(error.to_string())
 }
 
-/// The kind only: the text of an I/O error may name a path.
-fn failed(what: &str, error: &Error) -> BackendError {
-    BackendError::new(format!("{what} failed ({:?})", error.kind()))
-}
-
-fn place(
+pub(super) fn place(
     directory: &SqliteDirectory,
     id: &TenantId,
     name: &DatabaseName,
 ) -> BackendResult<PathBuf> {
     let file = TenantFile::for_tenant(directory, id, name).map_err(refused)?;
     Ok(file.path().to_path_buf())
-}
-
-fn marker(file: &Path) -> PathBuf {
-    file.with_extension("creating")
-}
-
-/// An answer the system does not give is an error, never "no".
-fn is_there(path: &Path) -> BackendResult<bool> {
-    match path.symlink_metadata() {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(failed("looking for the tenant database", &error)),
-    }
 }
 
 fn make_empty(path: &Path) -> std::io::Result<()> {
@@ -96,13 +76,9 @@ pub(super) fn remove(
     name: &DatabaseName,
 ) -> BackendResult<()> {
     let file = place(directory, id, name)?;
-    let beside = SIDE_FILES.map(|suffix| {
-        let mut name = file.as_os_str().to_owned();
-        name.push(suffix);
-        PathBuf::from(name)
-    });
+    let sides = SIDE_FILES.map(|side| beside(&file, side));
     // The marker last: until everything is gone, the row may still own what is left.
-    for path in beside.into_iter().chain([file.clone(), marker(&file)]) {
+    for path in sides.into_iter().chain([file.clone(), marker(&file)]) {
         match std::fs::remove_file(path) {
             Err(error) if error.kind() != ErrorKind::NotFound => {
                 return Err(failed("removing the tenant database", &error));
@@ -113,8 +89,19 @@ pub(super) fn remove(
     Ok(())
 }
 
-/// Removes the record that a create made the file. It must be gone when a row for `name` is
-/// reserved: one left by an earlier create would let the new tenant take that tenant's file over.
+/// Removes what an earlier tenant of this name left: the record that its create made the file, and
+/// a file that its drop moved aside. When a row for `name` is reserved both must be gone, or the
+/// new tenant could get that tenant's data.
+pub(super) fn forget_earlier(
+    directory: &SqliteDirectory,
+    id: &TenantId,
+    name: &DatabaseName,
+) -> BackendResult<()> {
+    dropping::discard(&place(directory, id, name)?)?;
+    forget_made(directory, id, name)
+}
+
+/// Removes the record that a create made the file.
 pub(super) fn forget_made(
     directory: &SqliteDirectory,
     id: &TenantId,

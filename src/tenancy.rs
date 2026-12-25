@@ -47,6 +47,7 @@ pub use stream::{TenantStream, stream};
 pub use within::within_tenant;
 
 pub(crate) use hold::lend;
+pub(crate) use state::cache_tenant;
 
 #[cfg(test)]
 mod tests;

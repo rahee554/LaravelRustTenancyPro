@@ -2,6 +2,7 @@
 //! maintenance. Read only, on the central connection passed in.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use laravel::db::{Connection, any, col};
 
@@ -181,6 +182,17 @@ impl Attention {
     }
 }
 
+/// The longest the list waits for the error table, which a migration may hold a lock on.
+const ERRORS_LIMIT: Duration = Duration::from_secs(3);
+
+/// `work`, or an error when it takes longer than `limit`.
+async fn in_time<T>(
+    limit: Duration,
+    work: impl Future<Output = laravel::Result<T>>,
+) -> laravel::Result<T> {
+    laravel::task::timeout(limit, work).await?
+}
+
 /// Open entries of the error log by tenant; `None` without the table.
 async fn open_errors(
     conn: &Connection,
@@ -204,7 +216,7 @@ async fn open_errors(
 pub(crate) async fn attention(conn: &Connection, ids: &[String]) -> laravel::Result<Attention> {
     let mut found = Attention::default();
     // The marks are extra: without them the list still opens and its actions work.
-    match open_errors(conn, ids).await {
+    match in_time(ERRORS_LIMIT, open_errors(conn, ids)).await {
         Ok(errors) => {
             found.no_error_table = errors.is_none();
             found.errors = errors;
@@ -228,4 +240,17 @@ pub(crate) async fn attention(conn: &Connection, ids: &[String]) -> laravel::Res
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[laravel::test]
+    async fn a_table_that_does_not_answer_is_an_unreadable_one() {
+        let locked = std::future::pending::<laravel::Result<()>>();
+        assert!(in_time(Duration::from_millis(20), locked).await.is_err());
+        let answered = in_time(Duration::from_secs(3), async { Ok(7) }).await;
+        assert_eq!(answered.expect("in time"), 7);
+    }
 }

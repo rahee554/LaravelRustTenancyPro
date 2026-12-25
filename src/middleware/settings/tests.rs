@@ -138,18 +138,3 @@ fn an_invalid_host_builds_no_config_and_names_no_host() {
     t.database.host = "db".into();
     assert!(settings().connection_config(&t, 3).is_ok());
 }
-
-/// A registered server's requirement covers its host and port in any spelling, and nothing else.
-#[test]
-fn verified_tls_is_required_for_that_host_and_port_only() {
-    require_verified_tls("Verified-Only.test", "ca.crt").unwrap();
-    for (host, port, pinned) in [
-        ("verified-only.test", 3306, true),
-        ("VERIFIED-ONLY.TEST", 3306, true),
-        ("verified-only.test", 3307, false),
-        ("other.test", 3306, false),
-    ] {
-        assert_eq!(verified_ca(host, port).is_some(), pinned, "{host}:{port}");
-    }
-    assert!(require_verified_tls("u:p@host", "ca.crt").is_err());
-}

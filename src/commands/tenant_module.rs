@@ -1,4 +1,5 @@
-//! Console commands `tenant:module:enable` and `tenant:module:disable` (D-003).
+//! Console commands `tenant:module:enable` and `tenant:module:disable` (D-003); `tenant:module:rules`
+//! is in `tenant_module/rules.rs`.
 //!
 //! The application registers a [`TenantModuleStore`] with
 //! `Registrar::instance_as::<dyn TenantModuleStore>`; `MysqlBackend` implements it, over the
@@ -6,13 +7,22 @@
 //! rules are applied before anything is written. Neither command migrates or seeds: run
 //! `tenant:migrate` and `tenant:seed` after enabling a module. Disabling never drops module data.
 
+use std::collections::BTreeMap;
+
 use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
 
 use crate::backend::{BackendResult, BoxFuture};
 use crate::module_rules::{Change, Diff, Refusal, Rules};
+use crate::module_types::{TenantProfile, TypeChange, TypeOrder};
 use crate::modules::ModuleCatalog;
 use crate::tenant::TenantId;
+
+mod check;
+mod kind;
+mod plan;
+mod rules;
+mod show;
 
 /// A tenant's id with the key of one of its modules.
 pub(crate) type TenantModule = (String, String);
@@ -87,6 +97,33 @@ pub trait TenantModuleStore: Send + Sync {
     /// Every stored (tenant, module) pair; `None` when the store cannot list them.
     fn everyone(&self) -> BoxFuture<'_, BackendResult<Option<Vec<TenantModule>>>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// The tenant's type and exceptions. A store that keeps none has none.
+    fn profile<'a>(&'a self, tenant: &'a TenantId) -> BoxFuture<'a, BackendResult<TenantProfile>> {
+        let _ = tenant;
+        Box::pin(async { Ok(TenantProfile::default()) })
+    }
+
+    /// The type and exceptions of every tenant that has some.
+    fn profiles(&self) -> BoxFuture<'_, BackendResult<BTreeMap<String, TenantProfile>>> {
+        Box::pin(async { Ok(BTreeMap::new()) })
+    }
+
+    /// Checks and writes a tenant's type with the modules it brings. It turns none off. `None`
+    /// when there is no such tenant.
+    fn set_type<'a>(
+        &'a self,
+        tenant: &'a TenantId,
+        order: &'a TypeOrder,
+        by: &'a str,
+    ) -> BoxFuture<'a, BackendResult<Option<Result<TypeChange, Refusal>>>> {
+        let _ = (tenant, order, by);
+        Box::pin(async {
+            Err(crate::backend::BackendError::new(
+                "this module store keeps no tenant types",
+            ))
+        })
     }
 }
 
@@ -178,14 +215,20 @@ impl ModuleDisable {
                 "Module {} is not enabled for {}; nothing changed.",
                 self.module, self.id
             ));
+            console.line("It stays off when the tenant's type is applied.");
         }
         Ok(())
     }
 }
 
-/// Registers `tenant:module:enable` and `tenant:module:disable`.
+/// Registers the `tenant:module:*` commands.
 pub fn register(app: &mut Registrar) {
     app.commands().add::<ModuleEnable>().add::<ModuleDisable>();
+    rules::register(app);
+    check::register(app);
+    kind::register(app);
+    plan::register(app);
+    show::register(app);
 }
 
 #[cfg(test)]

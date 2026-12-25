@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use laravel::db::Connection;
+
 use crate::backend::BoxFuture;
 
 use super::{ServerError, ServerRecord};
@@ -14,11 +16,11 @@ pub trait ServerStore: Send + Sync {
     /// Stores a new record. Name and address are unique: a duplicate is [`ServerError::Exists`].
     fn insert<'a>(&'a self, record: &'a ServerRecord) -> BoxFuture<'a, Result<(), ServerError>>;
 
-    /// Records `fingerprint` as the trusted identity of `name`, with the record's new seal.
+    /// Records `fingerprint` as the trusted identity of `name`, or none, with the record's new seal.
     fn set_fingerprint<'a>(
         &'a self,
         name: &'a str,
-        fingerprint: &'a str,
+        fingerprint: Option<&'a str>,
         seal: &'a str,
     ) -> BoxFuture<'a, Result<(), ServerError>>;
 
@@ -34,6 +36,14 @@ pub trait ServerProbe: Send + Sync {
         &'a self,
         record: &'a ServerRecord,
     ) -> BoxFuture<'a, Result<String, ServerError>>;
+
+    /// Refuses unless the server `connection` is connected to is the one `record` trusts. Uses that
+    /// connection and no other, so it needs no admin login.
+    fn confirm<'a>(
+        &'a self,
+        connection: &'a Connection,
+        record: &'a ServerRecord,
+    ) -> BoxFuture<'a, Result<(), ServerError>>;
 
     /// A keyed hash over every field of `record` except `seal`, with a key that is not in the
     /// database. No key is an error. Opens no connection.
@@ -131,12 +141,40 @@ impl ServerRegistry {
         record.fingerprint = Some(seen.clone());
         let seal = self.probe.seal(&record)?;
         self.store
-            .set_fingerprint(&record.name, &seen, &seal)
+            .set_fingerprint(&record.name, Some(&seen), &seal)
             .await?;
         Ok(Trusted {
             fingerprint: seen,
             replaced,
         })
+    }
+
+    /// Takes the trust back. The server stays registered; its tenants are refused until it is
+    /// trusted again. Nothing connects to it. `false`: it was not trusted.
+    ///
+    /// # Errors
+    ///
+    /// An unknown name, a record that was changed, or the store's error.
+    pub async fn distrust(&self, name: &str) -> Result<bool, ServerError> {
+        let mut record = self.named(name).await?;
+        self.sealed(&record)?;
+        if record.fingerprint.take().is_none() {
+            return Ok(false);
+        }
+        let seal = self.probe.seal(&record)?;
+        self.store
+            .set_fingerprint(&record.name, None, &seal)
+            .await?;
+        Ok(true)
+    }
+
+    /// [`ServerProbe::confirm`].
+    pub(crate) async fn confirm(
+        &self,
+        connection: &Connection,
+        record: &ServerRecord,
+    ) -> Result<(), ServerError> {
+        self.probe.confirm(connection, record).await
     }
 
     async fn verify(&self, record: ServerRecord) -> Result<ServerRecord, ServerError> {

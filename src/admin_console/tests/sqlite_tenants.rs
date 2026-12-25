@@ -30,17 +30,21 @@ pub(super) async fn port() -> TenantPort {
     tenant_port().await.expect("reads").expect("a port")
 }
 
-async fn application() -> (Scratch, World, Application) {
+pub(super) async fn application() -> (Scratch, World, Application) {
+    application_with(&[]).await
+}
+
+pub(super) async fn application_with(env: &[(&str, &str)]) -> (Scratch, World, Application) {
     let scratch = Scratch::new();
     drop(scratch.migrated().await);
     let world = World::new(&scratch.0, &[]).without_admin();
-    let app = scratch.app_with_world(&[], &world);
+    let app = scratch.app_with_world(env, &world);
     app.boot().await.expect("boots");
     (scratch, world, app)
 }
 
 /// The place of the tenant's file, in a folder that exists.
-fn place(world: &World, new: &NewTenant) -> PathBuf {
+pub(super) fn place(world: &World, new: &NewTenant) -> PathBuf {
     let file = world_create::file(&world.base, &new.id);
     std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
     file

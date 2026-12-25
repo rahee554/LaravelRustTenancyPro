@@ -118,27 +118,66 @@ async fn missing_port_fails_closed() {
         .assert_failed();
 }
 
+/// A drop without `--now` drops nothing and prints the command that schedules it.
+#[laravel::test]
+async fn drop_without_now_names_the_scheduled_deletion() {
+    let admin = fake();
+    let app = app(Some(admin.clone()));
+    app.command("tenant:drop old --confirm=old")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("tenant:schedule-drop old --confirm=old")
+        .assert_error_output_contains("--now");
+    assert!(admin.has_record("old"));
+    assert_eq!(admin.writes(), 0);
+}
+
+/// `--no-backup` means nothing without `--now`, a hostile id is not printed back as a command, and
+/// `--now` alone drops nothing when no backup can be made.
+#[laravel::test]
+async fn drop_now_needs_a_backup_or_the_word_that_there_is_none() {
+    let admin = fake();
+    let app = app(Some(admin.clone()));
+    for command in [
+        "tenant:drop old --confirm=old --no-backup",
+        "tenant:drop old --confirm=old --now",
+    ] {
+        app.command(command).await.assert_failed();
+    }
+    app.command("tenant:drop \"old;rm\" --confirm=old")
+        .await
+        .assert_failed()
+        .assert_error_output_missing("tenant:schedule-drop");
+    assert!(admin.has_record("old"));
+    assert_eq!(admin.writes(), 0);
+    assert!(admin.dropped.lock().unwrap().is_empty());
+}
+
 #[laravel::test]
 async fn drop_succeeds_only_with_confirm_and_refuses_otherwise() {
     let admin = fake();
     let app = app(Some(admin.clone()));
-    app.command("tenant:drop old").await.assert_failed();
-    app.command("tenant:drop old --yes").await.assert_failed();
-    app.command("tenant:drop old --confirm=nope")
+    app.command("tenant:drop old --now --no-backup")
         .await
         .assert_failed();
-    app.command("tenant:drop a --confirm=a")
+    app.command("tenant:drop old --yes --now")
+        .await
+        .assert_failed();
+    app.command("tenant:drop old --confirm=nope --now --no-backup")
+        .await
+        .assert_failed();
+    app.command("tenant:drop a --confirm=a --now --no-backup")
         .await
         .assert_failed()
         .assert_error_output_contains("tenant `a` is active")
         .assert_error_output_missing("Next:");
     assert!(admin.has_record("a"));
     assert!(admin.steps.lock().unwrap().is_empty());
-    app.command("tenant:drop ghost --confirm=ghost")
+    app.command("tenant:drop ghost --confirm=ghost --now --no-backup")
         .await
         .assert_failed();
     assert_eq!(admin.writes(), 0);
-    app.command("tenant:drop old --confirm=old")
+    app.command("tenant:drop old --confirm=old --now --no-backup")
         .await
         .assert_successful()
         .assert_output_contains("Dropped tenant: old");
@@ -269,7 +308,7 @@ async fn incomplete_rollback_is_reported_and_the_same_command_resumes_it() {
         .assert_failed()
         .assert_error_output_contains("tenant `acme` already exists");
     // And tenant:drop still removes it: database first, then record.
-    app.command("tenant:drop acme --confirm=acme")
+    app.command("tenant:drop acme --confirm=acme --now --no-backup")
         .await
         .assert_successful()
         .assert_output_contains("Dropped tenant: acme");
@@ -290,18 +329,18 @@ async fn drop_failing_after_side_effect_exits_nonzero_and_retry_reaches_the_port
             .failing_drop_between_steps(),
     );
     let app = app(Some(admin.clone()));
-    app.command("tenant:drop old --confirm=old")
+    app.command("tenant:drop old --confirm=old --now --no-backup")
         .await
         .assert_failed()
         .assert_error_output_contains("record removal failed after dropping the database")
-        .assert_error_output_contains("rerun the same command, `tenant:drop old --confirm=old`")
+        .assert_error_output_contains("Next: run `tenant:drop old --confirm=old --now --no-backup`")
         .assert_output_missing("Dropped tenant");
     assert_eq!(admin.dropped.lock().unwrap().len(), 1);
     // Database gone, record still present: the state a retry can finish.
     assert!(admin.has_record("old"));
     assert!(admin.databases.lock().unwrap().is_empty());
     assert_eq!(*admin.steps.lock().unwrap(), vec!["drop-db:tenant_old"]);
-    app.command("tenant:drop old --confirm=old")
+    app.command("tenant:drop old --confirm=old --now --no-backup")
         .await
         .assert_successful()
         .assert_output_contains("Dropped tenant: old");

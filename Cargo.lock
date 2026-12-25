@@ -2393,6 +2393,7 @@ name = "laravel-rust-tenancy-pro"
 version = "0.1.0-beta.1"
 dependencies = [
  "base64 0.23.1",
+ "cap-std",
  "futures-util",
  "hmac",
  "idna",
@@ -2411,6 +2412,7 @@ dependencies = [
  "totp-rs",
  "tracing",
  "trybuild",
+ "winapi-util",
 ]
 
 [[package]]

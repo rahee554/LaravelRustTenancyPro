@@ -52,7 +52,7 @@ impl std::error::Error for ScopeError {}
 /// Proof that work runs for one resolved, active tenant.
 ///
 /// Tenant-owned operations take `&TenantScope`. The type has no unscoped variant, no `Default` and
-/// no `Clone`, and its field is private, so a scope cannot be copied out of the context it came
+/// no `Clone`, and its fields are private, so a scope cannot be copied out of the context it came
 /// from or built by hand. The only public way in is [`TenantScope::of`] or
 /// [`TenantScope::require`], from a [`TenantContext`] that the resolver made.
 ///
@@ -93,14 +93,14 @@ impl std::error::Error for ScopeError {}
 /// must_be_clone::<laravel_rust_tenancy_pro::scope::TenantScope>();
 /// ```
 ///
-/// The field is private, so a scope cannot be built by hand (E0451).
+/// The fields are private, so a scope cannot be built by hand (E0451).
 ///
 /// ```compile_fail,E0451
 /// let id = laravel_rust_tenancy_pro::TenantId::new("acme").unwrap();
-/// let _ = laravel_rust_tenancy_pro::scope::TenantScope { id };
+/// let _ = laravel_rust_tenancy_pro::scope::TenantScope { id, shared: true };
 /// ```
 ///
-/// The field cannot be read from outside either (E0616).
+/// The fields cannot be read from outside either (E0616).
 ///
 /// ```compile_fail,E0616
 /// fn read(scope: &laravel_rust_tenancy_pro::scope::TenantScope) {
@@ -110,6 +110,8 @@ impl std::error::Error for ScopeError {}
 #[derive(Debug, PartialEq, Eq)]
 pub struct TenantScope {
     id: TenantId,
+    /// Whether the tenant's record says that its rows are in the shared database (ADR-0014).
+    shared: bool,
 }
 
 impl TenantScope {
@@ -133,6 +135,7 @@ impl TenantScope {
         if tenant.status.is_servable() {
             Ok(Self {
                 id: tenant.id.clone(),
+                shared: tenant.is_shared(),
             })
         } else {
             Err(ScopeError::NotServable {
@@ -142,10 +145,17 @@ impl TenantScope {
         }
     }
 
-    /// For code of this crate that read the tenant's row itself and found it active.
+    /// For code of this crate that read the tenant's row itself and found it active. The mode of its
+    /// database is not known, so the shared database refuses this scope.
     #[cfg(feature = "laravel")]
     pub(crate) fn of_active(id: TenantId) -> Self {
-        Self { id }
+        Self { id, shared: false }
+    }
+
+    /// Whether the tenant was in the shared database when its record was read.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn is_shared(&self) -> bool {
+        self.shared
     }
 
     /// The tenant this scope belongs to.
@@ -172,11 +182,12 @@ impl CentralScope {
     }
 }
 
-/// A scope for tests, from an id, without a resolver.
+/// A scope for tests, from an id, without a resolver. Its tenant has its own database.
 #[cfg(test)]
 pub(crate) fn scope_for_tests(id: &str) -> TenantScope {
     TenantScope {
         id: TenantId::new(id).expect("valid id"),
+        shared: false,
     }
 }
 

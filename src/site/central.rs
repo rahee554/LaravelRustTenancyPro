@@ -26,6 +26,8 @@ pub struct CentralSiteSource {
 /// One tenant's row, as far as its homepage goes.
 #[derive(Debug)]
 pub(crate) struct Record {
+    /// `tenants.name`, when it is not blank.
+    pub(crate) name: Option<String>,
     pub(crate) on: bool,
     pub(crate) status: String,
     /// Zero until a homepage was saved.
@@ -92,6 +94,7 @@ impl CentralSiteSource {
             status: row.try_get::<String>("status")?,
             revision,
             draft: saved.unwrap_or_else(|| Draft::starting(name.as_deref().unwrap_or(id))),
+            name,
         }))
     }
 

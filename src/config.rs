@@ -87,6 +87,11 @@ pub struct TenancyConfig {
     /// Entries the registry may hold, in the tenant cache and in the unknown-host cache each.
     #[env("TENANCY_PRO_CACHE_MAX_ENTRIES", default = 10000)]
     pub cache_max_entries: u64,
+
+    /// A tenant's database is used only when it is marked as that tenant's
+    /// ([`crate::identity`]). Turn it on once `tenant:mark` has marked every tenant.
+    #[env("TENANCY_PRO_DATABASE_IDENTITY", default = false)]
+    pub database_identity: bool,
 }
 
 impl TenancyConfig {

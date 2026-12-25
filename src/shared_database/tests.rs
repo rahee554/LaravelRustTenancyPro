@@ -14,6 +14,7 @@ use super::*;
 use crate::middleware::{ConnectionSettings, TenantConnection, TenantContext, TenantEngine};
 use crate::pool::{PoolBudget, PoolLimits};
 use crate::postgres::PostgresConnectionSettings;
+use crate::queue::{JobPolicy, run_in_tenant};
 use crate::tenant::{Tenant, TenantId, TenantStatus};
 
 fn shared_tenant(status: TenantStatus) -> Tenant {
@@ -144,6 +145,48 @@ fn no_engine_builds_a_connection_for_a_shared_tenant() {
     }
     let postgres = PostgresConnectionSettings::new(timeouts());
     assert!(postgres.connection_config(&tenant, 1).is_err());
+}
+
+/// The job of the guide, before and after its tenant got its own database. The refusal comes first,
+/// before the connection is looked at, so nothing can reach the old rows.
+#[allow(clippy::await_holding_lock)]
+#[laravel::test(app = create)]
+async fn a_job_of_a_tenant_with_its_own_database_is_refused() {
+    let _serial = crate::middleware::test_support::serial();
+    let run = async |tenant: Tenant, connection: &str| {
+        let shared = SharedDatabase::new(DefaultConnection::new(connection).unwrap());
+        let load = |_| async move { Ok::<_, std::convert::Infallible>(Some(tenant)) };
+        run_in_tenant(
+            Some("acme"),
+            JobPolicy::default(),
+            load,
+            |context| async move {
+                let scope = TenantScope::of(&context).unwrap();
+                let work = shared.run(&scope, async |_tx| -> laravel::Result<()> {
+                    panic!("the work must not run")
+                });
+                let refused = work.await.unwrap_err();
+                refused.downcast_ref::<SharedDatabaseError>().cloned()
+            },
+        )
+        .await
+        .unwrap()
+    };
+    // Still shared: the scope is accepted, and the next check refuses the connection.
+    let shared = shared_tenant(TenantStatus::Active);
+    assert_eq!(
+        run(shared, "on_mysql").await,
+        Some(SharedDatabaseError::Engine(Driver::MySql))
+    );
+    for connection in ["on_mysql", "with_reader", "not_there"] {
+        let own = crate::pool::tests::tenant("acme");
+        let refused = run(own, connection).await;
+        assert_eq!(
+            refused,
+            Some(SharedDatabaseError::NotShared),
+            "{connection}"
+        );
+    }
 }
 
 /// The tenant of the request: `x-shared` is a shared one, `x-own` one with its own database.

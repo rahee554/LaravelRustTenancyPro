@@ -21,6 +21,8 @@ let modules = ModuleMigrations::new()
 
 `core` is always there. Every tenant has it, and it cannot be disabled.
 
+Do your customers come in kinds, such as shops and pharmacies? Then describe the modules in [one JSON file](/guide/module-file/) instead.
+
 ## Enable one for a tenant {#enable}
 ```shell
 cargo run -- tenant:module:enable acme invoicing

@@ -167,7 +167,9 @@ async fn last_backup(id: &str, now: i64) -> String {
     };
     match list::list(&id).await {
         Ok(files) => files
-            .first()
+            .iter()
+            // One of the files alone does not bring the tenant's data back.
+            .find(|file| file.scope.has_database())
             .map_or_else(|| "None".to_owned(), |file| format::age(now, file.taken_at)),
         Err(_) => "Not known".to_owned(),
     }

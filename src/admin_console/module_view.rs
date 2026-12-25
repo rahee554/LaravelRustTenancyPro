@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::container::Inject;
 use laravel::db::Connection;
-use laravel_database::db::migrations::MigrationsInternals as _;
 
 use crate::commands::TenantModuleStore;
 use crate::laravel::ModuleMigrations;
+use crate::module_file::MigrationLine;
 use crate::module_rules::Rules;
-use crate::modules::{CORE, ModuleCatalog, TenantModules};
+use crate::modules::{CORE, ModuleCatalog};
 use crate::optional::optional;
 use crate::seeding::{ModuleSeeders, SeedLedger};
 
@@ -60,20 +60,9 @@ impl Registered {
         needs
     }
 
-    /// The names of the module's own migrations; `None` when they are not registered.
-    pub(crate) fn migrations_of(&self, module: &str) -> Option<Vec<String>> {
-        let migrations = self.migrations.as_ref()?;
-        let catalog = self.catalog();
-        let tenant = TenantModules::from_selection(catalog, [module]).ok()?;
-        let selection = migrations.selection(catalog, &tenant).ok()?;
-        let (_, set) = selection.into_iter().find(|(key, _)| key == module)?;
-        Some(
-            set()
-                .by_name()
-                .keys()
-                .map(|name| (*name).to_owned())
-                .collect(),
-        )
+    /// The module's own migrations; `None` when they are not registered.
+    pub(crate) fn migrations_of(&self, module: &str) -> Option<Vec<MigrationLine>> {
+        self.migrations.as_ref()?.lines_of(module).ok()
     }
 
     pub(crate) fn seedable(&self, module: &str) -> bool {
@@ -152,6 +141,13 @@ impl Usage {
                 .filter(|(id, _)| on.is_some_and(|set| set.contains(id)))
                 .collect(),
         )
+    }
+
+    /// The stored modules of one tenant; `None` when the store cannot tell.
+    pub(crate) fn modules_of(&self, tenant: &str) -> Option<Vec<String>> {
+        let on = self.on.as_ref()?;
+        let has = on.iter().filter(|(_, tenants)| tenants.contains(tenant));
+        Some(has.map(|(module, _)| module.clone()).collect())
     }
 
     /// `None` when the store cannot tell.

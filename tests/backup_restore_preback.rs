@@ -192,3 +192,69 @@ fn an_active_tenant_with_live_is_backed_up_then_restored() {
     );
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Tables made after the backup must not stay: the `migrations` table goes back, and the next
+/// migration would find them. Nothing is dropped before the dump was accepted and the data saved.
+#[test]
+fn the_database_is_emptied_right_before_the_load_and_never_for_a_refused_dump() {
+    let (d, settings) = with_dump("guard-clear");
+    let runner = FakeRunner::new(DUMP_A);
+    let good = request("a", "a.sql").backup(backup_at(5));
+    run(&suspended(), &runner, &settings, &good).unwrap();
+    assert_eq!(runner.programs(), ["mysqldump", "mysql"]);
+    let cleared = runner.cleared.lock().unwrap().clone();
+    let [(1, clear)] = cleared.as_slice() else {
+        panic!("once, between the backup and the load: {cleared:?}");
+    };
+    assert_eq!(clear.program, "mysql");
+    assert!(clear.args.iter().any(|arg| arg == "--database=tenant_a"));
+    let sql = clear.args.last().unwrap();
+    for part in [
+        "DROP TABLE",
+        "DROP VIEW",
+        "DROP SEQUENCE",
+        "TABLE_SCHEMA = DATABASE()",
+    ] {
+        assert!(sql.contains(part), "{part}: {sql}");
+    }
+    assert!(!format!("{clear:?}").contains(PASSWORD_A));
+
+    std::fs::write(d.join("cut.sql"), DUMP_A.replace("-- Dump completed", "--")).unwrap();
+    let active = suspended().then_status(TenantStatus::Active);
+    for (admin, runner, file) in [
+        (suspended(), FakeRunner::new(DUMP_A), "cut.sql"),
+        (active, FakeRunner::new(DUMP_A), "a.sql"),
+        // The backup made first is no way back.
+        (suspended(), FakeRunner::new("half a dump"), "a.sql"),
+        (
+            suspended(),
+            FakeRunner::new(DUMP_A).failing("mysqldump"),
+            "a.sql",
+        ),
+    ] {
+        let request = request("a", file).backup(backup_at(6));
+        run(&admin, &runner, &settings, &request).unwrap_err();
+        assert!(runner.cleared.lock().unwrap().is_empty(), "{file}");
+        let _ = std::fs::remove_file(d.join("a-6.sql"));
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A half-emptied database gets no dump on top; the error names the backup that brings it back.
+#[test]
+fn when_the_database_cannot_be_emptied_nothing_is_loaded() {
+    let (d, settings) = with_dump("guard-clear-fails");
+    let runner = FakeRunner::new(DUMP_A).failing("clear");
+    let good = request("a", "a.sql").backup(backup_at(5));
+    let err = run(&suspended(), &runner, &settings, &good).unwrap_err();
+    assert_eq!(runner.programs(), ["mysqldump"], "no load");
+    let BackupError::RestoreFailed {
+        pre_restore_backup: Some(saved),
+        ..
+    } = &err
+    else {
+        panic!("{err}");
+    };
+    assert!(saved.is_file() && err.to_string().contains("empty or partly restored"));
+    let _ = std::fs::remove_dir_all(&d);
+}

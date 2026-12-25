@@ -26,18 +26,22 @@ use super::backup::{
     BackupError, BackupLocation, BackupReport, BackupSettings, OperationLock, ProcessRunner,
     StopFlag, StoppableRunner, TenantConnections, backup_tenant, tenant_database,
 };
-use super::restore::{RestoreReport, RestoreRequest, guard, restore_tenant};
-use crate::backend::TenancyBackend;
+use super::restore::{RestoreReport, RestoreRequest, guard, restore_tenant_with};
+use crate::backend::{BoxFuture, TenancyBackend};
 use crate::tenant::{TenantDatabase, TenantId};
 
 mod before_drop;
 mod engine;
+mod mark;
+use mark::Use;
 #[cfg(feature = "postgres")]
 mod postgres;
 mod report;
+#[cfg(feature = "laravel")]
+pub mod scoped;
 #[cfg(feature = "sqlite")]
 mod sqlite;
-pub use before_drop::BackupTenantBeforeDrop;
+pub use before_drop::{BackupTenantBeforeDrop, LockTenantBeforeDrop};
 pub use engine::{BackupEngine, ChooseEngine};
 pub use report::{PutBackReport, restore_lines};
 
@@ -50,6 +54,23 @@ struct Job<'a> {
     dir: &'a Path,
     /// Cloned into every thread that writes, so the lock is free only when the last one is done.
     lock: &'a Arc<OperationLock>,
+    /// Asked once by a restore, when everything is checked and backed up and nothing is changed yet.
+    before_load: Option<&'a dyn BeforeLoad>,
+}
+
+/// The last step before a restore changes the database. An error stops it there.
+pub(crate) trait BeforeLoad: Send + Sync {
+    fn before_load(&self) -> BoxFuture<'_, Result<(), BackupError>>;
+}
+
+impl Job<'_> {
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    async fn before_load(&self) -> Result<(), BackupError> {
+        match self.before_load {
+            Some(hook) => hook.before_load().await,
+            None => Ok(()),
+        }
+    }
 }
 
 /// Everything a backup or restore of a tenant needs.
@@ -104,6 +125,7 @@ impl TenantBackups<'_> {
             db: &db,
             dir: &dir,
             lock: &lock,
+            before_load: None,
         };
         let report = self.save(&engine, job, unix_secs, before_drop).await?;
         Ok((report, lock))
@@ -124,6 +146,7 @@ impl TenantBackups<'_> {
             db,
             dir,
             lock,
+            before_load: None,
         };
         self.save(&engine, job, unix_secs, false).await
     }
@@ -135,6 +158,7 @@ impl TenantBackups<'_> {
         unix_secs: u64,
         before_drop: bool,
     ) -> Result<BackupReport, BackupError> {
+        self.refuse_other_database(engine, job, Use::Save).await?;
         match engine {
             BackupEngine::MySql => {
                 let runner = self.stoppable();
@@ -194,13 +218,31 @@ impl TenantBackups<'_> {
             db: &db,
             dir: &dir,
             lock: &lock,
+            before_load: None,
         };
-        match &engine {
+        let report = self.restore_held(&engine, admin, request, job).await?;
+        self.mark_again(&tenant).await?;
+        Ok(report)
+    }
+
+    /// The database part of a restore, for a caller that made its checks and holds the tenant's lock.
+    /// The caller marks the database ([`mark_again`](Self::mark_again)) when everything is in place: an
+    /// error from here means that files put in place with it must go back.
+    async fn restore_held(
+        &self,
+        engine: &BackupEngine,
+        admin: &dyn TenantAdmin,
+        request: &RestoreRequest<'_>,
+        job: Job<'_>,
+    ) -> Result<RestoreReport, BackupError> {
+        self.refuse_other_database(engine, job, Use::Replace).await?;
+        match engine {
             BackupEngine::MySql => {
                 let runner = self.stoppable();
                 let settings = self.mysql_settings(job.dir);
-                let (backend, connections) = (self.backend, self.connections);
-                restore_tenant(backend, connections, admin, &runner, &settings, request).await
+                let tenants = (self.backend, self.connections);
+                let hook = job.before_load;
+                restore_tenant_with(tenants, admin, &runner, &settings, request, hook).await
             }
             #[cfg(feature = "sqlite")]
             BackupEngine::Sqlite(files) => self.restore_sqlite(files, admin, request, job).await,
@@ -235,10 +277,15 @@ impl TenantBackups<'_> {
                 db: &db,
                 dir: &dir,
                 lock: &lock,
+                before_load: None,
             };
-            return self.put_back_postgres(pg, admin, request, job).await;
+            self.refuse_other_database(&engine, job, Use::Replace)
+                .await?;
+            let report = self.put_back_postgres(pg, admin, request, job).await?;
+            self.mark_again(&tenant).await?;
+            return Ok(report);
         }
-        Err(BackupError::Refused(format!(
+        Err(BackupError::NothingToPutBack(format!(
             "a restore on {} never moves data aside; there is nothing to put back",
             engine.name()
         )))

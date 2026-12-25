@@ -3,7 +3,9 @@
 use super::{ModuleBackend, Route, guard, names, refused, runner};
 use crate::backend::{BackendResult, BoxFuture, TenancyBackend};
 use crate::domain::Domain;
+use crate::identity::{MarkAction, MarkState, admission};
 use crate::plan::Target;
+use crate::tenant::TenantId;
 use laravel_database::db::migrations::Migrator;
 
 use super::check_requested;
@@ -92,6 +94,24 @@ impl TenancyBackend for ModuleBackend {
             let set = self.set(&route).await?;
             check_requested(&names(&set), pending)?;
             runner::run_locked(self.config(route).await?, &set).await
+        })
+    }
+
+    fn database_mark<'a>(
+        &'a self,
+        tenant: &'a TenantId,
+        action: MarkAction,
+    ) -> BoxFuture<'a, BackendResult<MarkState>> {
+        Box::pin(async move {
+            let target = Target::Tenant(tenant.as_str().to_owned());
+            match self.route(&target).await? {
+                Route::Theirs(other) => other.database_mark(tenant, action).await,
+                Route::Central => Ok(MarkState::Unsupported),
+                Route::Tenant(row) => {
+                    let (tenant, config) = self.tenant_config(*row).await?;
+                    admission::mark_over(config, &tenant.id, &tenant.database, action).await
+                }
+            }
         })
     }
 }

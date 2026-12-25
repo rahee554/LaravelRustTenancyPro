@@ -10,7 +10,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::domain::Domain;
+use crate::identity::{MarkAction, MarkState};
 use crate::plan::Target;
+use crate::tenant::TenantId;
 
 /// A boxed, sendable future, so [`TenancyBackend`] can be used as a trait object.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -84,4 +86,22 @@ pub trait TenancyBackend: Send + Sync {
         target: &'a Target,
         pending: &'a [String],
     ) -> BoxFuture<'a, BackendResult<()>>;
+
+    /// Reads the mark in `tenant`'s database that says whose it is, or writes it when there is none
+    /// ([`crate::identity`]), with the login that runs the tenant's migrations. The database is not
+    /// checked first: this is how it is found out and repaired. The default handles no marks; a
+    /// backend of your own calls `identity::read_mark` and `identity::write_mark` here.
+    ///
+    /// # Errors
+    ///
+    /// The tenant is unknown, or its database cannot be asked. Another tenant's mark is an answer
+    /// ([`MarkState::Other`]), not an error.
+    #[allow(unused_variables)]
+    fn database_mark<'a>(
+        &'a self,
+        tenant: &'a TenantId,
+        action: MarkAction,
+    ) -> BoxFuture<'a, BackendResult<MarkState>> {
+        Box::pin(async { Ok(MarkState::Unsupported) })
+    }
 }

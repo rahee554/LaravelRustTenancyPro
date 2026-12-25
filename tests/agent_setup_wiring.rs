@@ -6,6 +6,9 @@
 #![allow(dead_code)]
 #[path = "agent_setup_wiring/live.rs"]
 mod live;
+#[cfg(feature = "sqlite")]
+#[path = "agent_setup_wiring/maintenance.rs"]
+mod maintenance;
 
 use laravel_rust_tenancy_pro::{RequestParts, ResolveError};
 mod tenancy {

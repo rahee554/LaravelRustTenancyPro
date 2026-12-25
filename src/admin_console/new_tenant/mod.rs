@@ -19,6 +19,8 @@ pub(crate) struct Typed {
     pub(crate) domain: String,
     /// A registered server's name; empty for the application's default.
     pub(crate) server: String,
+    /// The key of its type; empty for none.
+    pub(crate) tenant_type: String,
     /// The ticked modules; `None` when the form offered none.
     pub(crate) modules: Option<Vec<String>>,
     /// Whether its homepage starts on.
@@ -42,6 +44,7 @@ impl Typed {
             .with("domain", &self.domain)
             .with("name", &self.name)
             .with("server", &self.server)
+            .with("type", &self.tenant_type)
             .with("homepage", if self.homepage { "1" } else { "0" })
     }
 
@@ -53,9 +56,14 @@ impl Typed {
             name: get("name"),
             domain: get("domain"),
             server: get("server"),
+            tenant_type: get("type"),
             modules: options.flag("modules").then(|| options.all("m")),
             homepage: options.flag("homepage"),
         }
+    }
+
+    pub(crate) fn tenant_type(&self) -> Option<&str> {
+        (!self.tenant_type.is_empty()).then_some(self.tenant_type.as_str())
     }
 
     pub(crate) fn server(&self) -> Option<&str> {
@@ -76,6 +84,7 @@ mod tests {
                 name: text,
                 domain: format!("{}.example.com", "a".repeat(60)),
                 server: String::new(),
+                tenant_type: "t".repeat(64),
                 modules: Some(vec!["stock".to_owned(), "a".repeat(64)]),
                 homepage: true,
             };

@@ -1,10 +1,12 @@
 //! Turning a tenant's module on or off and the jobs for migrations and default data. The rules
-//! are in `modules/rules.rs`.
+//! are in `modules/rules.rs`, a tenant's type in `modules/tenant_type.rs`.
 
 mod rules;
+mod tenant_type;
 
 use laravel::http::{Request, Response, StatusCode};
 pub(super) use rules::rules;
+pub(super) use tenant_type::tenant_type;
 
 use super::Post;
 use crate::admin_console::audit_log;

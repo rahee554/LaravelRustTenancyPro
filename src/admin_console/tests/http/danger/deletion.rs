@@ -8,7 +8,7 @@ const PAGE: &str = "/tenants/acme/deletion";
 const CANCEL: &str = "/tenants/acme/deletion/cancel";
 
 impl Owner {
-    async fn purge_after(&self, id: &str) -> Option<i64> {
+    pub(super) async fn purge_after(&self, id: &str) -> Option<i64> {
         self.site
             .app
             .scope(async || {

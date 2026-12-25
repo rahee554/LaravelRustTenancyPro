@@ -12,7 +12,7 @@ use std::path::Path;
 
 use laravel::Application;
 use laravel::config::database::ConnectionConfig;
-use laravel::db::{self, AssertSqlSafe, Connection, Values};
+use laravel::db::{self, AssertSqlSafe, Connection};
 use laravel::testing::MakesConsoleRequests;
 
 use super::{APP_KEY, CENTRAL, admin, central};
@@ -72,8 +72,9 @@ async fn reasons() {
     assert_eq!(find(200).await, None);
 }
 
+#[cfg(feature = "postgres")]
 async fn row(id: &str, database: &str) {
-    let row = Values::new()
+    let row = db::Values::new()
         .set("id", id)
         .set("database", database)
         .set("status", "suspended");
@@ -283,7 +284,8 @@ mod mysql {
             let clock = u64::try_from(now()).expect("after 1970");
             let plan = danger::purge::plan(&central(), &*port, clock).await;
             assert_eq!(plan.expect("reads").due.len(), 1);
-            let options = Options::default().with("due", &format!("acme:{at}"));
+            let options = Options::default()
+                .with("due", &format!("acme:{at}:{}", danger::purge::short(ACME)));
             let words = job(JobKind::Purge, options).await.expect("deletes");
             assert!(words.starts_with("Deleted."), "{words}");
             let left = format!(

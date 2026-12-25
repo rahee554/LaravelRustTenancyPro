@@ -47,6 +47,7 @@ NAV = [
     ("Start", [("guide", "Overview"), ("getting-started", "Getting started"),
                ("guide/existing-app", "Existing application")]),
     ("Build", [("guide/requests", "Requests and routes"), ("guide/modules", "Modules and migrations"),
+               ("guide/module-file", "Kinds of tenant"),
                ("guide/resources", "Jobs, cache, files, mail")]),
     ("Run", [("databases", "Databases"), ("operations", "Operations"), ("backup", "Backup and restore"),
              ("security", "Security"), ("test-page", "Test page"), ("admin-console", "Admin console")]),
@@ -238,7 +239,7 @@ def inline(text):
     return re.sub("\0(\\d+)\0", lambda m: kept[int(m.group(1))], text)
 
 
-COMMENT = {"shell": "#", "dotenv": "#", "toml": "#", "text": None, "rust": "//", "sql": "--"}
+COMMENT = {"shell": "#", "dotenv": "#", "toml": "#", "text": None, "json": None, "rust": "//", "sql": "--"}
 
 
 def code(language, caption, lines):

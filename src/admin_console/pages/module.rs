@@ -44,8 +44,15 @@ async fn content(
     content = match modules.migrations_of(key) {
         Some(names) if !names.is_empty() => {
             let mut list = Html::default().raw("<ul>");
-            for name in &names {
-                list = list.raw("<li>").text(name).raw("</li>");
+            for line in &names {
+                list = list.raw("<li>").text(&line.name);
+                if !line.with.is_empty() {
+                    list = list.part(parts::quiet(&format!(
+                        " (only together with {})",
+                        line.with.join(", ")
+                    )));
+                }
+                list = list.raw("</li>");
             }
             content.part(list.raw("</ul>"))
         }

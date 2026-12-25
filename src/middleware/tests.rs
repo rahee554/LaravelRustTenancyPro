@@ -112,3 +112,38 @@ fn invalid_settings_is_500_with_a_fixed_message() {
     assert_eq!(err.status(), 500);
     assert_eq!(err.to_string(), "tenant database settings are invalid");
 }
+
+/// The record that was read first is refused once a newer one of the other mode is known, a newer
+/// one is used, and so is one that is read after the tenant moved back.
+fn refused_after_a_change_of_mode(old: Tenant, new: Tenant, now: &str) {
+    let (pools, sink) = (budget(), RecordingSink::default());
+    let context = |tenant: &Tenant| TenantContext::new(Arc::new(tenant.clone()));
+    let served = |context: &TenantContext| match route(Some(context), &pools, &sink) {
+        Ok(_) => "own pool",
+        // `route` serves no shared tenant; the layer does that before it.
+        Err(RoutingError::InvalidSettings) => "shared",
+        Err(RoutingError::Pool(PoolError::SettingsChanged)) => "refused",
+        Err(other) => panic!("{other}"),
+    };
+    let cached = context(&old);
+    assert_ne!(served(&cached), "refused");
+    let fresh = context(&new);
+    assert_eq!(served(&fresh), now);
+    let events = sink.events.lock().unwrap().len();
+    assert_eq!(served(&cached), "refused");
+    assert_eq!(sink.events.lock().unwrap().len(), events);
+    assert_eq!(served(&fresh), now);
+    assert_ne!(served(&context(&old)), "refused", "moved back");
+}
+
+#[test]
+fn a_shared_record_is_refused_after_a_change_of_mode_to_an_own_database() {
+    let shared = Tenant::shared(tenant("a").id, TenantStatus::Active);
+    refused_after_a_change_of_mode(shared, tenant("a"), "own pool");
+}
+
+#[test]
+fn a_record_of_an_own_database_is_refused_after_a_change_of_mode_to_shared() {
+    let shared = Tenant::shared(tenant("a").id, TenantStatus::Active);
+    refused_after_a_change_of_mode(tenant("a"), shared, "shared");
+}

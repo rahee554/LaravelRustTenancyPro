@@ -17,16 +17,25 @@
 //! The command runs in its own process, so it cannot clear a web server's maintenance cache.
 //! Servers see the change within `DEFAULT_MAINTENANCE_TTL` (30 seconds), or at once after the
 //! application calls `invalidate()` on its `MaintenanceCache`. The command prints that reminder.
+//!
+//! After `on` or `off` it asks whether this application's requests see the entry (see
+//! `request_path`). When they do not, the entry is saved but the command fails and names the line
+//! that is missing: it never says that visitors are stopped when they are not.
 
 use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
 
-use crate::maintenance::{SqlMaintenanceStore, now_unix_seconds};
+use crate::maintenance::{MaintenanceScope, SqlMaintenanceStore, now_unix_seconds};
 use crate::ops::admin::{AdminError, TenantAdmin};
 use crate::ops::maintenance::{
     MaintenanceAction, MaintenanceChange, end_maintenance, maintenance_status, parse_action,
     select_scope, start_maintenance,
 };
+use crate::request_path::{FOLLOWED, unseen};
+
+/// The package cannot see whether the application put the middleware there.
+const CENTRAL_ROUTES: &str = "Only central routes with the CentralMaintenance middleware show it: \
+     route.get(..).middleware(CentralMaintenance::new(maintenance_cache.clone())).";
 
 fn failure(err: AdminError) -> laravel::Error {
     laravel::Error::msg(err.to_string())
@@ -107,12 +116,27 @@ impl TenantMaintenance {
             MaintenanceChange::Ended => format!("{scope}: maintenance ended."),
             MaintenanceChange::Unchanged => format!("{scope}: already so; nothing changed."),
         };
+        let on = action == MaintenanceAction::On;
+        // Asked before anything is said: a script that reads the output must not see "started".
+        if scope != MaintenanceScope::Central
+            && let Some(why) = unseen(&scope, on).await.map_err(|e| failure(e.into()))?
+        {
+            let state = if on {
+                "it is saved, but visitors do not see it"
+            } else {
+                "it is removed here, but visitors still see it"
+            };
+            return Err(laravel::Error::msg(format!("{scope}: {state}. {why}")));
+        }
         console.line(line);
+        if on && scope == MaintenanceScope::Central {
+            console.line(CENTRAL_ROUTES);
+        }
         if change != MaintenanceChange::Unchanged {
-            console.line(
-                "Running servers see this when their maintenance cache expires (30 seconds by \
-                 default), or at once after the application calls invalidate() on it.",
-            );
+            console.line(format!(
+                "Running servers follow within {FOLLOWED}, or at once after the application calls \
+                 invalidate() on its MaintenanceCache."
+            ));
         }
         Ok(())
     }

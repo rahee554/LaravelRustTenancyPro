@@ -51,7 +51,7 @@ mod source;
 mod task;
 
 pub(crate) use nested::inside_tenant;
-pub(crate) use one::lease as lease_waiting;
+pub(crate) use one::{NoLease, lease as lease_waiting};
 pub use registry::{TenantCommand, TenantCommandError, TenantCommands};
 pub use report::{
     CancelToken, RunError, RunEvent, RunFailure, RunReport, SkipReason, StopReason, TenantOutcome,

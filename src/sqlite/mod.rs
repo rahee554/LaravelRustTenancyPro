@@ -18,12 +18,17 @@
 //! `laravel` feature too, `TenantConnection::with_sqlite_directory` registers each tenant's
 //! `tenant:<id>` connection as a SQLite connection to its [`TenantFile`] (ADR-0009).
 
-#[cfg(feature = "admin-console")]
+#[cfg(feature = "laravel")]
 pub(crate) mod admin;
 pub(crate) mod copy;
 mod directory;
+#[cfg(feature = "laravel")]
+pub(crate) mod dropping;
 mod error;
 mod file;
+pub(crate) mod mark;
+#[cfg(feature = "laravel")]
+pub(crate) mod sweep;
 mod verify;
 
 #[cfg(test)]

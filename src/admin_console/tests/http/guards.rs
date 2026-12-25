@@ -92,7 +92,7 @@ async fn the_actions_are_grouped_and_say_what_they_do() {
     let button = page.find(">Migrate now<").expect("the button");
     assert!(heading < choice && choice < button);
     assert!(
-        page.contains("TenantRegistry and MaintenanceCache"),
+        page.contains("other servers within about 30 seconds"),
         "{page}"
     );
 }

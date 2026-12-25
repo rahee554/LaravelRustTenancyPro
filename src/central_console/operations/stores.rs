@@ -7,11 +7,13 @@ use std::sync::Arc;
 use crate::central_console::demo;
 use crate::central_console::state::unix_now;
 use crate::maintenance::{
-    MaintenanceScope, MaintenanceSnapshot, MaintenanceStore as _, SqlMaintenanceStore,
+    MaintenanceCache, MaintenanceScope, MaintenanceSnapshot, MaintenanceStore as _,
+    SqlMaintenanceStore,
 };
 use crate::ops::admin::TenantAdmin;
 use crate::ops::delete::{DeletionSchedule, SqlDeletionSchedule};
 use crate::ops::maintenance::{MaintenanceChange, end_maintenance, start_maintenance};
+use crate::optional::optional;
 use crate::registry::TenantRegistry;
 use crate::tenant::TenantId;
 
@@ -33,13 +35,23 @@ pub(super) async fn maintenance() -> Result<MaintenanceSnapshot, String> {
     store.load().await.map_err(|e| e.to_string())
 }
 
-/// Whether the demo tenant is in maintenance, from the cache its own requests use. An
-/// application's resolver keeps a cache of its own that cannot be reached here.
+/// The cache the tenants' requests ask: the demo's, or the one in the container.
+async fn cache() -> Option<MaintenanceCache> {
+    match demo::state().await {
+        Some(demo) => Some(demo.maintenance.clone()),
+        None => optional::<MaintenanceCache>()
+            .await
+            .ok()?
+            .map(|c| (*c).clone()),
+    }
+}
+
+/// Whether the tenant is in maintenance, from the cache its own requests use.
 pub(super) async fn in_maintenance(id: &str) -> bool {
-    let (Some(demo), Ok(id)) = (demo::state().await, TenantId::new(id)) else {
+    let (Some(cache), Ok(id)) = (cache().await, TenantId::new(id)) else {
         return false;
     };
-    matches!(demo.maintenance.tenant(&id).await, Ok(Some(_)))
+    matches!(cache.tenant(&id).await, Ok(Some(_)))
 }
 
 /// Starts maintenance, and makes this server see it at once.
@@ -75,8 +87,8 @@ pub(super) async fn end(scope: &MaintenanceScope) -> Result<MaintenanceChange, S
 }
 
 async fn forget_maintenance() {
-    if let Some(demo) = demo::state().await {
-        demo.maintenance.invalidate();
+    if let Some(cache) = cache().await {
+        cache.invalidate();
     }
 }
 

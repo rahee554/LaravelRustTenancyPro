@@ -39,7 +39,7 @@ pub(crate) struct PgState {
     pub(crate) interrupted: bool,
     /// The run that made the kept schema (its comment). Empty without one.
     pub(crate) mark: String,
-    /// Tables, views and sequences in the schema.
+    /// Tables, views and sequences in the schema, without the mark (no backup holds it).
     pub(crate) relations: i64,
     /// Objects of any kind in the schema.
     pub(crate) objects: i64,

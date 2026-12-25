@@ -4,13 +4,23 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 
+use super::Engine;
+
 pub(super) const WIRING: &str = "src/tenancy.rs";
 pub(super) const SESSIONS: &str =
     "src/tenant_migrations/core/2026_01_01_000001_create_sessions_table.rs";
 pub(super) const ITEMS: &str =
     "src/tenant_migrations/inventory/2026_02_02_000001_create_items_table.rs";
 
-pub(super) const WIRING_STUB: &str = include_str!("stubs/tenancy.stub");
+/// `src/tenancy.rs` for one engine.
+pub(super) const fn wiring(engine: Engine) -> &'static str {
+    match engine {
+        Engine::MySql | Engine::MariaDb => include_str!("stubs/tenancy.stub"),
+        Engine::Sqlite => include_str!("stubs/tenancy_sqlite.stub"),
+        Engine::Postgres => include_str!("stubs/tenancy_postgres.stub"),
+    }
+}
+
 const SESSIONS_STUB: &str = include_str!("stubs/sessions.stub");
 const ITEMS_STUB: &str = include_str!("stubs/items.stub");
 
@@ -76,9 +86,9 @@ fn state_of(base: &Path, path: &str, body: &str) -> State {
 }
 
 /// Every setup file and its state. Reads only the three paths and their folders.
-pub(super) fn plan(base: &Path) -> Vec<SetupFile> {
+pub(super) fn plan(base: &Path, engine: Engine) -> Vec<SetupFile> {
     [
-        (WIRING, WIRING_STUB),
+        (WIRING, wiring(engine)),
         (SESSIONS, SESSIONS_STUB),
         (ITEMS, ITEMS_STUB),
     ]

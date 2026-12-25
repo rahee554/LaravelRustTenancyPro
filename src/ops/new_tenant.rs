@@ -74,6 +74,7 @@ async fn server_address(name: &str) -> Result<String, NewTenantError> {
 pub(crate) fn next_step(id: &str) -> String {
     format!(
         "Next: rerun the same `tenant:create {id} ...`; it resumes a row still marked \
-         provisioning. To abandon it, run `tenant:drop {id} --confirm={id}`."
+         provisioning. To abandon it, run `{}`.",
+        crate::ops::admin::give_up_command(id)
     )
 }

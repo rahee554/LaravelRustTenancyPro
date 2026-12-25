@@ -5,6 +5,7 @@ use super::report::Report;
 use super::wiring::Wiring;
 use crate::backend::TenancyBackend;
 use crate::domain::Domain;
+use crate::identity::{MarkAction, MarkState, required};
 use crate::ops::check_target;
 use crate::plan::Target;
 use crate::pool::ConnectionEngine;
@@ -101,6 +102,7 @@ pub(super) async fn check(report: &mut Report, wiring: &Wiring, only: Option<&st
         if let Some(backend) = &wiring.backend {
             domains(report, &area, &**backend, row).await;
             if let Ok(engine) = engine(report, &area, wiring, row).await {
+                mark(report, &area, &**backend, row).await;
                 database(report, &area, &**backend, row, engine).await;
                 if !sessions_checked {
                     sessions_checked = sessions(report, &**backend, row).await;
@@ -194,6 +196,35 @@ async fn engine(
             );
             Err(())
         }
+    }
+}
+
+/// The mark in the tenant's database ([`crate::identity`]). Another tenant's is always a finding,
+/// no mark only while the setting is on. A database that does not answer is [`database`]'s finding.
+async fn mark(report: &mut Report, area: &str, backend: &dyn TenancyBackend, row: &Row) {
+    let Ok(id) = TenantId::new(row.id.as_str()) else {
+        return;
+    };
+    match backend.database_mark(&id, MarkAction::Read).await {
+        Ok(MarkState::Other(_)) => report.fail(
+            area,
+            "its database is marked as another tenant's",
+            "correct the database in its row of `tenants`; `tenant:mark` names the other tenant",
+        ),
+        Ok(MarkState::Unfinished) => report.fail(
+            area,
+            "a restore of it did not finish, so its data can be incomplete",
+            format!("run `tenant:restore {}` again", row.id),
+        ),
+        Ok(MarkState::Missing) if required() => report.fail(
+            area,
+            "its database has no mark, so requests and jobs are refused",
+            format!(
+                "if the database is its own, run `tenant:mark {} --apply`",
+                row.id
+            ),
+        ),
+        _ => {}
     }
 }
 

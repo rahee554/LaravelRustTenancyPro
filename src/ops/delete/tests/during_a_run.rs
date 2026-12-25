@@ -114,7 +114,11 @@ fn a_failed_backup_says_how_to_finish_a_half_done_drop() {
     let s = Schedule::default();
     sched(&a, &s, "a", Some("a"), 1).unwrap();
     let out = run(purge_due(&a, &s, &Hook(true), NOW + SECS_PER_DAY, true)).unwrap();
-    assert!(out[0].line().contains("tenant:drop a --confirm=a"));
+    assert!(
+        out[0]
+            .line()
+            .contains("tenant:drop a --confirm=a --now --no-backup")
+    );
 }
 
 /// Another operator activates the tenant while its schedule is being saved.

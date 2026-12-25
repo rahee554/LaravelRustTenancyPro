@@ -22,9 +22,11 @@ use laravel::container::{Inject, Registrar};
 use crate::backend::TenancyBackend;
 use crate::backups::Setup;
 use crate::ops::admin::TenantAdmin;
-use crate::ops::backup::{BackupError, ProcessRunner, StopFlag, SystemRunner, TenantConnections};
+use crate::ops::backup::{
+    BackupError, BackupScope, ProcessRunner, StopFlag, SystemRunner, TenantConnections,
+};
 use crate::ops::restore::{PreRestoreBackup, RestoreRequest};
-use crate::ops::tenant_backup::{TenantBackups, restore_lines};
+use crate::ops::tenant_backup::TenantBackups;
 
 fn failure(err: BackupError) -> laravel::Error {
     laravel::Error::msg(err.to_string())
@@ -84,12 +86,23 @@ fn ignores_hangup(status: &str) -> bool {
         .is_some_and(|mask| mask & 1 == 1)
 }
 
-/// Write a backup of one tenant's database.
+fn scope(text: &str) -> Result<BackupScope, String> {
+    BackupScope::parse(text).ok_or_else(|| "use database, files or both".to_owned())
+}
+
+/// Write a backup of one tenant: its database, its files, or both.
+///
+/// Files are what is on the tenant's local disk, `files/` in its folder; a disk on S3 is in no
+/// backup. A file that keeps changing while it is read ends the backup. The files are of one moment
+/// only while nobody writes: suspend the tenant or turn its maintenance on for that.
 #[derive(clap::Parser)]
 #[command(name = "tenant:backup")]
 struct TenantBackup {
     /// The id of the tenant to back up.
     id: String,
+    /// What to back up: `database`, `files` (also `storage`) or `both`.
+    #[arg(long, default_value = "database", value_parser = scope)]
+    scope: BackupScope,
 }
 
 #[laravel::console::command]
@@ -104,7 +117,7 @@ impl TenantBackup {
         crate::errorlog::about_tenant(&self.id);
         let now = now()?;
         let setup = Setup::for_backup().await?;
-        let backups = TenantBackups {
+        let backups = setup.scoped(TenantBackups {
             backend: &*backend,
             connections: &*connections,
             runner: &*runner,
@@ -112,8 +125,9 @@ impl TenantBackup {
             location: &setup.location,
             settings: &setup.settings,
             stop: stop_on_signal(console)?,
-        };
-        let report = backups.backup(&self.id, now).await.map_err(failure)?;
+        });
+        let report = backups.backup(&self.id, self.scope, now).await;
+        let report = report.map_err(failure)?;
         for line in report.lines() {
             console.line(line);
         }
@@ -129,8 +143,12 @@ impl TenantBackup {
 /// `--no-backup` skips it and is refused with `--live`. What an active tenant writes after that backup
 /// is lost.
 ///
-/// PostgreSQL: a restore that was cut off (a crash, not an error) leaves the earlier data in another
-/// schema. `--put-back` instead of a file goes back to it, after a backup of what is there now.
+/// The end of the file name says what is replaced: `.sql`, `.sqlite` and `.dump` the database only,
+/// `.files.tar` the files only, `.both` the two together.
+///
+/// A restore that was cut off (a crash, not an error) can leave the earlier files, and with PostgreSQL
+/// the earlier data in another schema, beside the new. `--put-back` instead of a file goes back to
+/// them, after a backup of what is there now.
 #[derive(clap::Parser)]
 #[command(name = "tenant:restore")]
 struct TenantRestore {
@@ -156,7 +174,7 @@ struct TenantRestore {
     /// Skip the pre-restore backup. Refused with `--live`.
     #[arg(long)]
     no_backup: bool,
-    /// PostgreSQL: go back to the data a restore that was cut off had moved aside.
+    /// Go back to the files, and with PostgreSQL the data, a restore that was cut off had moved aside.
     #[arg(long, conflicts_with_all = ["file", "force", "allow_routines", "no_backup"])]
     put_back: bool,
 }
@@ -183,7 +201,7 @@ impl TenantRestore {
                 unix_secs: now()?,
             })
         };
-        let backups = TenantBackups {
+        let backups = setup.scoped(TenantBackups {
             backend: &*backend,
             connections: &*connections,
             runner: &*runner,
@@ -191,7 +209,7 @@ impl TenantRestore {
             location: &setup.location,
             settings: &setup.settings,
             stop: stop_on_signal(console)?,
-        };
+        });
         let request = RestoreRequest {
             id: &self.id,
             file: self.file.as_deref().unwrap_or_default(),
@@ -208,7 +226,7 @@ impl TenantRestore {
             return Ok(());
         }
         let report = backups.restore(&*admin, &request).await.map_err(failure)?;
-        for line in restore_lines(&report) {
+        for line in report.lines() {
             console.line(line);
         }
         Ok(())
@@ -225,7 +243,8 @@ pub fn register(app: &mut Registrar) {
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
-    use super::{TenantRestore, unix_seconds};
+    use super::{TenantBackup, TenantRestore, unix_seconds};
+    use crate::ops::backup::BackupScope;
     use laravel::console::clap::Parser;
 
     #[test]
@@ -233,6 +252,22 @@ mod tests {
         let second = Duration::from_secs(1);
         assert_eq!(unix_seconds(UNIX_EPOCH + second).unwrap(), 1);
         assert!(unix_seconds(UNIX_EPOCH - second).is_err());
+    }
+
+    #[test]
+    fn a_backup_is_of_the_database_unless_a_known_scope_is_named() {
+        let parse = |more: &[&str]| {
+            let mut all = vec!["tenant:backup", "a"];
+            all.extend(more);
+            TenantBackup::try_parse_from(all).map(|command| command.scope)
+        };
+        assert_eq!(parse(&[]).unwrap(), BackupScope::Database);
+        assert_eq!(parse(&["--scope=files"]).unwrap(), BackupScope::Files);
+        assert_eq!(parse(&["--scope=storage"]).unwrap(), BackupScope::Files);
+        assert_eq!(parse(&["--scope", "both"]).unwrap(), BackupScope::Both);
+        for bad in ["--scope=", "--scope=all", "--scope", "--only=files"] {
+            assert!(parse(&[bad]).is_err(), "{bad}");
+        }
     }
 
     #[test]

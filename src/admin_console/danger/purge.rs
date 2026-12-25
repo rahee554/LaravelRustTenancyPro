@@ -28,6 +28,11 @@ pub(crate) struct Plan {
     pub(crate) seen: String,
 }
 
+/// A database name, short enough for a job's options beside a tenant's id and a time.
+pub(crate) fn short(database: &str) -> String {
+    seen([database]).chars().take(16).collect()
+}
+
 /// The dry run at `now`. It writes nothing.
 pub(crate) async fn plan(
     conn: &laravel::db::Connection,

@@ -16,6 +16,7 @@ use crate::admin_console::role::AdminRole;
 use crate::admin_console::routes::PREFIX;
 use crate::admin_console::sizes;
 use crate::admin_console::store::jobs::{self as store, ItemRow, JobRow};
+use crate::ops::backup::BackupScope;
 
 pub(super) async fn read(
     frame: &Frame<'_>,
@@ -87,8 +88,15 @@ pub(crate) async fn page(frame: &Frame<'_>, conn: &Connection) -> laravel::Resul
             "Nothing was started: this job is already working on the tenant.",
         ));
     }
-    let backup = Options::decode(job.options.clone()).flag("backup");
-    let first = if backup { ", with a backup first" } else { "" };
+    let options = Options::decode(job.options.clone());
+    let scope = options.get("scope").and_then(|s| BackupScope::parse(&s));
+    let first = match scope {
+        _ if options.flag("backup") => ", with a backup first",
+        Some(BackupScope::Database) => ", for the database",
+        Some(BackupScope::Files) => ", for the files",
+        Some(BackupScope::Both) => ", for the database and the files",
+        None => "",
+    };
     let words = format!(
         "Started by {} at {}{first}.",
         job.actor,

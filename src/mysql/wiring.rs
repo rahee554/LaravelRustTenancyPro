@@ -14,6 +14,7 @@ use crate::ops::backup::TenantConnections;
 use crate::ops::delete::{DeletionSchedule, SqlDeletionSchedule};
 use crate::pending::{PendingPool, SqlPendingStore};
 use crate::queue::TenantLoader;
+use crate::request_path::CentralName;
 use crate::seeding::{ModuleSeeders, SeedLedger};
 use crate::servers::ServerRegistry;
 
@@ -119,6 +120,9 @@ impl MysqlTenancy {
     /// `Application::with_services`.
     pub fn register(&self, app: &mut Registrar) {
         crate::module_backend::mysql_registered(app);
+        app.instance(CentralName(
+            self.backend.settings.central_connection.clone(),
+        ));
         app.instance_as::<dyn TenancyBackend>(self.backend.clone());
         app.instance_as::<dyn TenantModuleStore>(self.backend.clone());
         app.instance_as::<dyn TenantAdmin>(self.admin.clone());

@@ -124,7 +124,24 @@ impl fmt::Display for BackupError {
                 "other connections kept the tenant's database locked; nothing was written. Suspend \
                  the tenant, stop its workers and try again",
             ),
-            Self::Refused(why) => f.write_str(why),
+            Self::Refused(why) | Self::NothingToPutBack(why) => f.write_str(why),
+            Self::OnlyDatabase { cause, file } => write!(
+                f,
+                "{cause}; the files are not backed up. The backup of the database is complete: {}",
+                file.display()
+            ),
+            Self::WithFiles { cause, undo: None } => {
+                write!(f, "{cause}. The tenant's earlier files are in place")
+            }
+            Self::WithFiles {
+                cause,
+                undo: Some(why),
+            } => write!(
+                f,
+                "{cause}. The tenant's earlier files could not be put back ({why}). They are whole, \
+                 in the folder `files.replaced` of the tenant's folder. Suspend the tenant and run \
+                 `tenant:restore <id> --put-back --confirm=<id>`"
+            ),
             Self::NotRestored {
                 cause,
                 pre_restore_backup,
@@ -172,7 +189,9 @@ fn also_in(f: &mut fmt::Formatter<'_>, backup: Option<&Path>) -> fmt::Result {
 
 /// What a load that did not finish leaves, and where the earlier data is.
 fn partly_restored(f: &mut fmt::Formatter<'_>, backup: Option<&Path>) -> fmt::Result {
-    f.write_str("a load that did not finish can leave the tenant's database partly restored. ")?;
+    f.write_str(
+        "a load that did not finish can leave the tenant's database empty or partly restored. ",
+    )?;
     earlier_data(f, backup)
 }
 

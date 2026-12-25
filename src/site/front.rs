@@ -3,8 +3,10 @@
 //! application route is never replaced.
 //!
 //! It finds the tenant by the request's host in the central `domains` table and reads its row, with
-//! no cache. Whatever it cannot serve goes on unchanged, so off, unknown, inactive, suspended, in
-//! maintenance and a database error all look like an application without it.
+//! no cache. Whatever it cannot serve goes on unchanged, so off, unknown, inactive, suspended and a
+//! database error all look like an application without it. A tenant in maintenance does not get
+//! here: [`MaintenanceFront`](crate::middleware::MaintenanceFront) runs before it. When that
+//! could not read whether the tenant is, no homepage is shown either.
 
 use std::sync::Arc;
 
@@ -15,6 +17,7 @@ use super::claimed::{app_claims, public_file};
 use super::{ASSET_PREFIX, CentralSiteSource, SiteSource, homepage_response, serve_asset};
 use crate::backend::TenancyBackend;
 use crate::domain::{CentralDomains, Domain};
+use crate::maintenance::MaintenanceCache;
 use crate::middleware::request_host;
 use crate::optional::optional;
 use crate::scope::TenantScope;
@@ -44,6 +47,11 @@ impl HomepageFront {
             central,
             storage: Arc::new(storage),
         }
+    }
+
+    /// The central domains and the tenants' storage.
+    pub(crate) fn places(&self) -> (CentralDomains, Arc<StorageSettings>) {
+        (self.central.clone(), self.storage.clone())
     }
 
     fn wanted(&self, request: &Request) -> Option<Wanted> {
@@ -79,7 +87,7 @@ impl HomepageFront {
         let Ok(id) = TenantId::new(&id) else {
             return Ok(None);
         };
-        if record.status != "active" || in_maintenance(&conn, id.as_str()).await? {
+        if record.status != "active" || in_maintenance(&id).await? {
             return Ok(None);
         }
         let scope = TenantScope::of_active(id);
@@ -127,7 +135,7 @@ fn homepage_host(request: &Request) -> Option<Domain> {
 }
 
 /// The tenant that has `host` as a domain.
-async fn owner(conn: &Connection, host: &Domain) -> laravel::Result<Option<String>> {
+pub(crate) async fn owner(conn: &Connection, host: &Domain) -> laravel::Result<Option<String>> {
     if let Some(backend) = optional::<dyn TenancyBackend>().await? {
         return backend
             .tenant_for_domain(host)
@@ -143,14 +151,15 @@ async fn owner(conn: &Connection, host: &Domain) -> laravel::Result<Option<Strin
     Ok(row.map(|(id,)| id))
 }
 
-async fn in_maintenance(conn: &Connection, id: &str) -> laravel::Result<bool> {
-    let scopes = vec!["all".to_owned(), format!("tenant:{id}")];
-    let rows = conn
-        .table("tenancy_maintenance")
-        .filter(col("scope").is_in(scopes))
-        .count()
-        .await?;
-    Ok(rows > 0)
+/// By the cache [`MaintenanceFront`](crate::middleware::MaintenanceFront) asks, so the two agree.
+async fn in_maintenance(id: &TenantId) -> laravel::Result<bool> {
+    let Some(cache) = optional::<MaintenanceCache>().await? else {
+        return Ok(false);
+    };
+    let state = cache.tenant(id).await;
+    Ok(state
+        .map_err(|error| laravel::Error::msg(error.to_string()))?
+        .is_some())
 }
 
 /// Percent-decodes a path; `None` when it is not valid. `serve_asset` validates the result.

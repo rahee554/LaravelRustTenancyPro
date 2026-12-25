@@ -32,6 +32,7 @@
 //! Two reads that overlap have no order, so the place stays and the caller reads again. The memory is
 //! bounded (100,000 tenants). When it is full it forgets the half that was read longest ago and keeps
 //! one time for all of them; a forgotten tenant is admitted only with a record read after that time.
+//! The shared database (ADR-0014) is a place as well, although it has no pool here.
 //! `InitializeTenancy` drops a record refused for its age from the registry cache, so one request
 //! gets the 503 and the next one reads the new record. A process that has not read the new record
 //! yet cannot know: until its cached record ends (`TENANCY_PRO_CACHE_TTL`) it uses the old place.
@@ -39,6 +40,12 @@
 //! **Engine change.** The engine stored with a tenant is one of those settings: once it changed, an
 //! idle pool is replaced by one on the new engine and a leased one gives `SettingsChanged`. A caller
 //! whose engine is not the stored one never gets a pool ([`PoolError::EngineMismatch`]).
+//!
+//! **Pinned servers.** A tenant on a registered server brings what its connection is pinned to
+//! ([`ConnectionSink::pin`]). It is part of what a pool must match, so a pool that was opened before
+//! the server was registered, or before another identity was trusted, is replaced before its next use.
+//! Each registration carries one check that runs before its first use (`check.rs`): the server's
+//! identity and the tenant's mark ([`crate::identity`]).
 //!
 //! **Leases.** [`PoolBudget::acquire`] returns a [`PoolLease`] that the caller keeps for the
 //! whole request. A pool with at least one lease is never evicted. When the budget is full, the
@@ -57,6 +64,8 @@
 //! a [`Secret`](crate::Secret), and errors carry counts only.
 
 mod budget;
+#[cfg(feature = "laravel")]
+mod check;
 mod connection;
 mod lease;
 mod limits;
@@ -64,6 +73,8 @@ mod places;
 mod read_time;
 
 pub use budget::{PoolBudget, PoolError, PoolStats};
+#[cfg(feature = "laravel")]
+pub(crate) use check::PoolCheck;
 #[cfg(feature = "laravel")]
 pub(crate) use connection::connection_name_of;
 pub use connection::{ConnectionEngine, ConnectionSink, UnknownEngine, tenant_connection_name};
@@ -81,5 +92,7 @@ mod engine_tests;
 mod exhaustive_tests;
 #[cfg(test)]
 mod failure_tests;
+#[cfg(test)]
+mod pin_tests;
 #[cfg(test)]
 pub(crate) mod tests;

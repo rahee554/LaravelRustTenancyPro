@@ -15,6 +15,16 @@ use crate::admin_console::settings::AdminSettings;
 pub(super) const OFF: &str =
     "Switched off on this server. Whoever runs it can set `TENANCY_PRO_ADMIN_DANGEROUS=true`.";
 
+/// What a backup leaves out on this server.
+const NO_ROUTINES: &str = "On MySQL and MariaDB, triggers, stored routines and events are not in the backup that is \
+     written first (`TENANCY_PRO_BACKUP_ROUTINES` is off on this server).";
+
+/// The sentence about it, when it does. A setting that cannot be read is no promise.
+pub(super) fn left_out() -> Option<&'static str> {
+    let kept = crate::backups::routines().unwrap_or(false);
+    (!kept).then_some(NO_ROUTINES)
+}
+
 /// Whether this server allows the dangerous actions.
 pub(super) fn is_on() -> bool {
     laravel::config().section::<AdminSettings>().dangerous

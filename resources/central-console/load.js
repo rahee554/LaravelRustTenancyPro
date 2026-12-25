@@ -22,7 +22,8 @@
     };
 
     const steps = () => [...document.querySelectorAll('.ramp-step:checked')].map((x) => Number(x.value));
-    const verdict = (s) => TP.state(s.fail ? 'fail' : 'pass', s.fail ? `${s.fail} of ${s.fail + s.pass} tenants failed` : `${TP.plural(s.pass, 'tenant')} passed`);
+    // Where every tenant could not be tested, nothing passed.
+    const verdict = (s) => !s.fail && !s.pass ? TP.state('not_tested') : TP.state(s.fail ? 'fail' : 'pass', s.fail ? `${s.fail} of ${s.fail + s.pass} tenants failed` : `${TP.plural(s.pass, 'tenant')} passed`);
     const add = (table, html) => { $(table).hidden = false; $(`${table} tbody`).insertAdjacentHTML('beforeend', html); };
     const clear = (...tables) => tables.forEach((t) => { $(`${t} tbody`).innerHTML = ''; $(t).hidden = true; });
 

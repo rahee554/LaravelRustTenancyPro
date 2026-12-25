@@ -23,6 +23,9 @@
 //!   the moment it is written and is not refreshed; when it lapses the tenant starts a new
 //!   namespace and the old entries stay hidden until their own TTL removes them.
 //!
+//! To make the framework's own calls tenant-aware (`laravel::cache`, locks, rate limits, password
+//! resets), use the store `tenant` ([`IsolatedStore`]) instead of this type.
+//!
 //! There are no tenant locks or counters here. `laravel::cache::lock` and `increment` are global:
 //! put the tenant id in the name when you call them for a tenant.
 //!
@@ -38,6 +41,8 @@ use crate::scope::TenantScope;
 use crate::tenant::TenantId;
 
 mod generation;
+#[cfg(feature = "laravel")]
+mod isolated;
 #[cfg(feature = "laravel")]
 mod repository;
 
@@ -272,6 +277,12 @@ impl<'a, B: CacheBackend> TenantCache<'a, B> {
     }
 }
 
+#[cfg(feature = "laravel")]
+pub use isolated::{
+    CENTRAL_STORE, CentralCache, IsolatedStore, TENANT_STORE, configure, in_central_cache,
+};
+#[cfg(feature = "laravel")]
+pub(crate) use isolated::{boot_problems, build_default, register, start_over};
 #[cfg(feature = "laravel")]
 pub use repository::RepositoryBackend;
 

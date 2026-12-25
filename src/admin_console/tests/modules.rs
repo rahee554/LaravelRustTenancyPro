@@ -5,7 +5,7 @@ mod setup;
 
 use laravel::Application;
 use laravel::container::resolve;
-pub(super) use setup::{app, app_with, catalog};
+pub(super) use setup::{app, app_typed, app_with, catalog};
 
 use super::world::{SHOP, World};
 use super::{Scratch, central};

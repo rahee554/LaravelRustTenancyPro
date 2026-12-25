@@ -1,5 +1,5 @@
 //! What creates tenants and changes their domains: the `TenantAdmin` in the container (the MySQL
-//! stack registers one), else the crate's own for applications whose tenants are SQLite files.
+//! and PostgreSQL stacks and `TenancyModules::with_backend` register one), else the crate's own for applications whose tenants are SQLite files.
 
 use laravel::container::Inject;
 
@@ -8,7 +8,7 @@ use crate::optional::optional;
 
 /// Shown when neither is there.
 pub(crate) const NONE: &str = "This application's tenants cannot be changed here: it registers no \
-    TenantAdmin, and its tenants are not SQLite files. `MysqlTenancy` and `PostgresTenancy` register one.";
+    TenantAdmin, and its tenants are not SQLite files. `MysqlTenancy`, `PostgresTenancy` and `TenancyModules::with_backend` register one.";
 
 pub(crate) enum TenantPort {
     /// The one the `tenant:*` commands use too.

@@ -17,6 +17,7 @@ use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
 
 mod directory;
+mod distrust;
 mod registry;
 
 pub use directory::{RegisteredServer, ServerDirectory, TenantPlacement};
@@ -109,6 +110,7 @@ pub fn register(app: &mut Registrar) {
         .add::<ServerShow>()
         .add::<ServerStatus>();
     registry::register(app);
+    distrust::register(app);
 }
 
 #[cfg(test)]

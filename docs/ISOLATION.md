@@ -21,7 +21,7 @@ Tenant resources check that the marker and the connection agree. **If either is 
 | Database | Each request runs on its tenant's connection | Refused (404, 503 or 500); the handler never runs |
 | Shared database (opt in, PostgreSQL only) | Tenants in one database are kept apart by row-level security; the tenant is set for one transaction ([ADR-0014](DECISIONS/ADR-0014-shared-database.md), with what it does not stop) | No rows, writes refused |
 | API and web routes | Tenancy middleware runs first in the `api` and `web` groups once `with_http` is called. Without it, both groups answer 404 | Refused (404, 503 or 500) |
-| Cache | `database` store: values and locks in the tenant's own tables. Redis only through `TenantCache` over a `RepositoryBackend` (`src/cache.rs`, built); a framework `tenant` store is (planned), keys shaped `tenant:<id>:g<generation>:<name>` | `tenant` store errors; flush refused once the `tenant` store exists (`Repository::flush` is still public in 0.5.0) |
+| Cache | `tenant` store (`CACHE_STORE=tenant`, `src/cache/isolated.rs`): values, locks, rate limits and password resets under the tenant's own keys in memory, one central database or Redis. Or the framework's `database` store: values and locks in the tenant's own tables. Or `TenantCache` over a `RepositoryBackend` (`src/cache.rs`) | The `tenant` store refuses, `flush` included. Central code names the store `central`. The framework's own stores do not refuse |
 | Sessions | Sessions in the tenant's own table. The session guard (`src/session/guard.rs`, feature `laravel`) is added to the `web` group and drops a session that carries another tenant's id or none | Refused (404, 503 or 500) before the session starts |
 | Impersonated sessions | `ImpersonationGuard` (`src/tenant_auth/guard.rs`, added by `TenancySignInProvider`) checks the central record of the impersonation on every request: the tenant, its database, the user and the end must still fit | The session is dropped and the request answered with 403; a central database error is an error, never a pass |
 | Users in one central table | `TenantMembersOnly` (`src/tenant_auth/members.rs`), when you add it, asks your user type whether the user belongs to the tenant | The session is dropped, 403 |
@@ -60,15 +60,15 @@ The `ai` feature, new here in 0.5.0, stores conversations only when you add its 
 - Scheduler and console commands, until they enter a tenant explicitly.
 
 ## Required configuration
-Strict mode (`TENANCY_PRO_STRICT_MODE=true`, the default) checks the session settings (`SESSION_DRIVER`, `SESSION_CONNECTION`, `SESSION_TABLE`, `SESSION_DOMAIN`) at boot (`src/session/boot.rs`) and refuses to start if one is wrong. Without strict mode each is a warning. **The cache, queue and mail rows are not checked at boot yet (planned); you must set them correctly.** The last two rows are different:
+Strict mode (`TENANCY_PRO_STRICT_MODE=true`, the default) checks the session settings (`SESSION_DRIVER`, `SESSION_CONNECTION`, `SESSION_TABLE`, `SESSION_DOMAIN`) at boot (`src/session/boot.rs`) and refuses to start if one is wrong. Without strict mode each is a warning. **The queue and mail rows are not checked at boot yet (planned), and of the cache rows only the `tenant` store is; you must set the rest correctly.** The last two rows are different:
 - `tenant_disk()` checks the "Tenant S3 credentials" row each time it builds a disk.
 - The "Server AWS credentials" row is your IAM requirement. This crate cannot check it.
 
 | Setting | Required value | Why |
 |---|---|---|
-| `CACHE_STORE` | `database`, or the `tenant` store. A failover store may list only these | `memory` (the framework default) and `redis` are shared |
-| `DB_CACHE_CONNECTION` | unset | A fixed connection puts every tenant's cache in one database, and its locks too, because an unset lock connection uses this one |
-| `DB_CACHE_LOCK_CONNECTION` | unset | A fixed lock connection puts every tenant's locks in one table, where tenants block each other's same-named locks |
+| `CACHE_STORE` | `tenant` with `TENANCY_PRO_CACHE_BACKEND`, or `database`. A failover store may not list `tenant`: boot refuses it | `memory` (the framework default) and `redis` are shared |
+| `DB_CACHE_CONNECTION` | unset. With the `tenant` store: unset or a central connection | A fixed connection puts every tenant's cache in one database, and its locks too, because an unset lock connection uses this one |
+| `DB_CACHE_LOCK_CONNECTION` | unset. With the `tenant` store: unset or a central connection | A fixed lock connection puts every tenant's locks in one table, where tenants block each other's same-named locks |
 | `SESSION_DRIVER` | `database`, with `SESSION_CONNECTION` unset. Strict mode refuses `cookie`, which is the framework default, so set this explicitly | `file`, `redis` and `memory` are shared. A `cookie` session cannot be revoked, and the boot check cannot confirm that the session guard is in the `web` group. Without strict mode, `cookie` is a warning, and you must keep the session guard in the `web` group (ADR §5) |
 | `SESSION_DOMAIN` | unset | Keeps the session cookie on one host |
 | `DB_QUEUE_CONNECTION` | the central connection name | Unset, jobs pushed from a tenant request land in the tenant database, where no worker looks |
@@ -82,6 +82,7 @@ Migrations:
 - Central migrations include `laravel::queue::tables!()` and `laravel::cache::tables!()`.
 
 Cache pruning (ADR Consequences, G18):
+- With `CACHE_STORE=tenant` and the `database` backend all entries are in the central database, and `cache:prune` cleans them for every tenant. The rest of this list is about `CACHE_STORE=database`.
 - `cache:prune` from the console cleans only the central database. Tenant cache tables are pruned by a planned `tenancy:cache-prune` job (not in `src/` yet), which runs hourly through the scheduler and dispatches one prune per active tenant. The mechanics and the lock behaviour are in ADR §Consequences, G18.
 - Run the framework scheduler and a queue worker so that job runs.
 - Until that job exists, no supported step removes tenant cache rows on a schedule. The automatic prune clears one database per interval per process, so most tenants' expired rows stay until their key is used again.
@@ -119,7 +120,7 @@ Cache pruning (ADR Consequences, G18):
    - If the work must run in the command, run it inside `within_tenant`, one tenant at a time. `within_tenant` loads the tenant again, refuses one that is not active, and refuses to switch from one tenant to another. It never changes the caller's marker or connection, so an error, a panic or a cancelled call leaves nothing behind.
    - Each `within_tenant` call has a context of its own, so a task started in it with `tenancy::spawn` never sees the next tenant's marker.
    - Never set the tenant marker (`tenancy_pro.tenant_id`) yourself.
-9. **Rate limits.** The framework counts in the default cache store with keys that do not name the tenant. `Throttle` counts by user type and id or by client network; `Auth::attempt(..).throttle(..)` counts by login and network, and clears that count after a successful sign-in. With the `database` store and no fixed connection the counters are in the tenant's own tables. With `memory` (the framework default) or `redis`, tenants share them: one tenant's traffic can use up another's limit, and a sign-in on tenant A resets the count for the same login on tenant B. The two helpers below are separate per tenant on every store:
+9. **Rate limits.** With `CACHE_STORE=tenant` the framework's `Throttle` and sign-in throttling count per tenant, and this rule is met; central routes that use them need the `CentralCache` middleware. With any other store: the framework counts in the default cache store with keys that do not name the tenant. `Throttle` counts by user type and id or by client network; `Auth::attempt(..).throttle(..)` counts by login and network, and clears that count after a successful sign-in. With the `database` store and no fixed connection the counters are in the tenant's own tables. With `memory` (the framework default) or `redis`, tenants share them: one tenant's traffic can use up another's limit, and a sign-in on tenant A resets the count for the same login on tenant B. The two helpers below are separate per tenant on every store:
    - On tenant routes, use `TenantThrottle::new("messages", Throttle::per_minute(60))` instead of `Throttle`. It counts in the bucket `tenant:<id>:messages` and must run after the tenancy middleware. The `X-RateLimit-*` and `Retry-After` headers are unchanged. Inside one tenant, equal throttles with the same bucket name share a count.
    - For sign-in, leave out `.throttle(..)` and count with `tenant_login_key`. Over the limit the answer is a 429, not the framework's validation error:
 
@@ -158,6 +159,8 @@ The query strategy is off unless the application builds it (`resolver::build` wi
 - **Tenant credentials are stored readable in the central database** (ADR §7). `Secret` keeps tenant database passwords and (planned) S3 keys out of `Debug`, `Display` and serialized output. Code that logs the value from `expose()` leaks it. `Secret` does not encrypt the values. Anyone who can read the central database, or a backup of it, can read every tenant's credentials. Limit read access to the central database and its backups to the application and to operators who already have access to every tenant. Encryption at rest is out of scope for this crate.
 - **Anyone who can write the central queue tables can run a job as any tenant** (ADR §3). Job rows in `jobs` and `failed_jobs` are plain, unsigned JSON. `TenantJob` trusts the tenant marker they carry, and `queue:retry` pushes a `failed_jobs` row again unchanged. Give write access to `jobs`, `failed_jobs`, `job_batches` and `job_batch_jobs` only to the application and its workers.
 
+- **An id that is used again.** A new tenant with the id of a dropped one starts without its cache entries, locks, maintenance and sign-in links. Its waiting and failed jobs, files kept by the drop, and the `memory` cache of other running processes are not removed. See "An id can be used again after a drop" in the [guide](GUIDE.md#create-show-and-drop-a-tenant).
+
 ## Known limits in laravel-rust 0.5.0
 - No global job middleware: a tenant job that forgets `TenantJob` sends raw queries to the central database. The tenant adapters refuse to run in it. A test helper (planned) checks for the middleware.
 - One Reverb application for all tenants, by choice of this crate (the server can hold several, `ReverbConfig::apps`); isolation rests on channel names and authorization.
@@ -165,7 +168,7 @@ The query strategy is off unless the application builds it (`resolver::build` wi
 - S3: one bucket and one set of credentials per tenant, by choice of this crate. The framework can also put a prefix in a shared bucket (`S3Disk::prefix`), but credentials for that bucket reach every tenant's prefix, so `StorageSettings` does not offer it.
 - Mailers are fixed at startup; per-tenant sending lives in the custom transport.
 - A Redis-backed `tenant` cache store needs its own client or must wrap `cache::store("redis")`.
-- `Repository::flush` is public in 0.5.0 (`laravel-rust-cache-0.5.0/src/cache/repository.rs:626`) and empties every prefix of a shared store. The flush refusal in the isolation table applies only once the `tenant` store exists; until then, never call `flush` on a shared store.
+- `Repository::flush` is public in 0.5.0 (`laravel-rust-cache-0.5.0/src/cache/repository.rs:626`) and empties every prefix of a shared store. On the `tenant` store it clears the current tenant only. Never call it on a framework store that tenants share, such as `cache::store("redis")`.
 - The rule that central code must not use cache keys starting with `tenant:` is not enforced; it is a convention. `TenantCache` cannot stop central code from writing or reading such a key directly.
 - Losing or evicting a tenant's generation key (`tenant:<id>:gen`) drops that tenant's whole cache: every entry becomes unreachable and the next call starts a new namespace. That is a miss, never a leak, because a new generation is a never-used token.
 - A repaired malformed generation is written with `put`, not compare-and-swap. Two concurrent repairers can each write a token; the effect is a miss only, never cross-tenant.

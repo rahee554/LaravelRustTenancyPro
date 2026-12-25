@@ -9,7 +9,7 @@
 
 mod access;
 mod actions;
-mod audit_log;
+pub(crate) mod audit_log;
 mod audited;
 mod auth;
 mod checker;

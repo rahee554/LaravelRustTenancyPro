@@ -27,6 +27,7 @@ use crate::ops::admin::TenantAdmin;
 use crate::ops::backup::TenantConnections;
 use crate::ops::delete::{DeletionSchedule, SqlDeletionSchedule};
 use crate::queue::{TenantJobRuntime, TenantLoader};
+use crate::request_path::CentralName;
 use crate::resolver::{self, ResolverKind};
 use crate::sqlite::SqliteDirectory;
 use crate::tenant_folder::TenantFolders;
@@ -127,6 +128,7 @@ pub(super) fn register(app: &mut Registrar, state: &Arc<DemoState>) {
         .instance_as::<dyn TenantAdmin>(registry.clone())
         .instance_as::<dyn TenantConnections>(registry)
         .instance_as::<dyn DeletionSchedule>(Arc::new(SqlDeletionSchedule::new(CONNECTION)))
+        .instance(CentralName(CONNECTION.to_owned()))
         .instance(state.registry.clone())
         .instance(jobs)
         .instance_as(state.clone());

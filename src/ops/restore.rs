@@ -22,12 +22,16 @@
 //! the `DROP TABLE` statements in a dump run only for a dump that is complete and named for this
 //! tenant. A refused dump never starts a client, so it cannot drop one table and stop.
 //!
+//! Right before the load the database is emptied (`clear`), so that it ends with what the dump holds
+//! and nothing made since. From that call until the whole dump is in, the database says that a restore
+//! of this tenant is not finished ([`crate::identity`]), however it is cut off.
+//!
 //! The live-tenant guard (`guard`) runs around the scan: `--confirm=<id>` first, before any file
 //! or database access; then the tenant record (unknown, central database, a record that names
 //! another database, active without `--live`); then the scan; then the pre-restore backup; then
 //! the record again, so a tenant that became active meanwhile is refused. Order in
 //! [`restore_tenant`]: confirm, directory and connection, target, path and scan, backup, target
-//! again, file unchanged, client.
+//! again, file unchanged, empty the database, client.
 //!
 //! The scan and the `mysql` client use the same open file handle: the file is opened once,
 //! scanned, rewound and handed to the client. What stays open is a write to the file by another
@@ -52,9 +56,11 @@ use super::backup::{
     BackupError, BackupSettings, ProcessRunner, TenantConnections, ToolCommand, ToolIo, check_dir,
     connection_args, path_in_dir, tenant_database,
 };
+use super::tenant_backup::BeforeLoad;
 use crate::tenant::TenantDatabase;
 
 mod body;
+mod clear;
 pub(crate) mod guard;
 mod head;
 mod lanes;
@@ -230,6 +236,26 @@ pub async fn restore_tenant(
     settings: &BackupSettings,
     request: &RestoreRequest<'_>,
 ) -> Result<RestoreReport, BackupError> {
+    restore_tenant_with(
+        (backend, connections),
+        admin,
+        runner,
+        settings,
+        request,
+        None,
+    )
+    .await
+}
+
+/// [`restore_tenant`], with a last step before the client may start.
+pub(super) async fn restore_tenant_with(
+    (backend, connections): (&dyn TenancyBackend, &dyn TenantConnections),
+    admin: &dyn TenantAdmin,
+    runner: &dyn ProcessRunner,
+    settings: &BackupSettings,
+    request: &RestoreRequest<'_>,
+    before_load: Option<&dyn BeforeLoad>,
+) -> Result<RestoreReport, BackupError> {
     // Confirmation and flags before any file or database access.
     guard::check_request(request)?;
     check_dir(&settings.dir)?;
@@ -256,7 +282,10 @@ pub async fn restore_tenant(
     // The dump is accepted; only now is the safety copy worth taking.
     let pre_restore_backup = match request.backup {
         Some(backup) => {
-            Some(guard::take_backup(backend, connections, runner, settings, &tenant, backup).await?)
+            let saved =
+                guard::take_backup(backend, connections, runner, settings, &tenant, backup).await?;
+            clear::check_way_back(&saved, &db, backup.routines)?;
+            Some(saved)
         }
         None => None,
     };
@@ -270,18 +299,32 @@ pub async fn restore_tenant(
     }
     dump.rewind().map_err(io_error)?;
     let command = restore_command(settings, &db)?;
+    let clear = clear::clear_command(settings, &db, &tenant)?;
+    let end = clear::end_command(settings, &db)?;
+    if let Some(hook) = before_load
+        && let Err(cause) = hook.before_load().await
+    {
+        return Err(BackupError::NotRestored {
+            cause: Box::new(cause),
+            pre_restore_backup,
+        });
+    }
     let io = ToolIo {
         stdin: Some(dump),
         stdout: None,
     };
-    let failure = match runner.run(&command, io).await {
-        Ok(out) if out.success => None,
-        Ok(out) => Some(BackupError::ToolFailed {
-            program: command.program,
-            status: out.status,
-            stderr: out.stderr,
-        }),
-        Err(err) => Some(err),
+    let empty = || ToolIo {
+        stdin: None,
+        stdout: None,
+    };
+    let failure = match run(runner, clear, empty()).await {
+        None => match run(runner, command, io).await {
+            None => run(runner, end, empty()).await,
+            failed => failed,
+        },
+        // Nothing has run at all.
+        Some(missing @ BackupError::ToolMissing(_)) => return Err(missing),
+        failed => failed,
     };
     // A dump is not loaded in one transaction, so once the client may have started, the error says
     // that the database can be partly restored and where its earlier data is.
@@ -290,7 +333,6 @@ pub async fn restore_tenant(
         Some(BackupError::Cancelled) => {
             return Err(BackupError::RestoreCancelled { pre_restore_backup });
         }
-        Some(missing @ BackupError::ToolMissing(_)) => return Err(missing),
         Some(cause) => {
             return Err(BackupError::RestoreFailed {
                 cause: Box::new(cause),
@@ -307,6 +349,19 @@ pub async fn restore_tenant(
         pre_restore_backup,
         live: request.live,
     })
+}
+
+/// Runs one client call: why it failed, if it did.
+async fn run(runner: &dyn ProcessRunner, command: ToolCommand, io: ToolIo) -> Option<BackupError> {
+    match runner.run(&command, io).await {
+        Ok(out) if out.success => None,
+        Ok(out) => Some(BackupError::ToolFailed {
+            program: command.program,
+            status: out.status,
+            stderr: out.stderr,
+        }),
+        Err(err) => Some(err),
+    }
 }
 
 #[cfg(test)]

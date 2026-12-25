@@ -123,6 +123,10 @@ pub enum Refusal {
     Core,
     /// The module is for every tenant.
     ForEveryTenant(String),
+    /// The application has no such type of tenant.
+    UnknownType(String),
+    /// The change would no longer do what the plan showed.
+    PlanChanged,
 }
 
 impl fmt::Display for Refusal {
@@ -133,6 +137,13 @@ impl fmt::Display for Refusal {
             Self::ForEveryTenant(module) => {
                 write!(f, "`{module}` is for every tenant and cannot be turned off")
             }
+            Self::UnknownType(key) => {
+                write!(f, "there is no tenant type `{}`", key.escape_debug())
+            }
+            Self::PlanChanged => f.write_str(
+                "the tenant's modules or the rules changed since the plan was shown; look at the \
+                 new plan",
+            ),
         }
     }
 }
@@ -267,15 +278,8 @@ mod tests {
 
     #[test]
     fn hostile_keys_change_nothing() {
-        for key in [
-            "",
-            "../core",
-            "Sales",
-            "a b",
-            "sales;--",
-            "core\0",
-            &"x".repeat(200),
-        ] {
+        let big = "x".repeat(200);
+        for key in ["", "../core", "Sales", "a b", "sales;--", "core\0", &big] {
             for change in [Change::On(key.to_owned()), Change::Off(key.to_owned())] {
                 let result = decide(&catalog(), &[], &Rules::default(), &change);
                 assert!(result.is_err(), "{key:?}");

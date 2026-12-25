@@ -1,12 +1,18 @@
 //! The module rules: rows `module:<key>` of the console's table of owner defaults, on the
 //! application's default connection, where the console's tables are. One more row holds their
 //! revision, so that of two writers who read the same rules only one saves.
+//!
+//! The rules written in the code (the module file) are the ground: a row stands only for a module
+//! whose rule was changed here, so choosing the code's rule again removes it.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::db::{self, Connection, Values, col};
 
 use super::sql::failed;
 use crate::backend::BackendResult;
 use crate::module_rules::{Rules, Start};
+use crate::modules::ModuleCatalog;
 
 const DEFAULTS: &str = "tenancy_admin_defaults";
 const PREFIX: &str = "module:";
@@ -26,16 +32,23 @@ async fn rows(conn: &Connection) -> laravel::Result<Vec<(String, String)>> {
         .await
 }
 
-/// No rules while the table is not there (an application without the console).
-pub(crate) async fn read() -> BackendResult<Rules> {
+/// The rules of the code with the changed ones over them. Only the code's while the table is not
+/// there (an application without the console).
+pub(crate) async fn read(catalog: &ModuleCatalog) -> BackendResult<Rules> {
+    let own = catalog.own_rules().cloned().unwrap_or_default();
     let read = async {
         let Some(conn) = table().await? else {
-            return Ok(Rules::default());
+            return Ok(own);
         };
-        let rules = rows(&conn).await?.into_iter().filter_map(|(name, word)| {
-            let module = name.strip_prefix(PREFIX)?.to_owned();
-            Start::parse(&word).map(|rule| (module, rule))
-        });
+        let mut rules: BTreeMap<String, Start> = own
+            .iter()
+            .map(|(module, rule)| (module.to_owned(), rule))
+            .collect();
+        for (name, word) in rows(&conn).await? {
+            if let (Some(module), Some(rule)) = (name.strip_prefix(PREFIX), Start::parse(&word)) {
+                rules.insert(module.to_owned(), rule);
+            }
+        }
         Ok::<_, laravel::Error>(Rules::new(rules))
     };
     read.await
@@ -63,10 +76,28 @@ pub(crate) async fn revision() -> BackendResult<u64> {
 
 /// Replaces every module rule; other defaults stay. `false`, and nothing written, when the
 /// rules are no longer at revision `expected`.
-pub(crate) async fn save(rules: &Rules, by: &str, expected: u64) -> BackendResult<bool> {
+pub(crate) async fn save(
+    catalog: &ModuleCatalog,
+    rules: &Rules,
+    by: &str,
+    expected: u64,
+) -> BackendResult<bool> {
+    let own = catalog.own_rules().cloned().unwrap_or_default();
+    let named: BTreeSet<&str> = catalog
+        .keys()
+        .chain(rules.iter().map(|(module, _)| module))
+        .collect();
+    let changed: Vec<(&str, Start)> = named
+        .into_iter()
+        .map(|module| (module, rules.start(module)))
+        .filter(|(module, rule)| *rule != own.start(module))
+        .collect();
     let saved = async {
         let conn = table().await?.ok_or_else(|| {
-            laravel::Error::msg("the table of the console's defaults is missing: run migrate")
+            laravel::Error::msg(
+                "the table of the console's defaults is missing: add TenancyAdminProvider \
+                 (feature `admin-console`) and run migrate",
+            )
         })?;
         let now = laravel::now().timestamp().as_second();
         let row = |name: String, value: String| {
@@ -104,7 +135,7 @@ pub(crate) async fn save(rules: &Rules, by: &str, expected: u64) -> BackendResul
                     .delete()
                     .await?;
             }
-            for (module, rule) in rules.iter() {
+            for (module, rule) in &changed {
                 let name = format!("{PREFIX}{module}");
                 conn.table(DEFAULTS)
                     .insert(row(name, rule.as_str().to_owned()))

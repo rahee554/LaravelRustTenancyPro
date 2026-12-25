@@ -45,6 +45,7 @@ Generated from the source tree. Line counts are measured (`wc -l`, 2026-12-20), 
 | src/ops/ | 20 | 3175 | Migrate, admin (`TenantAdmin`), backup (`mysqldump`), restore (dump scanner) |
 | src/commands/ | 2 | 335 | `backup.rs` (`tenant:backup`, `tenant:restore`), `tenant_admin.rs` (`tenant:create`, `list`, `show`, `drop`, `migrate-status`) |
 | src/cache/ | 7 | 980 | Framework `Repository` adapter, generations, fakes, tests (Redis test is `#[ignore]`) |
+| src/cache/isolated/ | 19 | 2957 | The cache stores `tenant` and `central`: keys, locks, generations, own database and Redis stores, boot checks, tests |
 | src/queue/ | 6 | 824 | `TenantStamp`, `JobPolicy`, `TenantJob` middleware, dispatch, worker runtime |
 | src/session/ | 6 | 806 | Boot checks, session guard, tests |
 | src/site/ | 4 | 527 | Profile file source, renderer, assets, routes |

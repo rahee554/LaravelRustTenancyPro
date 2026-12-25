@@ -67,6 +67,7 @@ impl EngineMeter {
             status: TenantStatus::Active,
             database: db.clone(),
         };
+        engine.ready(id, &db.name).await;
         let config = || {
             engine
                 .connection_config(&self.settings, &tenant, 1)

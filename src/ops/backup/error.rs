@@ -140,6 +140,24 @@ pub enum BackupError {
         /// The backup taken before the load; `None` with `--no-backup`.
         pre_restore_backup: Option<PathBuf>,
     },
+    /// No restore of this tenant was cut off, so nothing is waiting to be put back.
+    NothingToPutBack(String),
+    /// A backup of the database and the files ended after its first half.
+    OnlyDatabase {
+        /// What the second half failed with.
+        cause: Box<BackupError>,
+        /// The database backup. It is complete and stays.
+        file: PathBuf,
+    },
+    /// A restore that has files in it failed.
+    WithFiles {
+        /// The failure that ended it. For a restore of both this is what the restore of the
+        /// database says, also about the state the database is in.
+        cause: Box<BackupError>,
+        /// `None`: the tenant's earlier files are in place. Else why they could not be put back;
+        /// they are whole, beside the new ones (`ScopedBackups::put_back`).
+        undo: Option<String>,
+    },
     /// A PostgreSQL restore failed or was cut off, and the earlier data could not be put back. It is
     /// whole, in another schema of the tenant's database (`TenantBackups::put_back`).
     KeptAside {
@@ -181,6 +199,7 @@ impl BackupError {
             | Self::EarlierDataGone {
                 pre_restore_backup, ..
             } => pre_restore_backup.as_deref(),
+            Self::WithFiles { cause, .. } => cause.pre_restore_backup(),
             _ => None,
         }
     }

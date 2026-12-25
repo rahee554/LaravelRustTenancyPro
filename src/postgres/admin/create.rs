@@ -2,6 +2,7 @@
 //! DATABASE` cannot run in a transaction, so the database records who made it (see `mark`): a
 //! resumed create adopts, and a rollback drops, only a database that does.
 
+use laravel::config::database::ConnectionConfig;
 use laravel::db::Migrations;
 
 use super::mark::{self, Claim, DatabaseState};
@@ -9,6 +10,7 @@ use super::rows::{self, Stored};
 use super::server::{self, Lock};
 use super::{PostgresAdminSettings, PostgresTenantAdmin, isolate, route};
 use crate::backend::{BackendError, BackendResult};
+use crate::identity;
 use crate::module_backend::run_locked;
 use crate::module_store::sql;
 use crate::modules::TenantModules;
@@ -270,8 +272,23 @@ async fn run_migrations(
     set: &Migrations,
 ) -> BackendResult<()> {
     finish_database(settings, tenant, database.as_str()).await?;
+    let config = server::config_for(settings, database.as_str())?;
+    write_identity(config.clone(), tenant).await?;
     // The same lock as `tenant:migrate`, so the two never apply one migration twice.
-    run_locked(server::config_for(settings, database.as_str())?, set).await
+    run_locked(config, set).await
+}
+
+/// The mark that requests and commands check ([`crate::identity`]), before the first migration and
+/// with the setting on or off. The comment `mark` writes proves the create, and a tenant's login
+/// would need a query of its own for it.
+async fn write_identity(config: ConnectionConfig, tenant: &str) -> BackendResult<()> {
+    let id = TenantId::new(tenant).map_err(|_| refused("the stored tenant id is invalid"))?;
+    let connection = laravel::db::manager()
+        .connect(config.max_connections(1))
+        .map_err(|_| refused("opening the tenant database failed"))?;
+    let written = identity::write_mark(&connection, &id).await;
+    connection.close().await;
+    written.map_err(|error| BackendError::new(format!("refusing: {error}")))
 }
 
 #[cfg(test)]

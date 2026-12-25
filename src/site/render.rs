@@ -21,7 +21,7 @@ pub(crate) fn homepage_response(scope: &TenantScope, profile: &SiteProfile) -> S
 }
 
 /// Escapes text for HTML element content and quoted attribute values.
-fn esc(text: &str) -> String {
+pub(crate) fn esc(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {

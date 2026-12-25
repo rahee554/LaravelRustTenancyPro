@@ -64,6 +64,7 @@ pub(crate) struct Viewer<'a> {
 /// The header of every signed-in page, the test page included: the brand, the sections, and who is
 /// signed in. On a narrow screen the browser itself opens the rest from the button (`popover`),
 /// without a script. `section` as in [`nav::sections`].
+#[cfg(feature = "central-console")]
 pub(crate) fn bar(viewer: &Viewer<'_>, section: &str) -> Html {
     header(viewer, section, Html::default())
 }
@@ -168,6 +169,7 @@ pub(crate) fn back(pattern: &str, param: Option<&str>) -> String {
         Some(id) if pattern.starts_with("/tenants/{id}") => {
             format!("{PREFIX}/tenants/{}", params::encode(id))
         }
+        None if pattern == "/backups" => format!("{PREFIX}/backups"),
         _ if pattern.starts_with("/jobs/") => format!("{PREFIX}/jobs"),
         _ => format!("{PREFIX}/tenants"),
     }

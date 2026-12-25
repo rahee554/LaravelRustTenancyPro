@@ -57,12 +57,16 @@ pub(super) async fn page(frame: &Frame<'_>, conn: &Connection) -> laravel::Resul
             fields: Html::default(),
             button: "Delete these tenants",
         };
+        let mut says = vec![
+            "Each tenant's database, domains and record are deleted. This cannot be undone.",
+            "A backup of the database and the files is written before each one. A tenant whose \
+             backup fails is not deleted.",
+            "Backup files stay on this server. The tenant's other files on it are removed when the \
+             backup holds them. Files on S3 are in no backup and are not removed.",
+        ];
+        says.extend(confirm::left_out());
         content = content
-            .part(confirm::list([
-                "Each tenant's database, domains and record are deleted. This cannot be undone.",
-                "A backup is written before each one. A tenant whose backup fails is not deleted.",
-                "Backup files stay on this server.",
-            ]))
+            .part(confirm::list(says))
             .part(confirm::danger(frame, action)?);
     }
     let content = content.part(confirm::link("/deletions", "All scheduled deletions"));

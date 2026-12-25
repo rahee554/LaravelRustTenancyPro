@@ -6,6 +6,7 @@ pub(crate) mod ledger;
 pub(crate) mod rules;
 mod serving;
 pub(crate) mod sql;
+pub(crate) mod types;
 
 use std::sync::Arc;
 
@@ -13,7 +14,9 @@ use laravel::container::Registrar;
 
 use crate::backend::BackendResult;
 use crate::commands::TenantModuleStore;
+use crate::domain::CentralDomains;
 use crate::laravel::ModuleMigrations;
+use crate::module_file::{AppModules, ModuleFileError};
 use crate::module_rules::{Change, Diff, Refusal, decide};
 use crate::modules::ModuleCatalog;
 use crate::seeding::{ModuleSeeders, SeedLedger};
@@ -21,6 +24,9 @@ use crate::tenant::TenantId;
 
 pub use ledger::SqlSeedLedger;
 pub use sql::SqlTenantModuleStore;
+
+mod ask;
+pub use ask::{current_modules, modules_of};
 
 /// The application's modules, registered in one call from `Application::with_services`.
 ///
@@ -30,11 +36,13 @@ pub use sql::SqlTenantModuleStore;
 ///
 /// The application's `TenancyBackend` must build each tenant's migration set from that tenant's
 /// stored modules ([`ModuleMigrations::for_tenant`]).
+#[derive(Clone)]
 pub struct TenancyModules {
     catalog: ModuleCatalog,
     migrations: ModuleMigrations,
     seeders: ModuleSeeders,
     connection: Option<String>,
+    central_domains: CentralDomains,
     serving: bool,
     allow_replacement: bool,
 }
@@ -51,9 +59,21 @@ impl TenancyModules {
             migrations,
             seeders,
             connection: None,
+            central_domains: CentralDomains::default(),
             serving: false,
             allow_replacement: false,
         }
+    }
+
+    /// The modules of a module file (`docs/MODULES.md`): `migrations` is every tenant migration of
+    /// the application, `seeders` are registered under the names the file uses. The error says
+    /// which entry is wrong; let it stop the start.
+    pub fn from_json(
+        json: &str,
+        migrations: laravel::db::Migrations,
+        seeders: ModuleSeeders,
+    ) -> Result<Self, ModuleFileError> {
+        AppModules::from_json(json, migrations, seeders).map(Self::from)
     }
 
     /// The central connection, when it is not the application's default one.
@@ -68,12 +88,21 @@ impl TenancyModules {
         if self.serving {
             serving::register(&self, app);
         }
+        if let Some(central) = &self.connection {
+            app.instance(crate::request_path::CentralName(central.clone()));
+        }
         let store = SqlTenantModuleStore::new(self.catalog, self.connection.clone());
         app.instance_as::<dyn TenantModuleStore>(Arc::new(store));
         let ledger = SqlSeedLedger::new(self.connection);
         app.instance_as::<dyn SeedLedger>(Arc::new(ledger));
         app.instance(self.migrations);
         app.instance(self.seeders);
+    }
+}
+
+impl From<AppModules> for TenancyModules {
+    fn from(modules: AppModules) -> Self {
+        Self::new(modules.catalog, modules.migrations, modules.seeders)
     }
 }
 

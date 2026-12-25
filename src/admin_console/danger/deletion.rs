@@ -8,6 +8,7 @@ use crate::admin_console::registry::TenantRow;
 use crate::ops::admin::TenantAdmin;
 use crate::ops::delete::{DeletionSchedule, ScheduledDeletion, SqlDeletionSchedule};
 use crate::optional::optional;
+use crate::tenant::TenantId;
 
 /// What `tenant:purge-due` reads too.
 pub(crate) async fn schedule() -> laravel::Result<Arc<dyn DeletionSchedule>> {
@@ -39,6 +40,15 @@ pub(crate) struct Plan {
     pub(crate) seen: String,
 }
 
+/// Whether its create did not finish. An application's own admin may not know; the drop itself
+/// checks again.
+async fn is_unfinished(admin: &dyn TenantAdmin, id: &str) -> bool {
+    match TenantId::new(id) {
+        Ok(id) => matches!(admin.provisioning(&id).await, Ok(true)),
+        Err(_) => false,
+    }
+}
+
 pub(crate) async fn plan(admin: &dyn TenantAdmin, tenant: TenantRow) -> laravel::Result<Plan> {
     let scheduled = scheduled()
         .await?
@@ -50,6 +60,8 @@ pub(crate) async fn plan(admin: &dyn TenantAdmin, tenant: TenantRow) -> laravel:
         Some("This tenant is active. Suspend it first.")
     } else if database.eq_ignore_ascii_case(admin.central_database()) {
         Some("This tenant's data is in the central database, which is never deleted.")
+    } else if is_unfinished(admin, &tenant.id).await {
+        Some("Creating this tenant did not finish. Its own page says how to give it up.")
     } else {
         None
     };

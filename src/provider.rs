@@ -16,7 +16,10 @@ use laravel::foundation::ServiceProvider;
 use laravel::http::{IntoMiddleware, Middleware, MiddlewareGroup, Next, Request, Response};
 
 use crate::config::TenancyConfig;
-use crate::middleware::{TenantConnection, TenantEngines, not_found};
+use crate::middleware::{
+    MaintenanceFront, MaintenanceGuard, ResolverParts, TenantConnection, TenantEngines, not_found,
+};
+use crate::request_path::{self, Front};
 
 /// Registers tenancy configuration, commands and middleware, and checks the configuration when the
 /// application boots.
@@ -33,6 +36,8 @@ use crate::middleware::{TenantConnection, TenantEngines, not_found};
 pub struct TenancyServiceProvider {
     /// The resolver step and the connection step; `None` refuses both groups.
     http: Option<(MiddlewareGroup, MiddlewareGroup)>,
+    /// The resolver step's caches and lookups, when it is an `InitializeTenancy`.
+    resolver: Option<ResolverParts>,
     /// The HTTP layer's engines, registered in the container so `tenant:seed` opens the same ones.
     engines: Option<TenantEngines>,
     /// `with_homepage`'s middleware.
@@ -64,7 +69,17 @@ impl TenancyServiceProvider {
     /// opens tenant databases on the same ones; and, when there is only one, that
     /// [`TenantEngine`](crate::TenantEngine). Without `with_http`, register either
     /// yourself (`app.instance(..)`) to use `tenant:seed`; it fails closed without one.
-    pub fn with_http(mut self, resolver: impl IntoMiddleware, tenancy: TenantConnection) -> Self {
+    ///
+    /// Maintenance is wired by the provider: every address of a tenant in maintenance leads to its
+    /// `/maintenance` page. With a `resolver` of your own instead of an
+    /// [`InitializeTenancy`](crate::middleware::InitializeTenancy), that holds for tenants found
+    /// by their domain; another tenant's routes answer 503 in place.
+    pub fn with_http(
+        mut self,
+        resolver: impl IntoMiddleware + 'static,
+        tenancy: TenantConnection,
+    ) -> Self {
+        self.resolver = ResolverParts::of(&resolver);
         self.engines = Some(tenancy.engines().clone());
         #[cfg(feature = "central-console")]
         {
@@ -114,12 +129,14 @@ impl TenancyServiceProvider {
                 MiddlewareGroup::new()
                     .with(trace_start)
                     .with(resolver)
+                    .with(MaintenanceGuard)
                     .with(trace_resolved)
                     .with(connection)
                     .with(trace_scoped),
             );
         }
-        Some(MiddlewareGroup::new().with(resolver).with(connection))
+        let group = MiddlewareGroup::new().with(resolver);
+        Some(group.with(MaintenanceGuard).with(connection))
     }
 }
 
@@ -127,6 +144,7 @@ impl ServiceProvider for TenancyServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
         config.discover(env!("CARGO_CRATE_NAME"), env);
         crate::workflows::configure(config);
+        crate::cache::configure(config, env);
         // Only a provider the application added gets here: the console's demo calls the other two
         // hooks of its own.
         #[cfg(feature = "central-console")]
@@ -141,6 +159,7 @@ impl ServiceProvider for TenancyServiceProvider {
         crate::errorlog::register(app);
         crate::commands::register(app);
         crate::workflows::register(app);
+        crate::cache::register(app);
         if let Some(engines) = &self.engines {
             // Code that asks for one `TenantEngine` would use it for every tenant, so with several
             // it finds none and has to ask for `TenantEngines`.
@@ -165,6 +184,25 @@ impl ServiceProvider for TenancyServiceProvider {
             .config()
             .get::<TenancyConfig>()
             .is_none_or(|config| config.enabled);
+        let state = match &self.http {
+            _ if !enabled => Front::Off,
+            Some(_) => Front::Tenancy,
+            None => Front::NoHttp,
+        };
+        request_path::register(app, state, self.resolver.as_ref());
+        // Before the homepage, and before every route.
+        if enabled && (self.http.is_some() || self.homepage.is_some()) {
+            let places = self
+                .homepage
+                .as_ref()
+                .map(crate::site::HomepageFront::places);
+            let (central, storage) = places.unzip();
+            app.middleware().append(MaintenanceFront::new(
+                self.resolver.clone(),
+                central.unwrap_or_default(),
+                storage,
+            ));
+        }
         if enabled && let Some(homepage) = &self.homepage {
             app.middleware().append(homepage.clone());
             app.instance(crate::site::HomepageMounted);
@@ -201,10 +239,12 @@ impl ServiceProvider for TenancyServiceProvider {
             |warning| laravel::report(laravel::Error::msg(warning)),
         ));
         problems.extend(crate::workflows::boot_problem(&app_config));
+        problems.extend(crate::cache::boot_problems(&app_config));
         problems.extend(crate::module_backend::stack_problem().await);
         if !problems.is_empty() {
             return Err(laravel::Error::msg(problems.join("; ")));
         }
+        crate::cache::build_default(&app_config).await?;
         // Security review M1: outside a tenant scope the default connection is an unregistered
         // sentinel, so a query that forgot its scope fails instead of reaching the central pool.
         // Only `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true` keeps the central default, and strict
@@ -213,6 +253,15 @@ impl ServiceProvider for TenancyServiceProvider {
         if crate::database::fails_closed(config) {
             crate::database::fail_closed::install(&laravel::db::manager())
                 .map_err(laravel::Error::msg)?;
+        }
+        // A server that died while a restore exchanged a tenant's files left them under another name.
+        if let Ok(folders) = laravel::resolve::<crate::TenantFolders>().await {
+            for tenant in crate::ops::tenant_backup::scoped::heal_all(&folders) {
+                laravel::report(laravel::Error::msg(format!(
+                    "a restore of the files of tenant {tenant} was cut off, and its earlier files \
+                     could not be put back: rename `files.replaced` in its folder to `files`"
+                )));
+            }
         }
         Ok(())
     }
@@ -231,50 +280,4 @@ impl Middleware for NoHttpTenancy {
 }
 
 #[cfg(test)]
-mod tests {
-    use laravel::Application;
-    use laravel::testing::MakesHttpRequests;
-
-    use super::*;
-
-    /// A resolver step that ignores the setting: it answers every request that reaches it.
-    #[derive(Clone, Copy, Debug)]
-    struct Answers;
-
-    impl Middleware for Answers {
-        async fn handle(&self, _request: Request, _next: Next) -> laravel::Result<Response> {
-            Ok(Response::new("resolver"))
-        }
-    }
-
-    fn app(enabled: &str) -> Application {
-        let tenancy =
-            TenantConnection::from_config(&TenancyConfig::default()).expect("valid limits");
-        Application::configure()
-            .for_testing(env!("CARGO_MANIFEST_DIR"))
-            .with_env("SESSION_DRIVER", "database")
-            .with_env("TENANCY_PRO_ENABLED", enabled)
-            .with_providers(move |providers| {
-                providers.add(TenancyServiceProvider::new().with_http(Answers, tenancy));
-            })
-            .with_routing(|routing, _| {
-                routing.web(|route| {
-                    route.get("/ping", || async { "route" });
-                });
-                routing.api(|route| {
-                    route.get("/ping", || async { "route" });
-                });
-            })
-            .create()
-    }
-
-    #[laravel::test]
-    async fn disabled_tenancy_refuses_before_the_resolver_step() {
-        for path in ["/ping", "/api/ping"] {
-            let on = app("true").get(path).await;
-            on.assert_status(200);
-            on.assert_see("resolver");
-            app("false").get(path).await.assert_status(404);
-        }
-    }
-}
+mod tests;

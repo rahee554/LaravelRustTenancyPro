@@ -2,8 +2,8 @@
 //!
 //! They need a registered [`DeletionSchedule`] next to the [`TenantAdmin`] (`mysql::MysqlTenancy`
 //! registers both). Scheduling drops nothing. `tenant:purge-due` is a dry run unless `--execute` is
-//! given, and an execute run takes a backup first, on any engine, unless `--no-backup` is given. A
-//! tenant whose backup fails, or could not be restored by `tenant:restore`, is not dropped, and the
+//! given, and an execute run takes a backup of the database and the files first, on any engine,
+//! unless `--no-backup` is given. A tenant whose backup fails, or could not be restored by `tenant:restore`, is not dropped, and the
 //! drop leaves the backups in place. A backup holds
 //! routines, triggers and events when `TENANCY_PRO_BACKUP_ROUTINES` says so, as `tenant:backup`
 //! does. Exit code is non-zero when any tenant failed. Ctrl-C, SIGTERM and SIGHUP stop an execute run: a
@@ -14,10 +14,9 @@ use laravel::container::{Inject, Registrar};
 
 use super::backup::{now, stop_on_signal};
 use crate::ops::admin::TenantAdmin;
-use crate::ops::backup::StopFlag;
 use crate::ops::delete::{
-    DEFAULT_GRACE_DAYS, DeleteError, DeletionSchedule, NoBackup, StopBeforeDrop, cancel_deletion,
-    purge_due, schedule_deletion,
+    DEFAULT_GRACE_DAYS, DeleteError, DeletionSchedule, NoBackup, cancel_deletion, purge_due,
+    schedule_deletion,
 };
 
 fn failure(err: DeleteError) -> laravel::Error {
@@ -78,7 +77,7 @@ impl TenantScheduleDrop {
 #[derive(clap::Parser)]
 #[command(name = "tenant:purge-due")]
 struct TenantPurgeDue {
-    /// Actually back up and drop. Without it only the due list is printed.
+    /// Actually back up (the database and the files) and drop. Without it only the due list is printed.
     #[arg(long)]
     execute: bool,
     /// Skip the backup before each drop. Only with `--execute`.
@@ -95,20 +94,12 @@ impl TenantPurgeDue {
         console: &mut Console,
     ) -> laravel::Result<()> {
         let at = now()?;
-        // A dry run drops nothing, so a signal may end it at once.
-        let stop = if self.execute {
-            stop_on_signal(console)?
+        let entries = if self.execute {
+            let stop = stop_on_signal(console)?;
+            crate::backups::purge_due(&*admin, &*schedule, !self.no_backup, at, stop).await?
         } else {
-            StopFlag::default()
-        };
-        let entries = if self.execute && !self.no_backup {
-            crate::backups::purge_due(&*admin, &*schedule, at, stop).await?
-        } else {
-            let hook = StopBeforeDrop {
-                inner: &NoBackup,
-                stop,
-            };
-            purge_due(&*admin, &*schedule, &hook, at, self.execute)
+            // A dry run drops nothing, so a signal may end it at once.
+            purge_due(&*admin, &*schedule, &NoBackup, at, false)
                 .await
                 .map_err(failure)?
         };

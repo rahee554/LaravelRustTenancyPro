@@ -22,9 +22,11 @@ pub(super) fn file(base: &Path, id: &TenantId) -> PathBuf {
     base.join(id.as_str()).join("database").join(name)
 }
 
-/// The database name of a tenant that has that file.
+/// The database name of a tenant that has that file, also while a drop has it aside.
 pub(super) fn database(base: &Path, id: &TenantId) -> Option<String> {
-    file(base, id).is_file().then(|| default_database_name(id))
+    let mut places = crate::sqlite::dropping::moves(&file(base, id)).into_iter();
+    let (own, aside) = places.next()?;
+    (own.is_file() || aside.is_file()).then(|| default_database_name(id))
 }
 
 fn target_file(base: &Path, target: &Target) -> Option<PathBuf> {
@@ -34,12 +36,19 @@ fn target_file(base: &Path, target: &Target) -> Option<PathBuf> {
     }
 }
 
-/// Whether nothing has been written to the created file yet.
+/// Whether the file was created and no migration ran in it: it holds at most the identity mark.
 pub(super) fn is_empty(base: &Path, target: &Target) -> bool {
     target_file(base, target).is_some_and(|file| {
-        // What was written may still be in the file beside it.
-        let log = file.with_extension("sqlite-wal");
-        file.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) && !log.is_file()
+        file.is_file()
+            && rusqlite::Connection::open(&file).is_ok_and(|open| {
+                open.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' \
+                     AND tbl_name <> 'tenancy_identity'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .is_ok_and(|tables| tables == 0)
+            })
     })
 }
 

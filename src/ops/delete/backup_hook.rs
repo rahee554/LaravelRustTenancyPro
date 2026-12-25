@@ -46,7 +46,9 @@ impl BeforeDrop for BackupBeforeDrop<'_> {
     }
 }
 
-/// The explicit opt-out (`--no-backup`): does nothing.
+/// Does nothing. The commands use
+/// [`LockTenantBeforeDrop`](crate::ops::tenant_backup::LockTenantBeforeDrop) for `--no-backup`,
+/// which keeps a restore out while the tenant is dropped; this one does not.
 pub struct NoBackup;
 
 impl BeforeDrop for NoBackup {

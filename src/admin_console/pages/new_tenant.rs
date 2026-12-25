@@ -6,10 +6,12 @@ use laravel::http::{Response, StatusCode};
 
 use super::actions::{Look, form, hidden};
 use super::field::{self, Field, described, hint, problem};
+use super::new_tenant_type::{self, Asked};
 use super::parts::{self, Frame};
 use crate::admin_console::auth::fresh_code::{self, Need};
 use crate::admin_console::html::Html;
 use crate::admin_console::jobs;
+use crate::admin_console::module_view;
 use crate::admin_console::new_tenant::checks::Errors;
 use crate::admin_console::new_tenant::servers::{self, Offered};
 use crate::admin_console::new_tenant::{LONGEST, Typed};
@@ -21,8 +23,18 @@ const _: () = assert!(LONGEST == 100);
 
 /// The empty form.
 pub(crate) async fn page(frame: &Frame<'_>, conn: &Connection) -> laravel::Result<Response> {
+    let modules = module_view::registered().await?;
+    let catalog = modules.as_ref().map(|modules| modules.catalog());
+    let tenant_type = match new_tenant_type::asked(catalog, &frame.arrival.query) {
+        Asked::Type(key) => key,
+        Asked::Nothing => {
+            let content = catalog.map_or_else(Html::default, new_tenant_type::chooser);
+            return Ok(answer(frame, StatusCode::OK, content));
+        }
+    };
     let typed = Typed {
         homepage: defaults::is_on(conn, defaults::NEW_HOMEPAGE).await?,
+        tenant_type,
         ..Typed::default()
     };
     let content = content(frame, &typed, &Errors::default()).await?;
@@ -56,7 +68,10 @@ pub(super) async fn content(
         return Ok(parts::paragraph(tenant_port::NONE));
     };
     let offered = servers::offered(&port).await?;
-    let boxes = super::module_boxes::html(typed.modules.as_deref()).await?;
+    let boxes = super::module_boxes::html(typed.modules.as_deref(), &typed.tenant_type).await?;
+    let boxes = new_tenant_type::chosen(&typed.tenant_type)
+        .await?
+        .part(boxes);
     let fields = fields(frame, typed, errors, &offered)?.part(boxes);
     Ok(parts::paragraph(
         "The server makes the database and its login, so there is no password to enter. The tenant \

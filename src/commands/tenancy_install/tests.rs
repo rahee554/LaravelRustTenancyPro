@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use super::files::{self, ITEMS, SESSIONS, State, WIRING, WIRING_STUB};
+use super::files::{self, ITEMS, SESSIONS, State, WIRING, wiring};
 use super::*;
 
 /// A made-up fresh application in the temp folder, removed when the test ends.
@@ -20,11 +20,14 @@ impl App {
     }
 
     fn states(&self) -> Vec<State> {
-        files::plan(&self.0).iter().map(|f| f.state).collect()
+        files::plan(&self.0, Engine::MySql)
+            .iter()
+            .map(|f| f.state)
+            .collect()
     }
 
     fn install(&self) {
-        for file in files::plan(&self.0) {
+        for file in files::plan(&self.0, Engine::MySql) {
             files::write(&self.0, &file).unwrap();
         }
     }
@@ -79,16 +82,83 @@ fn an_own_tenancy_module_or_sessions_migration_is_respected() {
 fn every_engine_name_is_accepted_or_refused_by_name() {
     assert_eq!(engine("mysql"), Ok(Engine::MySql));
     assert_eq!(engine("mariadb"), Ok(Engine::MariaDb));
-    for (name, said) in [
-        ("sqlite", "SQLite"),
-        ("postgres", "PostgreSQL"),
-        ("postgresql", "PostgreSQL"),
-        ("pgsql", "PostgreSQL"),
-        ("oracle", "unknown --engine"),
-        ("", "unknown --engine"),
-    ] {
+    assert_eq!(engine("sqlite"), Ok(Engine::Sqlite));
+    for name in ["postgres", "postgresql", "pgsql"] {
+        assert_eq!(engine(name), Ok(Engine::Postgres), "{name}");
+    }
+    for name in ["oracle", "", "MySQL", "sqlite "] {
         let refused = engine(name).expect_err(name);
-        assert!(refused.contains(said), "{name}: {refused}");
+        assert!(refused.contains("unknown --engine"), "{name}: {refused}");
+    }
+}
+
+const ENGINES: [Engine; 4] = [
+    Engine::MySql,
+    Engine::MariaDb,
+    Engine::Sqlite,
+    Engine::Postgres,
+];
+
+/// Every engine's steps are filled in, name its own feature and say how to open the console.
+#[test]
+fn every_engine_has_its_own_steps() {
+    let app = App::new();
+    for engine in ENGINES {
+        let text = steps::lines(&app.0, engine).join("\n");
+        for left in [
+            "{env}",
+            "{run}",
+            "{url}",
+            "{connection}",
+            "{driver}",
+            "{feature}",
+        ] {
+            assert!(!text.contains(left), "{engine:?} {left}");
+        }
+        let feature = format!("features = [\"{}\"]", engine.feature().0);
+        assert!(text.contains(&feature), "{engine:?}");
+        for part in [
+            "TenancyAdminProvider::new()",
+            "TENANCY_PRO_ADMIN=true",
+            "admin-link",
+        ] {
+            assert!(text.contains(part), "{engine:?} {part}");
+        }
+        let password = text.contains("TENANT_DB_PASSWORD");
+        assert_eq!(password, engine != Engine::Sqlite, "{engine:?}");
+        assert_eq!(
+            text.contains("connections.configure"),
+            engine == Engine::Postgres
+        );
+    }
+}
+
+/// The wiring of these engines is the one the live and offline tests compile and run, apart from
+/// the migration folders.
+#[test]
+fn the_other_engines_write_the_tested_wiring() {
+    for (engine, tested) in [
+        (
+            Engine::Sqlite,
+            include_str!("../../../tests/setup_sqlite/tenancy.rs"),
+        ),
+        (
+            Engine::Postgres,
+            include_str!("../../../tests/setup_postgres/tenancy.rs"),
+        ),
+    ] {
+        let tested = tested
+            .replace("\r\n", "\n")
+            .replace(
+                "tests/fixtures/setup_core_migrations",
+                "src/tenant_migrations/core",
+            )
+            .replace(
+                "tests/fixtures/inventory_migrations",
+                "src/tenant_migrations/inventory",
+            );
+        assert_eq!(wiring(engine).replace("\r\n", "\n"), tested, "{engine:?}");
+        assert!(tested.contains(".with_maintenance("), "{engine:?}");
     }
 }
 
@@ -126,7 +196,7 @@ fn the_written_wiring_is_the_compile_checked_one() {
         let text = text.replace("\r\n", "\n");
         squeeze(&text[text.find("use std::error::Error;").expect("first use")..])
     };
-    assert_eq!(code(WIRING_STUB), code(&module));
+    assert_eq!(code(wiring(Engine::MySql)), code(&module));
 }
 
 #[cfg(feature = "mysql")]
@@ -146,7 +216,7 @@ async fn the_command_writes_nothing_on_a_dry_run_and_then_the_files() {
         .assert_successful()
         .assert_output_contains("would create  src/tenancy.rs");
     assert!(!dir.0.join(WIRING).exists());
-    app.command("tenancy:install --engine=sqlite")
+    app.command("tenancy:install --engine=oracle")
         .await
         .assert_failed();
     assert!(!dir.0.join(WIRING).exists());
@@ -154,5 +224,5 @@ async fn the_command_writes_nothing_on_a_dry_run_and_then_the_files() {
         .await
         .assert_successful()
         .assert_output_contains("created       src/tenancy.rs");
-    assert_eq!(dir.read(WIRING), WIRING_STUB);
+    assert_eq!(dir.read(WIRING), wiring(Engine::MySql));
 }

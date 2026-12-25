@@ -1,8 +1,8 @@
-//! Console commands `tenant:migrate` and `tenancy:check` (D-007); `tenant:seed` is in
-//! `src/commands/tenant_seed.rs`, and the `tenancy:server-*` commands over the
+//! Console command `tenancy:check` (D-007) and the registration of the others: `tenant:migrate` is in
+//! `src/commands/tenant_migrate.rs`, `tenant:seed` in `src/commands/tenant_seed.rs`, and the `tenancy:server-*` commands over the
 //! [`ServerDirectory`] port in `src/commands/server_admin.rs`.
 //!
-//! Both are thin: they parse arguments, call [`crate::ops`] and print. The database access comes
+//! They are thin: they parse arguments, call [`crate::ops`] and print. The database access comes
 //! from a [`TenancyBackend`] that the application registers with
 //! `Registrar::instance_as::<dyn TenancyBackend>`. Without one, a command fails with the
 //! container's error and writes nothing.
@@ -21,7 +21,10 @@ mod tenant_db_users;
 mod tenant_delete;
 mod tenant_doctor;
 pub(crate) mod tenant_domain;
+mod tenant_drop;
 mod tenant_maintenance;
+mod tenant_mark;
+mod tenant_migrate;
 mod tenant_migrate_fresh;
 mod tenant_module;
 mod tenant_pending;
@@ -37,35 +40,6 @@ pub use tenant_module::TenantModuleStore;
 
 fn failure(err: ops::OpsError) -> laravel::Error {
     laravel::Error::msg(err.to_string())
-}
-
-/// Run pending tenant migrations for one tenant, chosen by its domain.
-#[derive(clap::Parser)]
-#[command(name = "tenant:migrate")]
-struct TenantMigrate {
-    /// The host of the tenant to migrate. Normalized as in request handling.
-    #[arg(long)]
-    domain: String,
-    /// Show what would run and write nothing.
-    #[arg(long)]
-    dry_run: bool,
-}
-
-#[laravel::console::command]
-impl TenantMigrate {
-    async fn handle(
-        self,
-        backend: Inject<dyn TenancyBackend>,
-        console: &mut Console,
-    ) -> laravel::Result<()> {
-        let report = ops::migrate_tenant(&*backend, &self.domain, self.dry_run)
-            .await
-            .map_err(failure)?;
-        for line in report.lines() {
-            console.line(line);
-        }
-        Ok(())
-    }
 }
 
 /// Report pending migrations and seeders. Read only.
@@ -99,15 +73,18 @@ impl TenancyCheck {
 
 /// Registers `tenant:migrate`, `tenancy:check` and `tenant:seed` with the framework's command list.
 pub fn register(app: &mut Registrar) {
-    app.commands().add::<TenantMigrate>().add::<TenancyCheck>();
+    app.commands().add::<TenancyCheck>();
     tenant_seed::register_command(app);
     backup::register(app);
     tenant_admin::register(app);
     tenant_db_users::register(app);
     tenant_delete::register(app);
     tenant_domain::register(app);
+    tenant_drop::register(app);
     tenant_status::register(app);
     tenant_maintenance::register(app);
+    tenant_mark::register(app);
+    tenant_migrate::register(app);
     tenant_migrate_fresh::register(app);
     tenant_module::register(app);
     tenant_pending::register(app);

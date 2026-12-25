@@ -3,16 +3,21 @@
 use laravel::db::Connection;
 use laravel::http::{Response, StatusCode};
 
+use super::action_jobs::scope_field;
+use super::actions::{Look, hidden, line_form};
 use super::parts::{self, Frame};
 use super::{confirm, restore};
 use crate::admin_console::format;
 use crate::admin_console::html::Html;
+use crate::admin_console::jobs;
 use crate::admin_console::params;
-use crate::admin_console::registry::{self, PER_PAGE};
+use crate::admin_console::registry::{self, PER_PAGE, TenantRow};
 use crate::admin_console::role::AdminRole;
 use crate::backups::list::{self, BackupFile};
 use crate::tenant::TenantId;
 
+const WHERE: &str = "Backup files are on this server only. Files a tenant keeps on S3 are in no \
+    backup.";
 /// Files listed per tenant on the page of all tenants.
 const LATEST: usize = 3;
 /// Files listed on one tenant's page.
@@ -39,13 +44,16 @@ pub(crate) async fn page(frame: &Frame<'_>, conn: &Connection) -> laravel::Resul
             }
         }
     }
-    let mut content = parts::paragraph("Backup files are on this server only.");
+    let mut content = parts::paragraph(WHERE);
+    if frame.role >= AdminRole::Operator {
+        content = content.part(start(frame, "/backups", tenant_field(&tenants))?);
+    }
     content = if tenants.is_empty() {
         content.part(parts::paragraph("There are no tenants to show."))
     } else {
         content.part(parts::table(
             "Backups by tenant",
-            &["Tenant", "File", "Taken", "Size", "Manifest"],
+            &["Tenant", "File", "Holds", "Taken", "Size", "Manifest"],
             rows,
         ))
     };
@@ -64,9 +72,37 @@ pub(crate) async fn tenant(frame: &Frame<'_>, conn: &Connection) -> laravel::Res
     let Some(tenant) = registry::find(conn, id).await? else {
         return Ok(parts::no_tenant(frame));
     };
-    let content =
-        parts::paragraph("Backup files are on this server only.").part(of(frame, &tenant.id).await);
+    let mut content = parts::paragraph(WHERE);
+    if frame.role >= AdminRole::Operator {
+        let path = format!("/tenants/{}/backup", params::encode(&tenant.id));
+        content = content.part(start(frame, &path, Html::default())?);
+    }
+    let content = content.part(of(frame, &tenant.id).await);
     Ok(frame.answer(StatusCode::OK, "tenants", "Backups", content))
+}
+
+/// The form that makes a backup.
+fn start(frame: &Frame<'_>, path: &str, which: Html) -> laravel::Result<Html> {
+    let fields = hidden("request", &jobs::request_key()?)
+        .part(which)
+        .part(scope_field());
+    Ok(line_form(frame, path, fields, "Back up now", Look::Plain))
+}
+
+/// Any tenant can be typed; those on this page are offered.
+fn tenant_field(tenants: &[TenantRow]) -> Html {
+    let mut html = Html::default().raw(
+        "<div class=\"field narrow\"><label for=\"tenant\">Tenant</label><input id=\"tenant\" \
+         name=\"tenant\" list=\"tenant-ids\" maxlength=\"64\" autocomplete=\"off\" \
+         spellcheck=\"false\" required><datalist id=\"tenant-ids\">",
+    );
+    for tenant in tenants {
+        html = html
+            .raw("<option value=\"")
+            .text(&tenant.id)
+            .raw("\"></option>");
+    }
+    html.raw("</datalist></div>")
 }
 
 async fn of(frame: &Frame<'_>, id: &str) -> Html {
@@ -88,8 +124,8 @@ async fn of(frame: &Frame<'_>, id: &str) -> Html {
         }
         rows = rows.part(parts::row(cells));
     }
-    let headers: &[&str] = &["File", "Taken", "Size", "Manifest", "Restore"];
-    let columns = if restores { headers } else { &headers[..4] };
+    let headers: &[&str] = &["File", "Holds", "Taken", "Size", "Manifest", "Restore"];
+    let columns = if restores { headers } else { &headers[..5] };
     let table = parts::table("Backups", columns, rows);
     if owner && !restores {
         return table
@@ -105,12 +141,13 @@ async fn files(id: &str) -> Option<Vec<BackupFile>> {
     list::list(&id).await.ok()
 }
 
-fn cells_of(file: &BackupFile, now: i64) -> [Html; 4] {
+fn cells_of(file: &BackupFile, now: i64) -> [Html; 5] {
     let taken = parts::moment(&format::time(file.taken_at))
         .raw(" ")
         .part(parts::quiet(&format::age(now, file.taken_at)));
     [
         parts::text(&file.name),
+        parts::text(file.scope.label()),
         taken,
         parts::text(&format::size(i64::try_from(file.bytes).ok())),
         parts::text(if file.manifest { "Yes" } else { "Missing" }),
@@ -121,6 +158,7 @@ fn empty_line(id: &str, why: &str) -> Html {
     parts::row([
         parts::tenant_link(id),
         parts::quiet(why),
+        Html::default(),
         Html::default(),
         Html::default(),
         Html::default(),

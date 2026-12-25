@@ -87,6 +87,8 @@ pub fn connections() -> Connections {
 /// what it reads from the stdin handle like the mysql client would.
 pub struct FakeRunner {
     pub calls: Mutex<Vec<ToolCommand>>,
+    /// The calls that empty the database before a load, each with the number of `calls` before it.
+    pub cleared: Mutex<Vec<(usize, ToolCommand)>>,
     pub dump: String,
     pub result: Result<bool, ()>,
     /// Text read from the stdin handle, per call.
@@ -113,6 +115,7 @@ impl FakeRunner {
     pub fn new(dump: &str) -> Self {
         Self {
             calls: Mutex::new(vec![]),
+            cleared: Mutex::new(vec![]),
             dump: dump.into(),
             result: Ok(true),
             stdin_seen: Mutex::new(vec![]),
@@ -150,6 +153,18 @@ impl ProcessRunner for FakeRunner {
         mut io: ToolIo,
     ) -> BoxFuture<'a, Result<ToolOutput, BackupError>> {
         Box::pin(async move {
+            if command.args.iter().any(|a| a.starts_with("--execute=")) && self.result.is_ok() {
+                let before = self.calls.lock().unwrap().len();
+                let mut cleared = self.cleared.lock().unwrap();
+                cleared.push((before, command.clone()));
+                // `failing("clear")` fails this step alone.
+                let success = self.fail_program.as_deref() != Some("clear");
+                return Ok(ToolOutput {
+                    success,
+                    status: format!("exit {}", i32::from(!success)),
+                    stderr: String::new(),
+                });
+            }
             self.calls.lock().unwrap().push(command.clone());
             if self.result.is_err() {
                 return Err(BackupError::ToolMissing(command.program.clone()));

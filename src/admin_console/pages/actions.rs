@@ -44,9 +44,10 @@ pub(crate) fn section(subject: &Subject<'_>) -> laravel::Result<Html> {
     Ok(html
         .raw("<details><summary>When other servers follow</summary>")
         .part(parts::paragraph(
-            "Other servers follow a status or maintenance change when their cache expires. So \
-             does this one, unless the application registered in the container the same \
-             TenantRegistry and MaintenanceCache that it gave its tenancy middleware.",
+            "This server follows a change of status or maintenance at once, other servers within \
+             about 30 seconds. An application that puts InitializeTenancy inside middleware of its \
+             own registers the same TenantRegistry and MaintenanceCache in the container; without \
+             that this server takes as long as the others.",
         ))
         .raw("</details></section>"))
 }

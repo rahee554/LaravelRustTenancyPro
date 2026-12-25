@@ -28,7 +28,7 @@ A failure after `reserve` rolls back in reverse, and only what this call made:
 - (2026-12-25) Two runs of one create may overlap: a second one resumes the row while the first still works. So the drop runs while the tenant's row is locked in a central transaction, and only when the row is still provisioning; the `DROP DATABASE` goes over another connection, because it commits its own. The dropped database is taken out of the row in the same transaction, and `finish_create` refuses a dedicated tenant whose row does not record a made database.
 - The error is `AdminError::CreateFailed { step, cause, leftovers }`. `leftovers` is empty after a complete rollback and otherwise names each remnant (`database x`, `row for tenant y (provisioning)`). The text says "rolled back, nothing left" or "rollback incomplete, left behind: ...".
 
-Operator cleanup of any leftover: the row is listed and shown as `inactive`, and `tenant:drop <id> --confirm=<id>` removes it, dropping the database first (already gone is fine) and the row second. Tests: `tests/admin_ops.rs` (each step's failure and rollback), `tests/commands_admin.rs` and `tests/commands_admin_rollback.rs` (console: failure after the database step, kept row listed, shown and dropped).
+Operator cleanup of any leftover: the row is listed and shown as `inactive`, and `tenant:drop <id> --confirm=<id> --now --no-backup` removes it, dropping the database first (already gone is fine) and the row second. Tests: `tests/admin_ops.rs` (each step's failure and rollback), `tests/commands_admin.rs` and `tests/commands_admin_rollback.rs` (console: failure after the database step, kept row listed, shown and dropped).
 
 ## Retry and idempotence
 
@@ -45,7 +45,9 @@ Operator cleanup of any leftover: the row is listed and shown as `inactive`, and
 
 ## `tenant:drop`
 
-Unchanged: needs `--confirm=<id>` equal to the id; refuses unknown, active and central-database tenants before any write; port drops the database first, then the record; rerun is safe.
+(2026-12-25) Without `--now` it drops nothing and prints the `tenant:schedule-drop` command. With `--now` it makes a backup first, and a failed backup stops the drop; `--no-backup` skips it. The database of a tenant whose create never recorded one of its own (MySQL `provisioning = 1`, SQLite without the `.creating` file) is left alone: it may be somebody else's.
+
+Otherwise unchanged: needs `--confirm=<id>` equal to the id; refuses unknown, active and central-database tenants before any write; port drops the database first, then the record; rerun is safe.
 
 ## Scheduled deletion (OPS-002)
 
@@ -53,6 +55,6 @@ Unchanged: needs `--confirm=<id>` equal to the id; refuses unknown, active and c
 
 - `tenant:schedule-drop <id> --confirm=<id> [--days=N]` records a purge time (1 to 3650 days, default 30) in the `DeletionSchedule`: the central table `tenant_deletions` with the MySQL backend (`SqlDeletionSchedule`), or one the application registers. Its row goes with the tenant record, so a new tenant with the same id has no schedule; activating a tenant removes it too. It needs the same refusals as `tenant:drop` and drops nothing. `--cancel` removes the schedule.
 - `tenant:purge-due` is a dry run by default. `--execute` re-reads every due tenant, then: the schedule itself (also again right before the drop: cancelled or moved => skipped); active => skipped and schedule cancelled; unknown => schedule cleared; central database => skipped; otherwise run the before-drop hook, then `TenantAdmin::drop_tenant`, then clear the schedule.
-- The hook is a backup through the existing `backup_tenant` (needs `TENANCY_PRO_BACKUP_DIR`, `TenantConnections`, `ProcessRunner`). A failed backup means that tenant is not dropped and stays scheduled. After a drop that failed half way the database may be gone, so the backup of a rerun fails: finish with `tenant:drop`. `--no-backup` is the explicit opt-out.
+- The hook is a backup through the existing `backup_tenant` (needs `TENANCY_PRO_BACKUP_DIR`, `TenantConnections`, `ProcessRunner`). A failed backup means that tenant is not dropped and stays scheduled. After a drop that failed half way the database may be gone, so the backup of a rerun fails: finish with `tenant:drop <id> --confirm=<id> --now --no-backup`. `--no-backup` is the explicit opt-out.
 - (2026-12-25) `MysqlTenantAdmin` reads the `tenant_deletions` row again inside the drop's transaction, after it has locked the tenant's row. `cancel` takes the same lock first, so a cancel that returned is never followed by a drop. The hook holds the tenant's backup lock until the drop has returned.
 - One tenant's failure does not stop the others; the command exits non-zero if any failed. The central database is never touched: only `drop_tenant` of a non-active, non-central tenant runs.

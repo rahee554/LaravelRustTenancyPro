@@ -136,6 +136,7 @@ async fn symlink_body() {
     acme.put("secret.txt", VALUE_ACME).await.unwrap();
     let acme_root = root.join("storage/tenants/acme/files");
     let globex_root = root.join("storage/tenants/globex/files");
+    std::fs::create_dir_all(&globex_root).expect("globex has a folder");
     link_dir(&acme_root, &globex_root.join("link")).expect("create the link (needs privilege)");
 
     let read = globex.get("link/secret.txt").await;

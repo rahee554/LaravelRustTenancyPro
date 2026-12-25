@@ -11,7 +11,7 @@ use crate::plan::Target;
 const AREA: &str = "central";
 
 /// Each central table with a read that fails when it is missing or may not be read.
-const TABLES: [(&str, &str); 5] = [
+const TABLES: [(&str, &str); 8] = [
     ("tenants", "SELECT 1 FROM tenants LIMIT 1"),
     ("domains", "SELECT 1 FROM domains LIMIT 1"),
     ("tenant_modules", "SELECT 1 FROM tenant_modules LIMIT 1"),
@@ -20,6 +20,15 @@ const TABLES: [(&str, &str); 5] = [
         "SELECT 1 FROM tenant_seed_ledger LIMIT 1",
     ),
     ("tenant_deletions", "SELECT 1 FROM tenant_deletions LIMIT 1"),
+    (
+        "tenancy_maintenance",
+        "SELECT 1 FROM tenancy_maintenance LIMIT 1",
+    ),
+    ("tenant_types", "SELECT 1 FROM tenant_types LIMIT 1"),
+    (
+        "tenant_module_exceptions",
+        "SELECT 1 FROM tenant_module_exceptions LIMIT 1",
+    ),
 ];
 
 /// The central connection by name: outside a tenant the default connection refuses everything.

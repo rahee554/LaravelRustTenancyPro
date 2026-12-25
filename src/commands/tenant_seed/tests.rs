@@ -9,6 +9,7 @@ use laravel::testing::MakesConsoleRequests;
 use super::*;
 use crate::backend::{BackendError, BackendResult, BoxFuture};
 use crate::fake_backend::FakeBackend;
+use crate::modules::{ModuleCatalog, ModuleSpec};
 use crate::pool::tests::tenant;
 use crate::seeding::SeederFn;
 use crate::tenant::TenantStatus;
@@ -69,6 +70,14 @@ struct Fixture {
 /// Tenant `id` owns `<id>.example.com`, is active and has `pending` as its pending seeders. Only
 /// `inventory` has a seeder.
 fn fixture(id: &str, pending: &[&str]) -> Fixture {
+    fixture_with(id, pending, |_| {})
+}
+
+fn fixture_with(
+    id: &str,
+    pending: &[&str],
+    more: impl FnOnce(&mut Registrar) + 'static,
+) -> Fixture {
     let backend = Arc::new(
         FakeBackend::default()
             .tenant(id, &format!("{id}.example.com"), &[], &[])
@@ -89,6 +98,7 @@ fn fixture(id: &str, pending: &[&str]) -> Fixture {
             app.instance_as::<dyn SeedLedger>(s.clone());
             app.instance(seeders.clone());
             app.instance(TenantEngine::MySql);
+            more(app);
         })
         .create();
     Fixture {
@@ -198,6 +208,59 @@ async fn a_module_that_is_not_enabled_or_has_no_seeder_is_refused() {
         (f.runs(), f.recorded(), g.runs(), g.recorded()),
         (0, 0, 0, 0)
     );
+}
+
+/// The module store of a tenant with one stored module, `shop`.
+struct Stored(ModuleCatalog);
+
+impl TenantModuleStore for Stored {
+    fn catalog(&self) -> &ModuleCatalog {
+        &self.0
+    }
+
+    fn stored<'a>(&'a self, _: &'a TenantId) -> BoxFuture<'a, BackendResult<Option<Vec<String>>>> {
+        Box::pin(async { Ok(Some(vec!["shop".to_owned()])) })
+    }
+
+    fn insert<'a>(
+        &'a self,
+        _: &'a TenantId,
+        _: &'a [String],
+        _: &'a str,
+    ) -> BoxFuture<'a, BackendResult<()>> {
+        Box::pin(async { unreachable!("seeding stores no module") })
+    }
+
+    fn remove<'a>(&'a self, _: &'a TenantId, _: &'a str) -> BoxFuture<'a, BackendResult<()>> {
+        Box::pin(async { unreachable!("seeding removes no module") })
+    }
+}
+
+/// A release made `shop` need `inventory`: the tenant has its tables, but no row says so.
+#[allow(clippy::await_holding_lock)]
+#[laravel::test]
+async fn a_module_that_a_stored_one_needs_can_be_seeded() {
+    let _serial = crate::middleware::test_support::serial();
+    for (needs, runs) in [(true, 1), (false, 0)] {
+        let shop = ModuleSpec::new("shop").unwrap();
+        let shop = if needs {
+            shop.requires("inventory").unwrap()
+        } else {
+            shop
+        };
+        let modules = [shop, ModuleSpec::new("inventory").unwrap()];
+        let store = Arc::new(Stored(ModuleCatalog::new(modules).unwrap()));
+        let f = fixture_with("seed-needs", &[], move |app| {
+            app.instance_as::<dyn TenantModuleStore>(store);
+        });
+        let ran = f.app.command(&line("seed-needs", "inventory")).await;
+        if needs {
+            ran.assert_successful();
+        } else {
+            ran.assert_failed();
+        }
+        assert_eq!(f.runs(), runs);
+    }
 }
 
 #[laravel::test]

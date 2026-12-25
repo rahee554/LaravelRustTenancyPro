@@ -9,6 +9,7 @@ use super::*;
 
 mod failures;
 mod isolation;
+mod moved;
 mod paging;
 mod stopping;
 

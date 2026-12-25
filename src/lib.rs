@@ -12,12 +12,18 @@ pub use domain::{CentralDomains, Domain, DomainError};
 pub mod assignments;
 #[cfg(feature = "laravel")]
 pub mod module_backend;
+#[cfg(feature = "laravel")]
+pub mod module_file;
 pub mod module_rules;
 #[cfg(feature = "laravel")]
 pub mod module_store;
+pub mod module_types;
 pub mod modules;
 pub mod visibility;
 
+#[cfg(feature = "laravel")]
+pub use module_file::{AppModules, ModuleFileError};
+pub use module_types::{TenantType, TenantTypes};
 pub use modules::{CORE, ModuleCatalog, ModuleError, ModuleSpec, TenantModules};
 
 #[cfg(feature = "laravel")]
@@ -78,6 +84,8 @@ mod optional;
 #[cfg(feature = "laravel")]
 pub mod provider;
 #[cfg(feature = "laravel")]
+mod request_path;
+#[cfg(feature = "laravel")]
 pub use provider::TenancyServiceProvider;
 
 #[cfg(feature = "central-console")]
@@ -92,6 +100,7 @@ pub use admin_console::TenancyAdminProvider;
 
 pub mod database;
 pub mod identifiers;
+pub mod identity;
 #[cfg(feature = "admin-console")]
 pub(crate) mod inspect;
 pub mod lifecycle;

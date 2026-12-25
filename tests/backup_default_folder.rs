@@ -135,3 +135,41 @@ async fn two_registered_engines_that_differ_stop_everything() {
     drop(live);
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// The command with each scope, and what it says about the part that is not in the backup.
+#[laravel::test]
+async fn the_command_backs_up_and_restores_database_and_files() {
+    if !here("the_command_backs_up_and_restores_database_and_files") {
+        return;
+    }
+    let (base, folders, live) = tenant("folder-scopes");
+    let id = TenantId::new("a").unwrap();
+    let file = folders.files(&id).join("logo.txt");
+    std::fs::create_dir_all(folders.files(&id)).unwrap();
+    std::fs::write(&file, "old").unwrap();
+    let app = app(&base, false);
+    app.command("tenant:backup a")
+        .await
+        .assert_successful()
+        .assert_output_contains("files are not in this backup");
+    // Two backups of one second would have one name.
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    app.command("tenant:backup a --scope=both")
+        .await
+        .assert_successful()
+        .assert_output_contains("files on S3 or another remote disk are in no backup");
+    let names = listing(&folders.backups(&id));
+    let set = names.iter().find(|name| name.ends_with(".both")).unwrap();
+    live.execute_batch("UPDATE notes SET v = 'new'").unwrap();
+    std::fs::write(&file, "new").unwrap();
+    app.command(&format!("tenant:restore a {set} --no-backup --confirm=a"))
+        .await
+        .assert_successful();
+    assert_eq!(note(&live), "old");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
+    app.command("tenant:backup a --scope=all")
+        .await
+        .assert_failed();
+    drop(live);
+    let _ = std::fs::remove_dir_all(base);
+}

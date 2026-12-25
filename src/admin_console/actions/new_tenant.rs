@@ -14,6 +14,7 @@ use crate::admin_console::pages::new_tenant as page;
 use crate::admin_console::respond;
 use crate::admin_console::store::jobs as store;
 use crate::admin_console::tenant_port::{self, tenant_port};
+use crate::ops::tenant_start::known_type;
 
 #[laravel::input]
 struct NewTenantForm {
@@ -24,6 +25,7 @@ struct NewTenantForm {
     server: Option<String>,
     homepage: Option<String>,
     code: Option<String>,
+    tenant_type: Option<String>,
     choose_modules: Option<String>,
     modules: Option<Vec<String>>,
 }
@@ -53,6 +55,7 @@ pub(super) async fn submit(post: &Post<'_>, request: &mut Request) -> laravel::R
         name: text(form.name),
         domain: text(form.domain),
         server: text(form.server),
+        tenant_type: text(form.tenant_type),
         modules: form
             .choose_modules
             .is_some()
@@ -62,6 +65,12 @@ pub(super) async fn submit(post: &Post<'_>, request: &mut Request) -> laravel::R
     let (typed, mut errors) = checks::check(post.conn, &port, typed).await?;
     if !module_view::known(typed.modules.as_deref()).await? {
         return Ok(post.refuse(unprocessable, "Choose modules from the list."));
+    }
+    // Before the form is shown again: it looks the type up.
+    if let Some(key) = typed.tenant_type()
+        && known_type(key).await.is_err()
+    {
+        return Ok(post.refuse(unprocessable, "Choose a type from the list."));
     }
     let frame = post.frame();
     if errors.first().is_some() {

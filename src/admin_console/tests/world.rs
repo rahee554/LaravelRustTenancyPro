@@ -4,16 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use laravel::Application;
 use laravel::config::database::{ConnectionConfig, SqliteOptions};
-use laravel::container::Registrar;
 use laravel::db::{self, Values, col};
-use laravel::foundation::ServiceProvider;
 
-use super::{APP_KEY, CENTRAL, Scratch, admin, central, world_create};
+use super::{CENTRAL, central, world_create};
+use crate::Secret;
 use crate::backend::{BackendError, BoxFuture, TenancyBackend};
 use crate::domain::Domain;
-use crate::middleware::TenantEngine;
 use crate::ops::admin::{TenantAdmin, TenantSummary};
 use crate::ops::backup::TenantConnections;
 use crate::plan::Target;
@@ -21,8 +18,8 @@ use crate::pool::ConnectionEngine;
 use crate::queue::TenantLoader;
 use crate::sqlite::{SqliteDirectory, TenantFile};
 use crate::tenant::{DatabaseName, Tenant, TenantDatabase, TenantId, TenantStatus};
-use crate::tenant_folder::TenantFolders;
-use crate::{Secret, TenancyServiceProvider};
+
+mod app;
 
 /// The database name of every made-up tenant.
 const DATABASE_NAME: &str = "app";
@@ -64,6 +61,8 @@ pub(super) struct World {
     behind: Arc<Mutex<Vec<String>>>,
     /// Whether the application registers a `TenantAdmin` of its own.
     admin: bool,
+    /// Whether tenancy runs in front of the application's routes.
+    http: bool,
 }
 
 impl World {
@@ -76,12 +75,19 @@ impl World {
                 behind.iter().map(|id| (*id).to_owned()).collect(),
             )),
             admin: true,
+            http: true,
         }
     }
 
     /// The console then uses the crate's own `TenantAdmin` for SQLite tenants.
     pub(super) fn without_admin(mut self) -> Self {
         self.admin = false;
+        self
+    }
+
+    /// The application then forgot `with_http`.
+    pub(super) fn without_http(mut self) -> Self {
+        self.http = false;
         self
     }
 
@@ -277,54 +283,5 @@ impl World {
     /// The tenants with migrations left to run.
     fn waiting(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
         self.behind.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// Registers the world as the application's engine, loader, backend and tenant folders.
-struct Provider(World);
-
-impl ServiceProvider for Provider {
-    fn register(&self, app: &mut Registrar) {
-        let directory = SqliteDirectory::new(&self.0.base).expect("a directory");
-        app.instance(TenantEngine::sqlite(directory));
-        app.instance(TenantFolders::new(self.0.base.clone()));
-        let world = Arc::new(self.0.clone());
-        app.instance_as::<dyn TenantLoader>(world.clone());
-        app.instance_as::<dyn TenancyBackend>(world.clone());
-        app.instance_as::<dyn TenantConnections>(world.clone());
-        if self.0.admin {
-            app.instance_as::<dyn TenantAdmin>(world);
-        }
-    }
-}
-
-impl Scratch {
-    /// Both providers and the made-up application.
-    pub(super) fn app_with_world(&self, env: &[(&str, &str)], world: &World) -> Application {
-        let file = self.0.join("central.sqlite");
-        let world = world.clone();
-        let mut builder = Application::configure()
-            .for_testing(env!("CARGO_MANIFEST_DIR"))
-            .with_env("SESSION_DRIVER", "database")
-            .with_env("APP_KEY", APP_KEY)
-            .with_middleware(|middleware, _| {
-                middleware.trust_proxies(["10.0.0.5"]);
-            });
-        for (key, value) in env {
-            builder = builder.with_env(*key, *value);
-        }
-        builder
-            .with_config(move |config, _| {
-                let options = SqliteOptions::new().filename(&file).create_if_missing(true);
-                let central = ConnectionConfig::sqlite(options);
-                config.database.connections.insert(CENTRAL.into(), central);
-                config.database.default = CENTRAL.into();
-            })
-            .with_providers(move |providers| {
-                providers.add(TenancyServiceProvider::new());
-                providers.add(admin());
-                providers.add(Provider(world));
-            })
-            .create()
     }
 }

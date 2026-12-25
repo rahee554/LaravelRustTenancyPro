@@ -1,6 +1,8 @@
 use laravel::db::col;
 
-use super::{DAY, Owner, assert_changed, connection, owner};
+use crate::admin_console::store::deletions::{self, Reason};
+
+use super::{DAY, Owner, assert_changed, connection, owner, sqlite_tenants};
 
 const PAGE: &str = "/deletions/purge";
 
@@ -15,6 +17,19 @@ async fn ready() -> Owner {
     }
     owner.set_status("delta", "active").await;
     owner
+}
+
+impl Owner {
+    async fn give_reason(&self, id: &str) {
+        let reason = Reason {
+            reason: "The contract ended".to_owned(),
+            actor: "alice".to_owned(),
+            purge_after: 1,
+            created_at: 1,
+        };
+        let saved = async || deletions::save(&connection(), id, &reason).await;
+        self.site.app.scope(saved).await.expect("saves");
+    }
 }
 
 /// How a job's item for this tenant was recorded in the audit log.
@@ -42,11 +57,16 @@ async fn the_dry_run_lists_exactly_what_is_deleted_after_a_backup() {
     let owner = ready().await;
     let page = owner.page(PAGE).await;
     assert!(page.contains("Tenants to be deleted: 2."), "{page}");
+    // The tests set no `TENANCY_PRO_BACKUP_ROUTINES`.
+    assert!(page.contains("triggers, stored routines"), "{page}");
     for id in ["acme", "beta"] {
         assert!(page.contains(&format!("/tenants/{id}\"")), "{page}");
     }
     assert!(!page.contains("gamma"), "{page}");
     assert!(page.contains("delta is active again."), "{page}");
+    for id in ["acme", "gamma"] {
+        owner.give_reason(id).await;
+    }
     // Looking deletes nothing.
     assert!(owner.exists("acme").await && owner.backups("acme").is_empty());
 
@@ -67,6 +87,8 @@ async fn the_dry_run_lists_exactly_what_is_deleted_after_a_backup() {
         assert_eq!(customers, 3, "{id}");
         assert_eq!(recorded(&owner, id).await, ["started", "done"], "{id}");
     }
+    // The reason went with the tenant; that of another one stays.
+    assert_eq!(owner.site.count("tenancy_admin_deletions").await, 1);
     for id in ["gamma", "delta"] {
         assert!(owner.exists(id).await && owner.file(id).is_file(), "{id}");
     }
@@ -125,13 +147,14 @@ async fn the_job_looks_again_before_each_tenant() {
     use crate::ops::backup::StopFlag;
 
     let owner = ready().await;
-    let run = async |id: &str, at: i64| {
+    let run = async |id: &str, at: i64, database: &str| {
+        let database = crate::admin_console::danger::purge::short(database);
         let ctx = ItemContext {
             job_id: "x".to_owned(),
             position: 0,
             target: id.to_owned(),
             actor: "alice".to_owned(),
-            options: Options::default().with("due", &format!("{id}:{at}")),
+            options: Options::default().with("due", &format!("{id}:{at}:{database}")),
             stop: StopFlag::default(),
         };
         owner
@@ -142,9 +165,15 @@ async fn the_job_looks_again_before_each_tenant() {
     };
     // Due, but at another time than the one confirmed; and one that is active again.
     for (id, at) in [("acme", now() - 5 * DAY), ("gamma", now() - 60)] {
-        let why = run(id, at).await.expect_err("it was moved");
+        let database = sqlite_tenants::wanted(id).database;
+        let why = run(id, at, database.as_str()).await;
+        let why = why.expect_err("it was moved");
         assert!(why.contains("cancelled or moved"), "{why}");
     }
+    // Due as confirmed, but the page showed another database.
+    let at = owner.purge_after("acme").await.expect("scheduled");
+    let why = run("acme", at, "another").await.expect_err("it is another");
+    assert!(why.contains("another one than was confirmed"), "{why}");
     for id in ["acme", "gamma", "delta"] {
         assert!(owner.exists(id).await && owner.file(id).is_file(), "{id}");
         assert!(owner.backups(id).is_empty(), "{id}");

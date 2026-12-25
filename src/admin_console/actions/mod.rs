@@ -112,6 +112,7 @@ pub(crate) async fn submit(
         Handler::CancelJob => jobs::cancel(&post).await?,
         Handler::SolveError => errors::submit(&post, request).await?,
         Handler::SwitchModule => modules::switch(&post, request).await?,
+        Handler::SetTenantType => modules::tenant_type(&post, request).await?,
         Handler::SetupModules => modules::tenant_job(&post, request, JobKind::Setup).await?,
         Handler::SeedModules => modules::tenant_job(&post, request, JobKind::Seed).await?,
         Handler::SeedAll => modules::seed_all(&post, request).await?,

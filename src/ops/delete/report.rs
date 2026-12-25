@@ -59,7 +59,8 @@ impl PurgeEntry {
             }
             PurgeOutcome::HookFailed(e) => format!(
                 "Failed: {id} not dropped, hook failed: {e}. If an earlier drop already removed \
-                 its database, finish with `tenant:drop {id} --confirm={id}`"
+                 its database, finish with `{}`",
+                crate::ops::admin::give_up_command(id.as_str())
             ),
             PurgeOutcome::DropFailed(e) => format!("Failed: {id} drop failed: {e}"),
         }

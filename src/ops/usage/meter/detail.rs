@@ -159,13 +159,14 @@ async fn indexes(conn: &Connection, sql: &'static str) -> laravel::Result<Vec<In
 
 impl EngineMeter {
     /// A second, short-lived connection to the tenant's database, with its engine.
-    fn open(&self, id: &TenantId, db: &TenantDatabase) -> Option<(TenantEngine, Connection)> {
+    async fn open(&self, id: &TenantId, db: &TenantDatabase) -> Option<(TenantEngine, Connection)> {
         let engine = self.engines.as_ref()?.resolve(db).ok()?;
         let tenant = Tenant {
             id: id.clone(),
             status: TenantStatus::Active,
             database: db.clone(),
         };
+        engine.ready(id, &db.name).await;
         let config = engine.connection_config(&self.settings, &tenant, 1).ok()?;
         let conn = db::manager().connect(metered(config, CONSOLE)).ok()?;
         Some((engine.clone(), conn))
@@ -190,7 +191,7 @@ impl EngineMeter {
         detail: &mut Detail,
         limit: Duration,
     ) {
-        let Some((engine, conn)) = self.open(id, db) else {
+        let Some((engine, conn)) = self.open(id, db).await else {
             return;
         };
         let sql = match engine {
@@ -222,6 +223,7 @@ impl EngineMeter {
     ) -> Result<Relations, String> {
         let (engine, conn) = self
             .open(id, db)
+            .await
             .ok_or_else(|| "the database cannot be opened".to_owned())?;
         let found = async {
             Ok::<_, laravel::Error>(match engine {

@@ -9,11 +9,12 @@
 //! with the package's own table and MySQL admin once more inside the drop's transaction.
 //!
 //! A drop that fails half way may have removed the database already. The backup of a rerun then
-//! fails, so that tenant stays until `tenant:drop <id> --confirm=<id>` finishes it; the purge does
-//! not guess that a missing backup is fine.
+//! fails, so that tenant stays until `tenant:drop <id> --confirm=<id> --now --no-backup` finishes it;
+//! the purge does not guess that a missing backup is fine.
 
 mod backup_hook;
 mod error;
+mod now;
 mod purge;
 mod report;
 #[cfg(feature = "laravel")]
@@ -22,6 +23,9 @@ mod stop_hook;
 
 pub use backup_hook::{BackupBeforeDrop, NoBackup};
 pub use error::DeleteError;
+pub use now::drop_now;
+#[cfg(feature = "laravel")]
+pub(crate) use now::drop_or_give_up;
 pub use purge::purge_due;
 pub use report::{PurgeEntry, PurgeOutcome};
 #[cfg(feature = "laravel")]
@@ -83,6 +87,13 @@ pub trait BeforeDrop: Send + Sync {
         id: &'a TenantId,
         database: &'a DatabaseName,
     ) -> BoxFuture<'a, Result<Option<String>, BackendError>>;
+
+    /// Called once when the tenant was dropped, before [`after_drop`](Self::after_drop). Returns more for
+    /// the note. It cannot undo the drop, so a failure is told there too.
+    #[allow(unused_variables)]
+    fn dropped<'a>(&'a self, id: &'a TenantId) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
 
     /// Called once after every [`before_drop`](Self::before_drop), when the drop has returned or
     /// was not started, also when the hook failed. Lets go of what the hook holds.

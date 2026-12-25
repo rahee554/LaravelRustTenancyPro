@@ -3,10 +3,13 @@
 //! The framework's migrator runs every migration in the set it is given. It cannot filter one, so
 //! a tenant gets a new `Migrations` set that contains only its own modules (see D-001).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use laravel::db::Migrations;
+use laravel_database::db::migrations::MigrationsInternals as _;
 
+use crate::module_file::{MigrationLine, select};
 use crate::modules::{ModuleCatalog, ModuleError, TenantModules};
 
 /// Why a tenant's migration set could not be built.
@@ -18,6 +21,8 @@ pub enum MigrationSetError {
     /// A module is enabled but no migration set was registered for it. Refusing here is safer than
     /// skipping it: a silently skipped module would leave the tenant's schema incomplete.
     Unregistered(String),
+    /// The migrations come from a module file, which has no function for each module.
+    FromFile,
 }
 
 impl std::fmt::Display for MigrationSetError {
@@ -29,6 +34,9 @@ impl std::fmt::Display for MigrationSetError {
                     f,
                     "module `{key}` is enabled but has no migrations registered"
                 )
+            }
+            Self::FromFile => {
+                f.write_str("the modules come from a module file; use `for_tenant` or `lines`")
             }
         }
     }
@@ -49,12 +57,72 @@ pub type MigrationsFn = fn() -> Migrations;
 #[derive(Default, Clone)]
 pub struct ModuleMigrations {
     sets: BTreeMap<&'static str, MigrationsFn>,
+    file: Option<Arc<FileSet>>,
+}
+
+/// Every tenant migration of the application, with the lines of the module file.
+struct FileSet {
+    all: Migrations,
+    lines: Vec<MigrationLine>,
+    /// The modules of the file.
+    modules: BTreeSet<String>,
 }
 
 impl ModuleMigrations {
     /// An empty registry.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The registry of a module file: `lines` names each migration of `all` once.
+    pub(crate) fn of_file(
+        all: Migrations,
+        lines: Vec<MigrationLine>,
+        catalog: &ModuleCatalog,
+    ) -> Self {
+        let modules = catalog.keys().map(str::to_owned).collect();
+        Self {
+            sets: BTreeMap::new(),
+            file: Some(Arc::new(FileSet {
+                all,
+                lines,
+                modules,
+            })),
+        }
+    }
+
+    /// Every migration with its module, in the order they run. A module of `catalog` without a
+    /// registered set is an error.
+    pub fn lines(&self, catalog: &ModuleCatalog) -> Result<Vec<MigrationLine>, MigrationSetError> {
+        if let Some(file) = &self.file {
+            return Ok(file.lines.clone());
+        }
+        let mut lines = Vec::new();
+        for module in catalog.keys() {
+            lines.extend(self.lines_of(module)?);
+        }
+        lines.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(lines)
+    }
+
+    /// The migrations of one module, in the order they run.
+    pub fn lines_of(&self, module: &str) -> Result<Vec<MigrationLine>, MigrationSetError> {
+        let unknown = || MigrationSetError::Unregistered(module.to_owned());
+        if let Some(file) = &self.file {
+            let own = file.lines.iter().filter(|line| line.module == module);
+            return if file.modules.contains(module) {
+                Ok(own.cloned().collect())
+            } else {
+                Err(unknown())
+            };
+        }
+        let migrations = self.sets.get(module).ok_or_else(unknown)?;
+        let line = |name: &&str| MigrationLine {
+            name: (*name).to_owned(),
+            module: module.to_owned(),
+            with: Vec::new(),
+        };
+        Ok(migrations().by_name().keys().map(line).collect())
     }
 
     /// Registers the migrations of one module, usually `my_module::migrations` from a `migrations!`
@@ -71,6 +139,9 @@ impl ModuleMigrations {
         catalog: &ModuleCatalog,
         tenant: &TenantModules,
     ) -> Result<Vec<(String, MigrationsFn)>, MigrationSetError> {
+        if self.file.is_some() {
+            return Err(MigrationSetError::FromFile);
+        }
         tenant
             .in_migration_order(catalog)?
             .into_iter()
@@ -87,11 +158,40 @@ impl ModuleMigrations {
         catalog: &ModuleCatalog,
         tenant: &TenantModules,
     ) -> Result<Migrations, MigrationSetError> {
+        if let Some(file) = &self.file {
+            return file.for_tenant(catalog, tenant);
+        }
         let mut set = Migrations::default();
         for (_, migrations) in self.selection(catalog, tenant)? {
             set.add(migrations());
         }
         Ok(set)
+    }
+}
+
+impl FileSet {
+    fn for_tenant(
+        &self,
+        catalog: &ModuleCatalog,
+        tenant: &TenantModules,
+    ) -> Result<Migrations, MigrationSetError> {
+        for key in tenant.in_migration_order(catalog)? {
+            if !self.modules.contains(&key) {
+                return Err(MigrationSetError::Unregistered(key));
+            }
+        }
+        let registered = self.all.by_name();
+        let mut wanted = Vec::new();
+        for line in select(&self.lines, tenant) {
+            // The file was checked against this set, so each name is there.
+            let migration = registered
+                .get(line.name.as_str())
+                .ok_or_else(|| MigrationSetError::Unregistered(line.module.clone()))?;
+            wanted.push(**migration);
+        }
+        // The build number only names test databases of the framework's own `refresh_database`,
+        // which never takes a tenant's set.
+        Ok(Migrations::__new(0, false, wanted))
     }
 }
 

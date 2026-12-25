@@ -79,6 +79,20 @@ pub fn marked_tenant() -> Result<TenantId, NoTenant> {
     marked(marker()?.as_deref())
 }
 
+/// The tenant whose cache entries the running code may use: the marked one, unless the default
+/// connection is another tenant's. The marker is enough, because the queue releases a job's locks
+/// and reads its debounce record before the tenant's connection is there.
+pub(crate) fn cache_tenant() -> Result<TenantId, NoTenant> {
+    let marker = marker()?;
+    let connection = db::manager().default_connection_name();
+    if marker.is_none() && connection.contains("tenant:") {
+        return Err(NoTenant::ScopeMismatch);
+    }
+    let id = marked(marker.as_deref())?;
+    may_enter(&id, marker.as_deref(), &connection).map_err(|_| NoTenant::ScopeMismatch)?;
+    Ok(id)
+}
+
 /// The raw marker. `Context::current` comes first: `get_hidden` panics outside the application.
 pub(super) fn marker() -> Result<Option<String>, NoTenant> {
     Context::current().ok_or(NoTenant::OutsideApplication)?;

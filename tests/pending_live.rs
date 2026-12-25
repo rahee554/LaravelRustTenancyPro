@@ -102,7 +102,7 @@ async fn a_pre_created_database_becomes_a_tenant_and_the_pool_empties() {
         .await
         .assert_successful()
         .assert_output_contains("Removed 1 database(s).");
-    app.command("tenant:drop acme --confirm=acme")
+    app.command("tenant:drop acme --confirm=acme --now --no-backup")
         .await
         .assert_successful();
 

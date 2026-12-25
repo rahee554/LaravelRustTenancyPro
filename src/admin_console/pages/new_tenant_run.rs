@@ -14,6 +14,7 @@ use crate::admin_console::respond;
 use crate::admin_console::routes::PREFIX;
 use crate::admin_console::store::jobs as store;
 use crate::admin_console::tenant_port::tenant_port;
+use crate::ops::admin::give_up_command;
 
 pub(crate) async fn page(frame: &Frame<'_>, conn: &Connection) -> laravel::Result<Response> {
     let found = job_page::read(frame, conn).await?;
@@ -97,8 +98,8 @@ async fn go_on(conn: &Connection, typed: &Typed) -> laravel::Result<Html> {
         )));
         if begun {
             html = html.part(parts::paragraph(&format!(
-                "To give up an unfinished tenant, run `tenant:drop {id} --confirm={id}` on the \
-                 server."
+                "To give up an unfinished tenant, run `{}` on the server.",
+                give_up_command(id)
             )));
         }
     }

@@ -6,6 +6,7 @@ mod endpoint;
 mod finish;
 mod guard;
 mod list;
+mod mark;
 mod pending;
 mod plan;
 mod remove;

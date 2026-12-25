@@ -64,6 +64,10 @@ impl TenantResolver for QueryResolver {
         let id = TenantId::new(value).map_err(ResolveError::BadQuery)?;
         Ok(Some(TenantKey::Id(id)))
     }
+
+    fn address(&self, path: &str, tenant: &TenantId) -> String {
+        format!("{path}?{}={tenant}", self.name)
+    }
 }
 
 #[cfg(test)]

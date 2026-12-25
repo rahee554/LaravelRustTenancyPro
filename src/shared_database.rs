@@ -88,9 +88,13 @@ impl SharedDatabase {
     ///
     /// # Errors
     ///
-    /// [`SharedDatabaseError`] before `work` is called: another engine, a `read` endpoint, a login that can bypass
-    /// row security, a database with [`problems`](Self::problems), or a transaction of another
-    /// tenant. After that, the error of `work` or of the database.
+    /// [`SharedDatabaseError`] before `work` is called: a tenant with its own database, another
+    /// engine, a `read` endpoint, a login that can bypass row security, a database with
+    /// [`problems`](Self::problems), or a transaction of another tenant. After that, the error of
+    /// `work` or of the database.
+    ///
+    /// Only the record that `scope` was made from is checked: load the tenant again for each job,
+    /// because a record read before the tenant got its own database still leads to its old rows here.
     pub async fn run<T, F>(&self, scope: &TenantScope, work: F) -> laravel::Result<T>
     where
         F: AsyncFnOnce(&mut Transaction<'_>) -> laravel::Result<T>,
@@ -167,6 +171,9 @@ impl SharedDatabase {
     /// A transaction that is set to the tenant of `scope`. A refusal drops the transaction, and with
     /// it the connection, so a setting that was left on it is gone too.
     async fn enter(&self, scope: &TenantScope) -> laravel::Result<Transaction<'static>> {
+        if !scope.is_shared() {
+            return Err(SharedDatabaseError::NotShared.into());
+        }
         let connection = self.connection()?;
         let nested = connection.in_transaction();
         if !nested && !self.checked.load(Ordering::Acquire) {

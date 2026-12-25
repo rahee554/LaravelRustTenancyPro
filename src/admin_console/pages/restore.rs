@@ -14,6 +14,7 @@ use crate::admin_console::registry;
 use crate::admin_console::respond;
 use crate::admin_console::routes::PREFIX;
 use crate::admin_console::tenant_port::{self, tenant_port};
+use crate::ops::backup::BackupScope;
 
 pub(super) async fn page(frame: &Frame<'_>, conn: &Connection) -> laravel::Result<Response> {
     let id = frame.arrival.param.as_deref().unwrap_or_default();
@@ -49,6 +50,7 @@ pub(super) async fn page(frame: &Frame<'_>, conn: &Connection) -> laravel::Resul
             parts::text(tenant.database.as_deref().unwrap_or("Not set")),
         ),
         ("Backup", parts::text(&file.name)),
+        ("Holds", parts::text(file.scope.label())),
         ("Taken", when),
         (
             "Size",
@@ -59,20 +61,33 @@ pub(super) async fn page(frame: &Frame<'_>, conn: &Connection) -> laravel::Resul
             parts::text(if file.manifest { "Yes" } else { "Missing" }),
         ),
     ]);
-    let lost = format!(
-        "All data of this tenant is replaced by the data of this backup. Everything written after \
-         {taken} is lost."
-    );
-    let mut says = vec![
-        lost.as_str(),
-        "A backup of the present data is written first. If that fails, nothing is restored.",
+    let (replaced, stays) = match file.scope {
+        BackupScope::Database => (
+            "The tenant's database is replaced by the one in this backup.",
+            Some("The tenant's files are not in this backup and stay as they are."),
+        ),
+        BackupScope::Files => (
+            "All files of the tenant are replaced by the files in this backup.",
+            Some("The tenant's database is not in this backup and stays as it is."),
+        ),
+        BackupScope::Both => (
+            "The tenant's database and all its files are replaced by those in this backup.",
+            None,
+        ),
+    };
+    let lost = format!("{replaced} Everything written there after {taken} is lost.");
+    let mut says = vec![lost.as_str()];
+    says.extend(stays);
+    says.extend([
+        "The backup is checked completely first, and what is there now is backed up. If that fails, nothing is restored.",
         "The tenant stays as it is now. Activate it when you have looked at the data.",
-    ];
-    if file.name.ends_with(".sql") {
+    ]);
+    if file.in_place {
         says.push(
             "If the restore stops half way, the database holds part of the data: restore again, or \
              restore the backup that was written first.",
         );
+        says.extend(confirm::left_out());
     }
     let content = confirm::changed(frame)
         .part(parts::heading("Restore this backup"))

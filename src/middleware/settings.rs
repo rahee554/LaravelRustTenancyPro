@@ -1,14 +1,13 @@
 //! Timeouts and connection configuration for tenant connections.
 
-use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{PoisonError, RwLock};
 
 use laravel::config::database::{ConnectionConfig, MySqlOptions, Source, SslMode};
 use laravel::time::ExactDuration;
 
 use crate::config::TenancyConfig;
 use crate::database::endpoint::split_endpoint;
+use crate::servers::pins;
 use crate::tenant::Tenant;
 
 /// Timeouts applied to every tenant connection.
@@ -49,7 +48,7 @@ impl ConnectionSettings {
             .username(db.username.as_str())
             .password(db.password.expose())
             .database(db.name.as_str());
-        let options = match verified_ca(host, port) {
+        let options = match pins::ca_for(host, port) {
             Some(ca) => options.ssl_mode(SslMode::VerifyFull).ssl_root_cert(&ca),
             None => options,
         };
@@ -58,30 +57,6 @@ impl ConnectionSettings {
         config.idle_timeout = Some(self.idle_timeout);
         Ok(config)
     }
-}
-
-/// Tenant servers whose certificate must be verified, by lower-cased host and port, with the CA
-/// file. Entries are only ever added or replaced, so a connection never loses the requirement.
-static VERIFIED: RwLock<BTreeMap<(String, u16), String>> = RwLock::new(BTreeMap::new());
-
-/// From now on every MySQL and MariaDB tenant configuration for `server` (`host[:port]`) verifies
-/// the certificate and host name against `ca_file`.
-#[cfg_attr(not(feature = "mysql"), allow(dead_code))]
-pub(crate) fn require_verified_tls(server: &str, ca_file: &str) -> Result<(), HostError> {
-    let (host, port) = split_host_port(server)?;
-    VERIFIED
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert((host.to_ascii_lowercase(), port), ca_file.to_owned());
-    Ok(())
-}
-
-fn verified_ca(host: &str, port: u16) -> Option<String> {
-    VERIFIED
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&(host.to_ascii_lowercase(), port))
-        .cloned()
 }
 
 /// `config` for a MariaDB server: the same options, with MariaDB's SQL

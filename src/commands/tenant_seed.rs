@@ -40,12 +40,13 @@ use laravel::container::{Inject, Registrar};
 use laravel::context::Context;
 use laravel::db;
 
-use crate::backend::TenancyBackend;
+use crate::backend::{BackendError, BackendResult, TenancyBackend};
 use crate::commands::TenantModuleStore;
 use crate::config::TenancyConfig;
 use crate::domain::Domain;
+use crate::identity::admission;
 use crate::middleware::{ConnectionSettings, TenantEngine, registered_engines};
-use crate::modules::CORE;
+use crate::modules::TenantModules;
 use crate::optional::optional;
 use crate::plan::Target;
 use crate::pool::PoolLimits;
@@ -95,9 +96,11 @@ impl TenantSeed {
             return Ok(());
         }
         let target = SeedTarget::on_private_connection(scope, seed_connection_name(&tenant.id));
+        engine.ready(&tenant.id, &tenant.database.name).await;
         let config = connection_config(engine, &tenant)?;
         // Held to the end of the command: dropping it (also on unwind) removes what was added.
         let _added = register(target.connection(), config, engine, &tenant)?;
+        verified(target.connection(), &tenant).await.map_err(fail)?;
         let report = seed_modules(
             &*ledger,
             &seeders,
@@ -194,7 +197,11 @@ async fn enabled_in_store(id: &TenantId, module: &str) -> laravel::Result<Option
         .await
         .map_err(fail)?
         .ok_or_else(|| fail(format!("tenant `{id}` is unknown")))?;
-    Ok(Some(module == CORE || stored.iter().any(|m| m == module)))
+    // With what the stored ones need, as for migrations: a module that came in through a new
+    // `needs` has its tables but no row.
+    let enabled = TenantModules::from_selection(store.catalog(), stored.iter().map(String::as_str))
+        .map_err(|_| fail("the tenant has a module the code does not know"))?;
+    Ok(Some(enabled.allows(module)))
 }
 
 /// The tenant's connection configuration on `engine`, with the pool size and timeouts of the
@@ -212,6 +219,13 @@ fn connection_config(engine: &TenantEngine, tenant: &Tenant) -> laravel::Result<
             limits.max_connections(),
         )
         .map_err(fail)
+}
+
+/// The registered connection is the tenant's, before a seeder uses it.
+async fn verified(name: &str, tenant: &Tenant) -> BackendResult<()> {
+    let connection = db::connection(name)
+        .map_err(|_| BackendError::new("the tenant's connection is not registered"))?;
+    admission::private(&connection, tenant).await
 }
 
 /// The command's private connection name for `id`, `seed:tenant:<id>`. The id is validated

@@ -103,7 +103,8 @@ pub fn plan_status_change(
     if new_status.is_servable() && stored.provisioning {
         return Err(refusal(format!(
             "refusing: tenant `{id}` is still being provisioned; finish it with the same \
-             `tenant:create` or remove it with `tenant:drop {id} --confirm={id}`"
+             `tenant:create` or remove it with `{}`",
+            super::give_up_command(id.as_str())
         )));
     }
     Ok(StatusPlan::Change {

@@ -8,7 +8,7 @@ use super::owner::Owner;
 use crate::admin_console::tests::central;
 
 const UNREAD: &str = "Open errors could not be read, so rows are not marked for them.";
-const MISSING: &str = "<code>tenancy_error_log</code> is missing: run <code>migrate</code>";
+const MISSING: &str = "<code>tenancy_error_log</code> is missing, or this login may not read it: run <code>migrate</code>";
 const OFF: &str = "The error log is off";
 
 async fn run(owner: &Owner, statement: &'static str) {

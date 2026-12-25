@@ -21,7 +21,8 @@ use crate::ops::backup::partial::Partial;
 use crate::ops::backup::process::claim_file;
 use crate::ops::backup::{BackupError, BackupReport};
 use crate::ops::restore::{RestoreReport, RestoreRequest, guard};
-use crate::sqlite::{SqliteDirectory, SqliteError, TenantFile, copy};
+use crate::sqlite::{SqliteDirectory, SqliteError, TenantFile, copy, dropping, mark};
+use crate::tenant::TenantId;
 
 const ENGINE: &str = "sqlite";
 
@@ -58,10 +59,10 @@ struct Staged {
 fn stage(
     opened: &mut Opened,
     live: &Path,
-    routines: bool,
+    (tenant, force, routines): (&TenantId, bool, bool),
     cancel: &Cancel,
 ) -> Result<Staged, BackupError> {
-    let path = beside(live, ".restoring");
+    let path = beside(live, dropping::RESTORING);
     // The caller holds the tenant's lock, so a copy that is there is what a crash left.
     for leftover in ["", "-wal", "-shm", "-journal"] {
         match std::fs::remove_file(beside(&path, leftover)) {
@@ -90,6 +91,8 @@ fn stage(
             "the backup holds triggers; they are accepted only with --allow-routines".to_owned(),
         ));
     }
+    // In the copy, so that the data and whose it is are replaced in one transaction.
+    mark::stamp(&path, tenant, force)?;
     Ok(Staged { path, guard })
 }
 
@@ -107,6 +110,13 @@ fn put_in_place(staged: Staged, live: &Path, cancel: &Cancel) -> Result<(), Back
         ));
     }
     staged.guard.publish(live).map(drop)
+}
+
+/// The file that a drop which was cut off left aside.
+pub(super) async fn put_back(files: &SqliteDirectory, job: Job<'_>) -> Result<(), BackupError> {
+    dropping::recover(files, job.tenant, &job.db.name)
+        .await
+        .map_err(|error| BackupError::Refused(error.to_string()))
 }
 
 impl TenantBackups<'_> {
@@ -164,9 +174,10 @@ impl TenantBackups<'_> {
         let real = opened.real.clone();
         let (stop, limit) = (&self.stop, self.settings.timeout);
         let (held, routines) = (job.lock.clone(), self.settings.routines);
+        let (owner, force) = (tenant.clone(), request.force);
         let staged = offload(Some(stop.clone()), limit, move |cancel: &Cancel| {
             let _held = held;
-            stage(&mut opened, live.path(), routines, cancel)
+            stage(&mut opened, live.path(), (&owner, force, routines), cancel)
         })
         .await?;
         // The backup is accepted; only now is the safety copy worth taking.
@@ -182,6 +193,12 @@ impl TenantBackups<'_> {
         // The status may have changed while the backup ran, and the file may have been swapped.
         guard::check_target(admin, tenant, db, request.live).await?;
         let live = TenantFile::for_tenant(files, tenant, &db.name).map_err(refused)?;
+        if let Err(cause) = job.before_load().await {
+            return Err(BackupError::NotRestored {
+                cause: Box::new(cause),
+                pre_restore_backup,
+            });
+        }
         let held = job.lock.clone();
         let loaded = offload(Some(stop.clone()), limit, move |cancel: &Cancel| {
             let _held = held;

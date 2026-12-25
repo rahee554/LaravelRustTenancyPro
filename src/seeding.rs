@@ -176,6 +176,18 @@ impl ModuleSeeders {
         self.seeders.contains_key(module)
     }
 
+    /// The seeder registered under `name`.
+    #[cfg(feature = "laravel")]
+    pub(crate) fn get(&self, name: &str) -> Option<&SeederFn> {
+        self.seeders.get(name)
+    }
+
+    /// Every name with a seeder, sorted.
+    #[cfg(feature = "laravel")]
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.seeders.keys().map(String::as_str)
+    }
+
     /// Runs the module's seeder for `target`. The seeder function itself is called inside the
     /// entered connection too, so work it does before returning its future also sees the tenant's
     /// connection.

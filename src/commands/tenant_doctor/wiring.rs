@@ -78,8 +78,8 @@ impl Wiring {
 
     /// One finding per missing part, or one `ok`.
     pub(super) fn report(&self, report: &mut Report) {
-        const REGISTER: &str =
-            "register it in `with_services` (MysqlTenancy::register registers every port)";
+        const REGISTER: &str = "register it in `with_services` (MysqlTenancy, PostgresTenancy and \
+             TenancyModules::with_backend register every port)";
         let mut complete = true;
         for (present, name) in [
             (self.backend.is_some(), "TenancyBackend"),

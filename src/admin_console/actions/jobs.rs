@@ -7,6 +7,7 @@ use crate::admin_console::auth::csrf;
 use crate::admin_console::jobs::{self, JobKind, NewRun, Options, Started};
 use crate::admin_console::registry;
 use crate::admin_console::store::jobs as store;
+use crate::ops::backup::BackupScope;
 
 use super::Post;
 
@@ -20,6 +21,7 @@ struct JobForm {
     tenant: Option<String>,
     /// `list` on a form of the tenants list.
     from: Option<String>,
+    scope: Option<String>,
 }
 
 async fn form(request: &mut Request) -> Option<(JobForm, String)> {
@@ -32,11 +34,25 @@ pub(super) async fn backup(post: &Post<'_>, request: &mut Request) -> laravel::R
     let Some((form, key)) = form(request).await else {
         return Ok(incomplete(post));
     };
-    let Some(tenant) = registry::find(post.conn, post.id()).await? else {
+    // Nothing said is the database, as in `tenant:backup`.
+    let scope = match form.scope.as_deref() {
+        None => Some(BackupScope::default()),
+        Some(text) => BackupScope::parse(text),
+    };
+    let Some(scope) = scope else {
+        return Ok(incomplete(post));
+    };
+    // The page of all backups has a field for the tenant; a tenant's own page names it in the path.
+    let id = match post.arrival.param.as_deref() {
+        Some(id) => id,
+        None => form.tenant.as_deref().unwrap_or_default().trim(),
+    };
+    let options = Options::default().with("scope", scope.name());
+    let Some(tenant) = registry::find(post.conn, id).await? else {
         return Ok(unknown(post));
     };
     let targets = std::slice::from_ref(&tenant.id);
-    let started = run(post, JobKind::Backup, targets, Options::default(), &key).await?;
+    let started = run(post, JobKind::Backup, targets, options, &key).await?;
     Ok(match started {
         Started::New(job) | Started::Same(job) => {
             let page = format!("/jobs/{job}");

@@ -52,16 +52,19 @@ fn create_database(path: PathBuf, sql: &str) {
     conn.execute_batch(sql).expect("create test tables");
 }
 
+fn settings() -> ConnectionSettings {
+    ConnectionSettings {
+        acquire_timeout: ExactDuration::from(Duration::from_secs(10)),
+        idle_timeout: ExactDuration::from(Duration::from_secs(60)),
+    }
+}
+
 /// The parts that live in one process.
 fn process(dir: &Path, loader: &Arc<Loader>, limits: PoolLimits) -> (PoolBudget, TenantJobRuntime) {
     let pools = PoolBudget::new(limits);
-    let settings = ConnectionSettings {
-        acquire_timeout: ExactDuration::from(Duration::from_secs(10)),
-        idle_timeout: ExactDuration::from(Duration::from_secs(60)),
-    };
     let engine = TenantEngine::sqlite(SqliteDirectory::flat(dir).expect("scratch dir"));
     let runtime =
-        TenantJobRuntime::new(loader.clone(), pools.clone(), settings).with_engine(engine);
+        TenantJobRuntime::new(loader.clone(), pools.clone(), settings()).with_engine(engine);
     (pools, runtime)
 }
 
@@ -117,6 +120,12 @@ impl Fixture {
     pub(crate) fn restart(&mut self) {
         let limits = self.pools.limits();
         (self.pools, self.runtime) = process(&self.dir, &self.loader, limits);
+    }
+
+    /// A runtime on this fixture's files and pools that loads its tenants with `loader`.
+    pub(crate) fn runtime_with(&self, loader: Arc<dyn TenantLoader>) -> TenantJobRuntime {
+        let engine = TenantEngine::sqlite(SqliteDirectory::flat(&self.dir).expect("scratch dir"));
+        TenantJobRuntime::new(loader, self.pools.clone(), settings()).with_engine(engine)
     }
 
     /// An application whose default connection is the central test database.

@@ -1,4 +1,4 @@
-//! The manifest beside a SQLite or PostgreSQL backup: which tenant, engine and database it is of,
+//! The manifest beside a SQLite or PostgreSQL backup, or an archive of files: which tenant, engine and database it is of,
 //! and the SHA-256 of the file.
 //!
 //! A MySQL dump names its database and ends with a completion line, so it needs none. The other two
@@ -24,6 +24,7 @@ const MAX_BYTES: u64 = 4096;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Manifest {
     pub(crate) tenant: String,
+    /// `sqlite`, `postgres`, or `files` for an archive of the tenant's files.
     pub(crate) engine: String,
     pub(crate) database: String,
     /// The PostgreSQL schema that was dumped.

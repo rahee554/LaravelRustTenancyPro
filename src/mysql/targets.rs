@@ -6,11 +6,12 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Connection, Driver, Migrations};
 
 use crate::backend::BackendResult;
+use crate::identity::admission;
 use crate::middleware::as_mariadb;
 use crate::modules::TenantModules;
 use crate::plan::Target;
 use crate::pool::ConnectionEngine;
-use crate::tenant::TenantId;
+use crate::tenant::{Tenant, TenantId};
 
 use super::backend::MysqlBackend;
 use super::central::{connection, fail, fetch_row};
@@ -57,7 +58,8 @@ impl MysqlBackend {
 
     /// A connection configuration for `target`: the central connection's own, or the tenant's
     /// built from its row. `max_connections` applies to tenants only. A tenant that is not on MySQL
-    /// or MariaDB is refused.
+    /// or MariaDB is refused, and so is a database that is not the tenant's
+    /// ([`crate::identity`]).
     pub(super) async fn config_for(
         &self,
         target: &Target,
@@ -68,30 +70,45 @@ impl MysqlBackend {
                 .configuration(&self.settings.central_connection)
                 .map_err(|e| fail("central database connection is unavailable", e)),
             Target::Tenant(id) => {
-                let conn = connection(&self.settings.central_connection)?;
-                let id = TenantId::new(id.as_str()).map_err(|e| fail("invalid tenant id", e))?;
-                let row = fetch_row(&conn, id.as_str())
-                    .await?
-                    .ok_or_else(|| fail("tenant is unknown", id.as_str()))?;
-                let tenant = row
-                    .into_tenant(&self.settings)
-                    .map_err(|e| fail("tenant cannot be loaded", e))?;
-                let engine = tenant.database.engine;
-                ensure_mysql(engine).await?;
-                verify_tenant(&self.settings, &tenant.database).await?;
-                let config = self
-                    .settings
-                    .connections
-                    .connection_config(&tenant, max_connections)
-                    .map_err(|e| fail("tenant database settings are invalid", e))?;
-                let driver = match engine {
-                    Some(ConnectionEngine::MariaDb) => Driver::MariaDb,
-                    Some(_) => Driver::MySql,
-                    None => self.tenant_driver(&conn),
-                };
-                Ok(with_sql_of(driver, config))
+                let tenant = self.tenant(id).await?;
+                let config = self.tenant_config(&tenant, max_connections).await?;
+                admission::config(&config, &tenant.id, &tenant.database).await?;
+                Ok(config)
             }
         }
+    }
+
+    /// The tenant of the central row.
+    pub(super) async fn tenant(&self, id: &str) -> BackendResult<Tenant> {
+        let conn = connection(&self.settings.central_connection)?;
+        let id = TenantId::new(id).map_err(|e| fail("invalid tenant id", e))?;
+        fetch_row(&conn, id.as_str())
+            .await?
+            .ok_or_else(|| fail("tenant is unknown", id.as_str()))?
+            .into_tenant(&self.settings)
+            .map_err(|e| fail("tenant cannot be loaded", e))
+    }
+
+    /// The configuration of `tenant`, whose database is not checked here.
+    pub(super) async fn tenant_config(
+        &self,
+        tenant: &Tenant,
+        max_connections: u32,
+    ) -> BackendResult<ConnectionConfig> {
+        let engine = tenant.database.engine;
+        ensure_mysql(engine).await?;
+        verify_tenant(&self.settings, &tenant.database).await?;
+        let config = self
+            .settings
+            .connections
+            .connection_config(tenant, max_connections)
+            .map_err(|e| fail("tenant database settings are invalid", e))?;
+        let driver = match engine {
+            Some(ConnectionEngine::MariaDb) => Driver::MariaDb,
+            Some(_) => Driver::MySql,
+            None => self.tenant_driver(&connection(&self.settings.central_connection)?),
+        };
+        Ok(with_sql_of(driver, config))
     }
 
     /// Which SQL a tenant whose row names no engine needs. It lives on the admin connection's

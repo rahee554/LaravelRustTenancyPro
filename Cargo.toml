@@ -59,13 +59,23 @@ serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 tokio = { version = "1", default-features = false, features = ["rt", "sync"], optional = true }
 
+# Backups of a tenant's files (src/ops/tenant_backup/scoped/): everything is read and written through
+# one open folder, so no link and no name leads out of it. The framework's local disk is built on it, so
+# it is already in Cargo.lock through laravel-rust-http; no new crate is added.
+cap-std = { version = "4", optional = true }
+
+# How many names (hard links) an open file has. The standard library has no stable call for it on
+# Windows, and this crate allows no `unsafe`. Already in Cargo.lock; no new crate is added.
+[target.'cfg(windows)'.dependencies]
+winapi-util = { version = "0.1.11", optional = true }
+
 # docs.rs builds the default features unless told otherwise, and most of this API is behind one.
 [package.metadata.docs.rs]
 all-features = true
 
 [features]
 default = []
-laravel = ["dep:serde", "dep:serde_json", "dep:futures-util", "dep:laravel-rust", "dep:laravel_database", "dep:laravel_core", "dep:laravel_workflow", "dep:sha2", "dep:tracing", "laravel-rust/database-mysql", "dep:tokio"]
+laravel = ["dep:cap-std", "dep:winapi-util", "dep:serde", "dep:serde_json", "dep:futures-util", "dep:laravel-rust", "dep:laravel_database", "dep:laravel_core", "dep:laravel_workflow", "dep:base64", "dep:sha2", "dep:tracing", "laravel-rust/database-mysql", "dep:tokio"]
 mysql = ["laravel", "dep:laravel_database", "dep:hmac"]
 # PostgreSQL tenant databases (src/postgres/): typed connection options, pool routing and a database
 # manager, and opt-in role per tenant (ADR-0010). Turns on the framework's own PostgreSQL driver, plus
@@ -80,7 +90,7 @@ sqlite = ["laravel-rust?/database-sqlite", "dep:rusqlite", "dep:sha2"]
 # Throw-away SQLite tenants for an application's own tests (src/testing.rs). Never a default; a
 # release build with it on does not compile. Enable it in [dev-dependencies] only.
 testing = ["laravel", "sqlite"]
-# Lets the tests build the framework's Redis cache store (see src/cache/tests/redis.rs).
+# Redis for the `tenant` cache store (TENANCY_PRO_CACHE_BACKEND=redis, src/cache/isolated/redis.rs).
 redis = ["laravel", "laravel-rust/redis"]
 # The test page of the Admin Console (src/central_console/, ADR-0011), so it turns `admin-console`
 # on. Off by default; a feature alone is not a boundary (features unify), so it also needs

@@ -41,7 +41,7 @@ pub(super) async fn run(ctx: &ItemContext) -> Result<String, String> {
     let request = RestoreRequest::new(id, &plan.file.name)
         .confirmed(id)
         .backup(Some(PreRestoreBackup::now(routines)));
-    match backups::restore_with(port.admin(), &request, false, ctx.stop.clone()).await {
+    match backups::restore_scope_with(port.admin(), &request, false, ctx.stop.clone()).await {
         Ok(report) => {
             let before = report
                 .pre_restore_backup
@@ -49,10 +49,19 @@ pub(super) async fn run(ctx: &ItemContext) -> Result<String, String> {
                 .and_then(std::path::Path::file_name)
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            Ok(format!(
-                "Restored from {}. The data from before is in {before}. The tenant is still {}.",
+            let mut words = format!(
+                "Restored from {}. What was there before is in {before}. The tenant is still {}.",
                 plan.file.name, plan.tenant.status
-            ))
+            );
+            for more in [report.unchanged()]
+                .into_iter()
+                .chain(report.warnings.iter().map(String::as_str))
+                .filter(|more| !more.is_empty())
+            {
+                words.push(' ');
+                words.push_str(more);
+            }
+            Ok(named(id, &words).await)
         }
         Err(error) => Err(named(id, &error.to_string()).await),
     }

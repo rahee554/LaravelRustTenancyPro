@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::connection::{ConnectionEngine, ConnectionSink, connection_name_of};
-use super::lease::PoolLease;
+use super::lease::{Check, PoolLease};
 use super::limits::PoolLimits;
 use super::places::Places;
 use super::read_time::ReadTime;
@@ -79,6 +79,10 @@ pub(super) struct Slot {
     /// The sink's tenant-file directory ([`ConnectionSink::directory`]), `None` for a server
     /// engine. Never reused by a caller of another directory. Never printed.
     pub(super) directory: Option<PathBuf>,
+    /// The sink's [`ConnectionSink::pin`] at the registration.
+    pin: Option<String>,
+    /// Runs once before the first use of this registration.
+    check: Check,
     pub(super) leases: u64,
     /// Value of `State::clock` at the last acquire or release; smaller is less recently used.
     pub(super) last_used: u64,
@@ -183,6 +187,7 @@ impl PoolBudget {
     ) -> Result<PoolLease, PoolError> {
         let engine = sink.engine();
         let directory = sink.directory();
+        let pin = sink.pin();
         let stored = tenant.database.engine;
         if stored.is_some_and(|stored| stored != engine) {
             return Err(PoolError::EngineMismatch);
@@ -208,11 +213,21 @@ impl PoolBudget {
                     || (same_place(&slot.database, &tenant.database)
                         && read.is_before(slot.read)) =>
             {
+                let pinned = slot.pin.as_deref() == pin;
+                // The pool must be opened again, and an older login may be gone already.
+                if !pinned && slot.database != tenant.database {
+                    return Err(PoolError::SettingsChanged);
+                }
                 if let Some(slot) = state.pools.get_mut(&tenant.id) {
+                    if !pinned {
+                        sink.register(&slot.name, tenant, self.limits.max_connections());
+                        slot.pin = pin.map(str::to_owned);
+                        slot.check = Check::default();
+                    }
                     slot.read = slot.read.later(read);
                     slot.leases += 1;
                     slot.last_used = now;
-                    return Ok(self.lease(&tenant.id, slot.name.clone()));
+                    return Ok(self.lease(&tenant.id, slot));
                 }
             }
             Some(slot) if slot.leases > 0 && same_place(&slot.database, &tenant.database) => {
@@ -222,10 +237,12 @@ impl PoolBudget {
                 if let Some(slot) = state.pools.get_mut(&tenant.id) {
                     sink.register(&slot.name, tenant, self.limits.max_connections());
                     slot.database = tenant.database.clone();
+                    slot.pin = pin.map(str::to_owned);
+                    slot.check = Check::default();
                     slot.read = read;
                     slot.leases += 1;
                     slot.last_used = now;
-                    return Ok(self.lease(&tenant.id, slot.name.clone()));
+                    return Ok(self.lease(&tenant.id, slot));
                 }
             }
             Some(slot) => {
@@ -264,19 +281,30 @@ impl PoolBudget {
 
         let name = connection_name_of(&tenant.id);
         sink.register(&name, tenant, self.limits.max_connections());
-        state.pools.insert(
-            tenant.id.clone(),
-            Slot {
-                name: name.clone(),
-                database: tenant.database.clone(),
-                read,
-                engine,
-                directory: directory.map(Path::to_path_buf),
-                leases: 1,
-                last_used: now,
-            },
-        );
-        Ok(self.lease(&tenant.id, name))
+        let slot = Slot {
+            name,
+            database: tenant.database.clone(),
+            read,
+            engine,
+            directory: directory.map(Path::to_path_buf),
+            pin: pin.map(str::to_owned),
+            check: Check::default(),
+            leases: 1,
+            last_used: now,
+        };
+        let lease = self.lease(&tenant.id, &slot);
+        state.pools.insert(tenant.id.clone(), slot);
+        Ok(lease)
+    }
+
+    /// Asks and updates the memory of places without a pool, for a tenant in the shared database.
+    /// That is a place too: a tenant can move between it and a database of its own.
+    pub(crate) fn admit(&self, tenant: &Tenant, read: ReadTime) -> Result<(), PoolError> {
+        if lock(&self.state).places.admit(tenant, read) {
+            Ok(())
+        } else {
+            Err(PoolError::SettingsChanged)
+        }
     }
 
     /// Whether [`acquire_read`](Self::acquire_read) refuses this record for its age, so reading it
@@ -286,8 +314,9 @@ impl PoolBudget {
         lock(&self.state).places.is_outdated(tenant, read)
     }
 
-    fn lease(&self, tenant: &TenantId, connection: String) -> PoolLease {
-        PoolLease::new(Arc::clone(&self.state), tenant.clone(), connection)
+    fn lease(&self, tenant: &TenantId, slot: &Slot) -> PoolLease {
+        let (name, check) = (slot.name.clone(), slot.check.clone());
+        PoolLease::new(Arc::clone(&self.state), tenant.clone(), name, check)
     }
 
     /// Unregisters `tenant`'s pool if it is open and has no lease (for example after its

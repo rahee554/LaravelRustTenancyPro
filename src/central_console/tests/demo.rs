@@ -54,6 +54,7 @@ async fn identity(site: &Site, id: &str) -> laravel::testing::TestResponse {
     site.app
         .get(format!("http://{id}.local{}/identity", access.api))
         .header(PASS_HEADER, access.pass().expose())
+        .header("accept", "application/json")
         .await
 }
 
@@ -181,6 +182,8 @@ async fn a_tenant_the_demo_did_not_make_is_never_restored_or_deleted() {
     }
 }
 
+/// The test page's own pass gets a request no further than anybody's, and a test says that the
+/// tenant is in maintenance instead of passing.
 #[laravel::test]
 async fn maintenance_answers_503_for_one_tenant_and_ends_again() {
     let (site, owner) = started(Folder::new("demo-maintenance")).await;
@@ -189,6 +192,9 @@ async fn maintenance_answers_503_for_one_tenant_and_ends_again() {
     let closed = identity(&site, "tenant1").await;
     closed.assert_status(503);
     assert!(closed.text().contains("Back at 10:30"), "{}", closed.text());
+    let ran = job(&site, &owner, "run?feature=identity&tenant=tenant1&n=1&c=1").await;
+    assert_eq!(ran["status"], "not_tested", "{ran}");
+    assert!(ran.to_string().contains("in maintenance"), "{ran}");
     identity(&site, "tenant2").await.assert_status(200);
     let off = "operate?action=maintenance-off&tenant=tenant1";
     assert_eq!(job(&site, &owner, off).await["status"], "pass");

@@ -7,7 +7,7 @@
 //! and writes nothing.
 //!
 //! The command runs in its own process, so it cannot clear a web server's tenant cache. Servers see
-//! the new status when their cache entry expires, or at once when the application calls
+//! the new status within about 30 seconds with `TenancyServiceProvider`, or at once when the application calls
 //! `registry().invalidate_tenant(&id)` (for example from a `TenantActivated` or `TenantSuspended`
 //! listener). The command prints that reminder after a change.
 
@@ -15,6 +15,7 @@ use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
 
 use crate::ops::admin::{AdminError, CentralTenants, TenantAdmin, set_status, status_name};
+use crate::request_path::FOLLOWED;
 use crate::tenant::TenantStatus;
 
 fn failure(err: AdminError) -> laravel::Error {
@@ -40,10 +41,11 @@ async fn run(
         console.line(format!("Tenant {id} is already {now}; nothing changed."));
     } else {
         console.line(format!("Tenant {id}: {} -> {now}", status_name(previous)));
-        console.line(
-            "Running servers see this when their tenant cache entry expires, or at once after \
-             the application calls registry().invalidate_tenant for this tenant.",
-        );
+        console.line(format!(
+            "Running servers follow within {FOLLOWED}, or at once after the application calls \
+             registry().invalidate_tenant for this tenant. An application without \
+             TenancyServiceProvider follows when TENANCY_PRO_CACHE_TTL ends."
+        ));
     }
     Ok(())
 }

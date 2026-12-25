@@ -163,3 +163,20 @@ fn a_failed_user_drop_keeps_the_record_and_says_so() {
     );
     assert_eq!(admin.sent.borrow().len(), 2);
 }
+
+/// A create that stopped before it made its database leaves a row that names somebody else's.
+#[test]
+fn a_tenant_that_made_no_database_is_dropped_without_a_statement() {
+    let id = TenantId::new("acme").unwrap();
+    let account = (
+        tenant_user_name(&db()),
+        DbHost::new("10.0.%").expect("a host"),
+    );
+    for (foreign, statements) in [(true, 0), (false, 2)] {
+        let admin = Recorder::default();
+        let name = db();
+        let done = drop_what_it_made(&admin, &id, &name, Some(&account), foreign);
+        block_on(done).unwrap();
+        assert_eq!(admin.sent.borrow().len(), statements, "foreign: {foreign}");
+    }
+}

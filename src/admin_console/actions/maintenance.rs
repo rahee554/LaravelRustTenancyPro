@@ -13,6 +13,7 @@ use crate::maintenance::{
 };
 use crate::ops::maintenance::{end_maintenance, start_maintenance};
 use crate::optional::optional;
+use crate::request_path::unseen;
 use crate::tenant::TenantId;
 
 use super::Post;
@@ -92,6 +93,12 @@ pub(super) async fn submit(post: &Post<'_>, request: &mut Request) -> laravel::R
     if let Some(cache) = optional::<MaintenanceCache>().await? {
         cache.invalidate();
     }
+    // Never say that visitors are stopped when they are not.
+    if done.is_ok()
+        && let Some(why) = visitors_do_not_see(&scope, on).await
+    {
+        return Ok(post.refuse(StatusCode::CONFLICT, &why));
+    }
     Ok(match done {
         Ok(()) => {
             let what = if on {
@@ -104,4 +111,21 @@ pub(super) async fn submit(post: &Post<'_>, request: &mut Request) -> laravel::R
         }
         Err(why) => post.refuse(unprocessable, &why),
     })
+}
+
+/// Why the change that was just saved does not reach visitors, with the line that is missing.
+async fn visitors_do_not_see(scope: &MaintenanceScope, on: bool) -> Option<String> {
+    let state = if on {
+        "Maintenance is saved, but visitors do not see it."
+    } else {
+        "Maintenance is removed here, but visitors still see it."
+    };
+    match unseen(scope, on).await {
+        Ok(why) => why.map(|why| format!("{state} {why}")),
+        Err(error) => {
+            let error = laravel::Error::msg(error.to_string());
+            crate::admin_console::audit_log::log_failure("maintenance", &error);
+            Some("The change is saved, but it could not be read back.".to_owned())
+        }
+    }
 }

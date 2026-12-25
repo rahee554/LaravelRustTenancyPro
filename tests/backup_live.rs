@@ -1,15 +1,13 @@
 //! BACKUP-001 live round trip: `backup_tenant` then `restore_tenant` with the real `mysqldump`
 //! and `mysql` against a disposable database.
 //!
-//! Ignored by default. To run it, create an empty throw-away database and a login that owns it, put
-//! `mysqldump` and `mysql` on `PATH`, and run
+//! Ignored by default. To run it, put `mysqldump` and `mysql` on `PATH`, and run
 //! `TENANCY_PRO_TEST_MYSQL_URL=mysql://user:password@host/database cargo test --features mysql --test backup_live -- --ignored`.
-//! The URL has no port (the tools are called with `--host` only). Never point it at real data:
-//! the tests drop and recreate the tables `af_round_trip`, `af_hostile` and `af_routines` in that
-//! database, and the routine test also a trigger, a procedure, a function and an event. That test
-//! needs TRIGGER, CREATE ROUTINE, ALTER ROUTINE and EVENT as well.
+//! with a login of a throw-away server that may create databases. A restore empties the database it
+//! goes into, so each test makes and drops one of its own (`tp_backup_live_*`); the one in the URL is
+//! only connected to.
 //!
-//! The login needs, on that database: SELECT, INSERT, CREATE, DROP, ALTER, INDEX, LOCK TABLES and
+//! On its database a tenant's login needs: SELECT, INSERT, CREATE, DROP, ALTER, INDEX, LOCK TABLES and
 //! SHOW VIEW (what `mysqldump --single-transaction --skip-routines --skip-triggers --skip-events`
 //! reads and what the dump writes back; routines, triggers and events are off by default, owner
 //! decision Q-0008). The backup passes `--set-gtid-purged=OFF`, so a GTID server writes no
@@ -22,7 +20,7 @@ use std::fs::File;
 
 use backup_common::*;
 use laravel_rust_tenancy_pro::ops::backup::{
-    BackupSettings, ProcessRunner, SystemRunner, ToolIo, backup_tenant,
+    BackupError, BackupSettings, ProcessRunner, SystemRunner, ToolIo, backup_tenant,
 };
 use laravel_rust_tenancy_pro::ops::restore::{PreRestoreBackup, restore_command, restore_tenant};
 use laravel_rust_tenancy_pro::{DatabaseName, Secret, TenantDatabase, TenantStatus};
@@ -63,15 +61,58 @@ fn query(
     std::fs::read_to_string(&output).unwrap()
 }
 
+/// A new, empty database of this test's own on the server of `TENANCY_PRO_TEST_MYSQL_URL`. Dropped at
+/// the end, also of a failed test.
+struct Own {
+    server: TenantDatabase,
+    db: TenantDatabase,
+    dir: std::path::PathBuf,
+}
+
+impl Own {
+    fn new(name: &str) -> Self {
+        let url = std::env::var("TENANCY_PRO_TEST_MYSQL_URL").expect(
+            "set TENANCY_PRO_TEST_MYSQL_URL=mysql://user:password@host/database to run this test",
+        );
+        let server = parse(&url);
+        let mut db = server.clone();
+        db.name = DatabaseName::new(name).unwrap();
+        let own = Self {
+            server,
+            db,
+            dir: dir(&format!("{name}-sql")),
+        };
+        own.on_server(&format!(
+            "DROP DATABASE IF EXISTS {name}; CREATE DATABASE {name};"
+        ));
+        own
+    }
+
+    fn on_server(&self, sql: &str) {
+        query(
+            &self.server,
+            &BackupSettings::new(&self.dir),
+            &self.dir,
+            sql,
+        );
+    }
+}
+
+impl Drop for Own {
+    fn drop(&mut self) {
+        self.on_server(&format!(
+            "DROP DATABASE IF EXISTS {};",
+            self.db.name.as_str()
+        ));
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 #[test]
 #[ignore = "needs live MySQL"]
 fn backup_then_restore_round_trips_a_tenant_database() {
-    let Ok(url) = std::env::var("TENANCY_PRO_TEST_MYSQL_URL") else {
-        panic!(
-            "set TENANCY_PRO_TEST_MYSQL_URL=mysql://user:password@host/database to run this test"
-        );
-    };
-    let db = parse(&url);
+    let own = Own::new("tp_backup_live_round_trip");
+    let db = own.db.clone();
     let name = db.name.as_str().to_owned();
     let password = db.password.expose().to_owned();
     let dir = dir("live");
@@ -125,8 +166,13 @@ fn backup_then_restore_round_trips_a_tenant_database() {
         0
     );
 
-    // Wipe the table, restore from the backup, and read the rows back.
-    query(&db, &settings, &dir, "DROP TABLE `af_round_trip`;");
+    // Wipe the table, restore from the backup, and read the rows back. A table made since goes.
+    query(
+        &db,
+        &settings,
+        &dir,
+        "DROP TABLE `af_round_trip`; CREATE TABLE `af_later` (`id` int);",
+    );
     let file = report
         .file
         .file_name()
@@ -134,6 +180,47 @@ fn backup_then_restore_round_trips_a_tenant_database() {
         .to_str()
         .unwrap()
         .to_owned();
+    // A table name that the restore checks refuse: the backup made first could not bring it back, so
+    // nothing is changed.
+    query(&db, &settings, &dir, "CREATE TABLE `af``tick` (`id` int);");
+    let first = request("live", &file).backup(Some(PreRestoreBackup {
+        routines: false,
+        unix_secs: 3,
+    }));
+    let refused = block_on(restore_tenant(
+        &backend,
+        &connections,
+        &admin,
+        &SystemRunner,
+        &settings,
+        &first,
+    ))
+    .unwrap_err();
+    assert!(
+        matches!(&refused, BackupError::PreRestoreBackupFailed(why) if why.contains("restored itself")),
+        "{refused}"
+    );
+    let tables = query(&db, &settings, &dir, "SHOW TABLES;");
+    assert!(
+        tables.contains("af_later") && tables.contains("af`tick"),
+        "{tables}"
+    );
+    // Without that backup it goes, name and all.
+    block_on(restore_tenant(
+        &backend,
+        &connections,
+        &admin,
+        &SystemRunner,
+        &settings,
+        &request("live", &file),
+    ))
+    .expect("restores without a backup");
+    let tables = query(&db, &settings, &dir, "SHOW TABLES;");
+    assert!(
+        !tables.contains("af_later") && !tables.contains("tick"),
+        "{tables}"
+    );
+    query(&db, &settings, &dir, "CREATE TABLE `af_later` (`id` int);");
     // This time with the pre-restore backup, as the console runs it.
     let with_backup = request("live", &file).backup(Some(PreRestoreBackup {
         routines: false,
@@ -161,7 +248,8 @@ fn backup_then_restore_round_trips_a_tenant_database() {
         rows.contains("3\tzażółć gęślą 🙂"),
         "utf8mb4 survives: {rows}"
     );
-    query(&db, &settings, &dir, "DROP TABLE `af_round_trip`;");
+    let tables = query(&db, &settings, &dir, "SHOW TABLES;");
+    assert!(!tables.contains("af_later"), "{tables}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -170,12 +258,8 @@ fn backup_then_restore_round_trips_a_tenant_database() {
 #[test]
 #[ignore = "needs live MySQL"]
 fn a_refused_dump_changes_nothing_in_the_database() {
-    let Ok(url) = std::env::var("TENANCY_PRO_TEST_MYSQL_URL") else {
-        panic!(
-            "set TENANCY_PRO_TEST_MYSQL_URL=mysql://user:password@host/database to run this test"
-        );
-    };
-    let db = parse(&url);
+    let own = Own::new("tp_backup_live_refused");
+    let db = own.db.clone();
     let name = db.name.as_str().to_owned();
     let dir = dir("live-hostile");
     let settings = BackupSettings::new(&dir);
@@ -229,12 +313,8 @@ fn a_refused_dump_changes_nothing_in_the_database() {
 #[test]
 #[ignore = "needs live MySQL"]
 fn a_backup_with_routines_round_trips() {
-    let Ok(url) = std::env::var("TENANCY_PRO_TEST_MYSQL_URL") else {
-        panic!(
-            "set TENANCY_PRO_TEST_MYSQL_URL=mysql://user:password@host/database to run this test"
-        );
-    };
-    let db = parse(&url);
+    let own = Own::new("tp_backup_live_routines");
+    let db = own.db.clone();
     let name = db.name.as_str().to_owned();
     let dir = dir("live-routines");
     let mut settings = BackupSettings::new(&dir);

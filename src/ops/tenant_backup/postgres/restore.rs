@@ -5,6 +5,7 @@ use super::super::{Job, TenantBackups};
 use super::archive::check_opened;
 use super::swapping::{Swapping, check_movable};
 use super::{ENGINE, Purpose, io_error, refused};
+use crate::identity::restoring::take_over;
 use crate::ops::admin::TenantAdmin;
 use crate::ops::backup::files::Opened;
 use crate::ops::backup::offload::{Cancel, offload};
@@ -117,7 +118,14 @@ impl TenantBackups<'_> {
             return Err(BackupError::Cancelled);
         }
         // Built now: nothing may fail unnoticed once the data is moved.
-        let finish = swapping.swap.finish(self.settings.routines)?;
+        let mark = take_over(swapping.pg.schema(), job.tenant);
+        let finish = swapping.swap.finish(self.settings.routines, mark)?;
+        if let Err(cause) = job.before_load().await {
+            return Err(BackupError::NotRestored {
+                cause: Box::new(cause),
+                pre_restore_backup: swapping.backup.clone(),
+            });
+        }
         if let Err(err) = swapping.run(swapping.swap.begin()).await {
             return Err(swapping.give_up(err, false, lock).await);
         }

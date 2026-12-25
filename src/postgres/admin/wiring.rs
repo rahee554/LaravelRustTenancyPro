@@ -18,6 +18,7 @@ use crate::ops::backup::TenantConnections;
 use crate::ops::delete::{DeletionSchedule, SqlDeletionSchedule};
 use crate::postgres::PostgresDbAccounts;
 use crate::queue::TenantLoader;
+use crate::request_path::CentralName;
 use crate::seeding::ModuleSeeders;
 
 /// The stack of the tenants on another engine.
@@ -161,6 +162,7 @@ impl PostgresTenancy {
             }
         }
         let settings = self.settings.clone();
+        app.instance(CentralName(settings.central_connection.clone()));
         // The other stack has its own module store, seed ledger, deletion schedule and accounts.
         if self.other.is_none() {
             let central = settings.central_connection.clone();

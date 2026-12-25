@@ -54,6 +54,14 @@ pub trait TenantResolver: Send + Sync {
     fn vary_header(&self) -> Option<&'static str> {
         None
     }
+
+    /// The address of `path` (which starts with `/`) among the pages of `tenant`, on the host the
+    /// request named. A strategy that finds the tenant in the path or the query adds it here, so
+    /// a redirect made by the package stays with the tenant.
+    fn address(&self, path: &str, tenant: &TenantId) -> String {
+        let _ = tenant;
+        path.to_owned()
+    }
 }
 
 /// The built-in strategies, selected by `TENANCY_PRO_RESOLVER`.

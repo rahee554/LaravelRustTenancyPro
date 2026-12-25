@@ -109,6 +109,13 @@ pub trait ConnectionSink {
     fn directory(&self) -> Option<&Path> {
         None
     }
+    /// For a tenant on a registered database server, what the connection is pinned to (the server's
+    /// certificate authority and trusted identity); `None` (the default) for any other. A pool that
+    /// was registered with another value is registered again before it is used, also while it is
+    /// leased: it is the same database, verified another way. Never printed.
+    fn pin(&self) -> Option<&str> {
+        None
+    }
 }
 
 #[cfg(test)]

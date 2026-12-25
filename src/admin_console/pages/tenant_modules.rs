@@ -8,6 +8,7 @@ use laravel::http::{Response, StatusCode};
 
 use super::actions::{Look, form, hidden, line_form};
 use super::parts::{self, Frame};
+use super::tenant_type;
 use crate::admin_console::checker::{self, Migrations};
 use crate::admin_console::format;
 use crate::admin_console::html::Html;
@@ -84,13 +85,14 @@ async fn content(
             unseeded.push(key);
         }
         rows = rows.part(parts::row([
-            parts::text(key),
+            parts::text(catalog.label(key)),
             parts::text(if state.on.contains(key) { "on" } else { "off" }),
             state.migrations(key),
             state.data(key)?,
             state.switch(key),
         ]));
     }
+    let profile = modules.store.profile(&id).await.map_err(failed)?;
     let mut content = parts::paragraph(
         "Turning a module off keeps its tables and data. Turning one on adds what it needs; its \
          migrations and default data are a second step below.",
@@ -99,7 +101,10 @@ async fn content(
         "Modules of the tenant",
         &["Module", "State", "Migrations", "Default data", "Change"],
         rows,
-    ));
+    ))
+    .part(tenant_type::section(
+        frame, &tenant.id, modules, &profile, &stored,
+    )?);
     for key in unknown {
         content = content.part(parts::paragraph(
             "A module is stored for this tenant that the code no longer has. Nothing can be \
@@ -150,12 +155,29 @@ impl State<'_> {
         if !self.on.contains(key) {
             return parts::text(&format!("{}, not run while off", names.len()));
         }
-        let count = |list: &[String]| names.iter().filter(|n| list.contains(n)).count();
-        parts::text(&format!(
+        let count = |list: &[String]| names.iter().filter(|n| list.contains(&n.name)).count();
+        let html = parts::text(&format!(
             "{} applied, {} waiting",
             count(&run.applied),
             count(&run.pending)
-        ))
+        ));
+        // Modules that a migration of this one also needs.
+        let mut others: Vec<&str> = names
+            .iter()
+            .filter(|line| !run.applied.contains(&line.name))
+            .flat_map(|line| &line.with)
+            .filter(|other| !self.on.contains(*other))
+            .map(|other| self.modules.catalog().label(other))
+            .collect();
+        others.sort_unstable();
+        others.dedup();
+        if others.is_empty() {
+            return html;
+        }
+        html.part(parts::quiet(&format!(
+            "; more together with {}",
+            others.join(", ")
+        )))
     }
 
     fn data(&self, key: &str) -> laravel::Result<Html> {

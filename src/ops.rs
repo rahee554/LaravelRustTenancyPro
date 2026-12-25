@@ -4,7 +4,7 @@
 //! [`tenant_backup`], over the MySQL ones in [`backup`] and [`restore`]; the
 //! administration commands are in [`admin`].
 //!
-//! D-007: only pending work runs, one domain at a time. A dry run and a check never call
+//! D-007: only pending work runs, one tenant at a time. A dry run and a check never call
 //! [`TenancyBackend::apply_migrations`].
 
 use std::fmt;
@@ -28,6 +28,7 @@ pub mod usage;
 use crate::backend::{BackendError, TenancyBackend};
 use crate::domain::{Domain, DomainError};
 use crate::plan::{MigrationStatus, Target, migration_status};
+use crate::tenant::{TenantError, TenantId};
 
 /// Why a command could not run.
 #[derive(Debug)]
@@ -37,6 +38,10 @@ pub enum OpsError {
     Domain(DomainError),
     /// No tenant owns the host. The command stops; it never falls back to the central database.
     UnknownDomain(String),
+    /// The text is not a tenant id.
+    Tenant(TenantError),
+    /// There is no tenant with this id.
+    UnknownTenant(String),
     /// The backend failed.
     Backend(BackendError),
 }
@@ -46,6 +51,8 @@ impl fmt::Display for OpsError {
         match self {
             Self::Domain(err) => write!(f, "invalid domain: {err}"),
             Self::UnknownDomain(host) => write!(f, "no tenant owns the domain `{host}`"),
+            Self::Tenant(err) => write!(f, "{err}"),
+            Self::UnknownTenant(id) => write!(f, "no tenant `{id}`"),
             Self::Backend(err) => write!(f, "{err}"),
         }
     }
@@ -156,6 +163,34 @@ pub async fn migrate_tenant(
     dry_run: bool,
 ) -> Result<MigrateReport, OpsError> {
     let tenant = tenant_of(backend, host).await?;
+    migrate_by_id(backend, &tenant, dry_run).await
+}
+
+/// `tenant:migrate <id> [--dry-run]`: [`migrate_tenant`] for the tenant `id`, which must exist.
+///
+/// # Errors
+///
+/// [`OpsError`]; an unknown id writes nothing.
+pub async fn migrate_known(
+    backend: &dyn TenancyBackend,
+    id: &str,
+    dry_run: bool,
+) -> Result<MigrateReport, OpsError> {
+    let id = TenantId::new(id).map_err(OpsError::Tenant)?;
+    let known = backend.tenant_ids().await?;
+    if !known.iter().any(|known| known == id.as_str()) {
+        return Err(OpsError::UnknownTenant(id.to_string()));
+    }
+    migrate_by_id(backend, id.as_str(), dry_run).await
+}
+
+/// Migrates a tenant the backend named.
+pub(crate) async fn migrate_by_id(
+    backend: &dyn TenancyBackend,
+    tenant: &str,
+    dry_run: bool,
+) -> Result<MigrateReport, OpsError> {
+    let tenant = tenant.to_owned();
     let target = Target::Tenant(tenant.clone());
     let before = pending_of(backend, &target).await?.pending;
     let after = if dry_run || before.is_empty() {

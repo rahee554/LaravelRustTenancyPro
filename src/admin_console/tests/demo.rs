@@ -27,7 +27,7 @@ use crate::admin_console::store::{factors, operators};
 use crate::admin_console::{now, sign_in_link};
 use crate::secret::Secret;
 
-const ON: [(&str, &str); 9] = [
+const ON: [(&str, &str); 10] = [
     ("APP_ENV", "local"),
     ("CACHE_STORE", "memory"),
     ("QUEUE_CONNECTION", "sync"),
@@ -35,6 +35,7 @@ const ON: [(&str, &str); 9] = [
     ("TENANCY_PRO_STRICT_MODE", "false"),
     ("TENANCY_PRO_CONSOLE", "true"),
     ("TENANCY_PRO_ADMIN", "true"),
+    ("TENANCY_PRO_ADMIN_DANGEROUS", "true"),
     ("TENANCY_PRO_ADMIN_TOKEN", TOKEN),
     ("TENANCY_PRO_ADMIN_HOST", "localhost"),
 ];

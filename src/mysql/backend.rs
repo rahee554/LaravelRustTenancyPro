@@ -8,11 +8,13 @@ use laravel_database::db::migrations::Migrator;
 
 use crate::backend::{BackendResult, BoxFuture, TenancyBackend};
 use crate::domain::Domain;
+use crate::identity::{MarkAction, MarkState, admission};
 use crate::laravel::ModuleMigrations;
 use crate::modules::ModuleCatalog;
 use crate::ops::admin::lookup;
 use crate::plan::Target;
 use crate::seeding::ModuleSeeders;
+use crate::tenant::TenantId;
 
 use super::central::fail;
 use super::migrate::run_locked;
@@ -115,6 +117,21 @@ impl TenancyBackend for MysqlBackend {
                 .config_for(target, self.settings.tenant_max_connections.max(2))
                 .await?;
             run_locked(target, config, &set, pending).await
+        })
+    }
+
+    fn database_mark<'a>(
+        &'a self,
+        tenant: &'a TenantId,
+        action: MarkAction,
+    ) -> BoxFuture<'a, BackendResult<MarkState>> {
+        Box::pin(async move {
+            let tenant = self.tenant(tenant.as_str()).await?;
+            if tenant.is_shared() {
+                return Ok(MarkState::Unsupported);
+            }
+            let config = self.tenant_config(&tenant, 1).await?;
+            admission::mark_over(config, &tenant.id, &tenant.database, action).await
         })
     }
 }

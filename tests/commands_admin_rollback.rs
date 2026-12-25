@@ -77,11 +77,13 @@ async fn failure_after_the_database_step_drops_it_and_tenant_drop_removes_the_ke
         .assert_output_contains("Database name: tenant_acme");
 
     // Refusal: no confirmation, nothing touched.
-    app.command("tenant:drop acme").await.assert_failed();
+    app.command("tenant:drop acme --now --no-backup")
+        .await
+        .assert_failed();
     assert!(admin.has_record("acme"));
     assert!(admin.steps.lock().unwrap().is_empty());
 
-    app.command("tenant:drop acme --confirm=acme")
+    app.command("tenant:drop acme --confirm=acme --now --no-backup")
         .await
         .assert_successful()
         .assert_output_contains("Dropped tenant: acme");
@@ -122,7 +124,7 @@ async fn an_abandoned_create_whose_database_drop_failed_is_removed_by_tenant_dro
         .assert_successful()
         .assert_output_contains("acme\tinactive\tacme.example.com");
 
-    app.command("tenant:drop acme --confirm=acme")
+    app.command("tenant:drop acme --confirm=acme --now --no-backup")
         .await
         .assert_successful()
         .assert_output_contains("Dropped tenant: acme");

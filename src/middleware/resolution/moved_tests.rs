@@ -118,6 +118,11 @@ fn create() -> Application {
     };
     let connection = TenantConnection::new(POOLS.clone(), settings)
         .with_sqlite_directory(SqliteDirectory::flat(&FILES.0).unwrap());
+    // Not a connection of this application, so a shared tenant that is let in gets a 500.
+    #[cfg(feature = "postgres")]
+    let connection = connection.with_shared_database(crate::shared_database::SharedDatabase::new(
+        crate::database_mode::DefaultConnection::new("not_there").unwrap(),
+    ));
     Application::configure()
         .with_middleware(|middleware, _| {
             middleware.trust_hosts(["*"]);
@@ -260,4 +265,50 @@ async fn a_cached_host_recovers_on_postgres_too(app: Application) {
     get(cached).await.assert_status(503);
     get(cached).await.assert_status(200);
     db::manager().remove_connection("tenant:mve");
+}
+
+/// Between the shared database and a file of the tenant's own, both ways. A 500 means that the
+/// tenant was let into the shared database, which this application does not have.
+#[cfg(feature = "postgres")]
+#[allow(clippy::await_holding_lock)]
+async fn follows_a_change_of_mode(app: Application, id: &str, to_own: bool) {
+    let _serial = crate::middleware::test_support::serial();
+    let write = async |host: &str| app.get("/write").header("host", host).await;
+    let file = format!("{id}_own");
+    FILES.create(&file).await;
+    let shared = Tenant::shared(TenantId::new(id).unwrap(), TenantStatus::Active);
+    let own = record(id, &file);
+    let (old, new, before, after) = if to_own {
+        (shared, own, 500, 200)
+    } else {
+        (own, shared, 200, 500)
+    };
+    let (cached, fresh) = (
+        format!("{id}.example.test"),
+        format!("www.{id}.example.test"),
+    );
+    BACKEND.add(&cached, id);
+    BACKEND.add(&fresh, id);
+    LOADER.put(old);
+    write(&cached).await.assert_status(before);
+    LOADER.put(new);
+    write(&fresh).await.assert_status(after);
+    let rows = FILES.rows(&file).await;
+    write(&cached).await.assert_status(503);
+    assert_eq!(FILES.rows(&file).await, rows, "to its own file: {to_own}");
+    write(&cached).await.assert_status(after);
+    db::manager().remove_connection(&format!("tenant:{id}"));
+    let _ = std::fs::remove_file(FILES.0.join(format!("{file}.sqlite")));
+}
+
+#[cfg(feature = "postgres")]
+#[laravel::test(app = create)]
+async fn a_cached_host_follows_from_the_shared_database_to_its_own(app: Application) {
+    follows_a_change_of_mode(app, "mvf", true).await;
+}
+
+#[cfg(feature = "postgres")]
+#[laravel::test(app = create)]
+async fn a_cached_host_follows_from_its_own_database_to_the_shared_one(app: Application) {
+    follows_a_change_of_mode(app, "mvg", false).await;
 }

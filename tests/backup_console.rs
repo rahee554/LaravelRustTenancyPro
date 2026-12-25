@@ -16,7 +16,7 @@ use laravel_rust_tenancy_pro::ops::backup::{
     BackupError, ProcessRunner, TenantConnections, ToolCommand, ToolIo, ToolOutput,
 };
 use laravel_rust_tenancy_pro::ops::delete::{DeletionSchedule, ScheduledDeletion};
-use laravel_rust_tenancy_pro::{TenancyBackend, TenantId};
+use laravel_rust_tenancy_pro::{TenancyBackend, TenantFolders, TenantId};
 
 struct Shared(Arc<FakeRunner>);
 impl ProcessRunner for Shared {
@@ -63,6 +63,13 @@ fn app_on(runner: Arc<dyn ProcessRunner>, engine: bool) -> laravel::Application 
             app.instance_as::<dyn TenantAdmin>(Arc::new(suspended()));
             app.instance_as::<dyn DeletionSchedule>(Arc::new(AlwaysDue));
             app.instance_as::<dyn ProcessRunner>(runner.clone());
+            // A purge saves the files too, so it must know where they are. Without a directory for
+            // backups these folders would be the place, which is `backup_default_folder.rs`.
+            if std::env::var_os("TENANCY_PRO_BACKUP_DIR").is_some() {
+                app.instance(TenantFolders::new(
+                    std::env::temp_dir().join("tp-no-tenants"),
+                ));
+            }
             if engine {
                 app.instance(TenantEngine::MySql);
             }

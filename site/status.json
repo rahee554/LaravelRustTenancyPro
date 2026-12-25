@@ -87,6 +87,15 @@
       "proof": "Unit tests, and the documented setup run live in tests/agent_setup_wiring/."
     },
     {
+      "id": "module-file",
+      "area": "Tenants and modules",
+      "state": "in-progress",
+      "page": "/guide/module-file/",
+      "name": "Modules and types of tenant in one JSON file",
+      "what": "Say in one file which kind of tenant gets which tables, columns and starting data. A command shows what each tenant lacks before anything changes.",
+      "proof": "Tests on SQLite with the example of the guide (tests/fixtures/erp). Live runs on MySQL and PostgreSQL are still to do."
+    },
+    {
       "id": "lifecycle",
       "area": "Tenants and modules",
       "state": "achieved",

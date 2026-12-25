@@ -2,17 +2,22 @@
 
 use crate::admin_console::html::Html;
 use crate::admin_console::module_view;
+use crate::module_types::given;
 use crate::modules::CORE;
 
-/// `chosen` is what was sent before; without it the rules decide what is ticked.
-pub(super) async fn html(chosen: Option<&[String]>) -> laravel::Result<Html> {
+/// `chosen` is what was sent before; without it the type decides what is ticked, and the rules for a
+/// tenant without a type (`type_key` is empty).
+pub(super) async fn html(chosen: Option<&[String]>, type_key: &str) -> laravel::Result<Html> {
     let Some(modules) = module_view::registered().await? else {
         return Ok(Html::default());
     };
-    let ticked = modules
-        .rules
-        .preselected(modules.catalog())
-        .map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let ticked = if type_key.is_empty() {
+        let ticked = modules.rules.preselected(modules.catalog());
+        ticked.map_err(|error| laravel::Error::msg(error.to_string()))?
+    } else {
+        given(modules.catalog(), type_key)
+            .map_err(|error| laravel::Error::msg(error.to_string()))?
+    };
     let ticked = chosen.unwrap_or(&ticked);
     let mut html = Html::default().raw(
         "<fieldset><legend>Modules</legend>\
@@ -30,7 +35,7 @@ pub(super) async fn html(chosen: Option<&[String]>) -> laravel::Result<Html> {
         if everyone {
             html = html.raw(" disabled");
         }
-        html = html.raw("> ").text(key);
+        html = html.raw("> ").text(modules.catalog().label(key));
         let needs = modules.needs(key);
         if !needs.is_empty() {
             html = html

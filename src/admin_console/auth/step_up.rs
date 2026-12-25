@@ -39,6 +39,16 @@ pub(crate) fn expected<'a>(pattern: &'a str, param: Option<&'a str>) -> &'a str 
     param.unwrap_or_else(|| pattern.rsplit('/').next().unwrap_or(pattern))
 }
 
+/// Whether the body holds `wanted` as it is: the framework trims a form's fields before they are
+/// read. An id and the fixed words have no character that a browser encodes.
+fn is_exact(request: &Request, wanted: &str) -> bool {
+    let field = format!("confirm={wanted}");
+    let body = request
+        .content()
+        .map(|body| body.split(|byte| *byte == b'&'));
+    body.is_some_and(|mut fields| fields.any(|found| found == field.as_bytes()))
+}
+
 /// Run after the `Origin`, CSRF and role checks.
 pub(crate) async fn pass(
     arrival: &Arrival,
@@ -56,7 +66,7 @@ pub(crate) async fn pass(
         return stop(arrival, conn, session, "form", "The form was not complete.").await;
     };
     let wanted = expected(arrival.route.pattern, arrival.param.as_deref());
-    if form.confirm.as_deref().map(str::trim) != Some(wanted) {
+    if form.confirm.as_deref() != Some(wanted) || !is_exact(request, wanted) {
         let words = "What was typed to confirm does not match.";
         return stop(arrival, conn, session, "confirmation", words).await;
     }

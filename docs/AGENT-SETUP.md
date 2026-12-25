@@ -58,7 +58,7 @@ laravel-rust-tenancy-pro = { path = "<CRATE_PATH>", features = ["mysql"] }
 Feature meanings (`Cargo.toml` of the crate):
 - `laravel` enables the framework integration and `laravel-rust/database-mysql`.
 - `mysql` enables `laravel` plus the MySQL backend (`src/mysql/`).
-- `redis` is for the crate's tests only. Do not enable it for an app.
+- `redis` is needed only for `TENANCY_PRO_CACHE_BACKEND=redis` (the `tenant` cache store).
 
 Verify:
 
@@ -91,6 +91,10 @@ TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS=300
 TENANCY_PRO_MAX_ACTIVE_POOLS=100
 TENANCY_PRO_POOL_IDLE_TIMEOUT=300
 TENANCY_PRO_POOL_ACQUIRE_TIMEOUT=10
+# Not a default: a tenant uses only a database marked as its own. tenant:create marks new ones.
+# With tenants from before: leave it out, run `tenant:mark --all`, then `tenant:mark --all --apply`,
+# then add it.
+TENANCY_PRO_DATABASE_IDENTITY=true
 
 # Optional: one existing directory for all backups, best on another disk. Without it they go to
 # storage/tenants/<id>/backups/ (src/backups.rs).
@@ -163,13 +167,15 @@ What the provider does (verified in `src/provider.rs`):
 
 Rules:
 - Never add a tenant table migration to `app.migrations()`. The framework's `migrate` runs every migration in the set it is given, so a tenant table would be created on the central database (`laravel-rust-0.5.0/docs/migrations.md`, "Running migrations").
-- The crate's central tables are `tenants`, `domains`, `tenant_seed_ledger`, `tenant_modules`, and the database-settings columns on `tenants` (`database_mode`, `db_host`, `db_port`, `db_username`, `db_password`, `provisioning`) (`src/database/migrations/`).
+- The crate's central tables are `tenants`, `domains`, `tenant_seed_ledger`, `tenant_modules`, `tenant_types`, `tenant_module_exceptions`, and the database-settings columns on `tenants` (`database_mode`, `db_host`, `db_port`, `db_username`, `db_password`, `provisioning`) (`src/database/migrations/`).
 
 ## 6. Wire the tenancy services (dedicated mode)
 
 Create `src/tenancy.rs`. It is the only place that builds the tenancy stack.
 
-Migration folders the app must create, one per module:
+**Two ways to name modules.** If different kinds of tenant need different tables or columns, use one JSON file: [MODULES.md](MODULES.md) (`AppModules::from_json`, one folder for all tenant migrations, types of tenant). Do this step as written, then replace the `catalog` and `modules` lines and `ModuleSeeders::new()` below by `let m = modules()?;` and `MysqlTenancy::new(settings, m.catalog, m.migrations, m.seeders)`. The code below names the modules in Rust, which is enough when all tenants are alike. Do not mix the two.
+
+Migration folders the app must create for the Rust way, one per module:
 - `src/tenant_migrations/core/`: the core tenant tables. `CORE` is always included in every tenant (`ModuleCatalog::new` adds it, `src/modules.rs`).
 - `src/tenant_migrations/inventory/`: one folder per module key.
 
@@ -180,7 +186,7 @@ Migration folders the app must create, one per module:
 laravel::session::table!();
 ```
 
-With `CACHE_STORE=database`, add another file with `laravel::cache::tables!();` for the same reason. The `sessions` migration a new framework app already has runs on the central database only.
+With `CACHE_STORE=tenant` and `TENANCY_PRO_CACHE_BACKEND=database`, put `laravel::cache::tables!();` in the central migrations instead. With `CACHE_STORE=database`, add another file with `laravel::cache::tables!();` for the same reason. The `sessions` migration a new framework app already has runs on the central database only.
 
 ```rust
 // src/tenancy.rs
@@ -433,6 +439,8 @@ cargo run -- tenant:module:enable acme inventory
 
 It also enables the modules the module requires. `tenant:module:disable acme inventory` removes it; it is refused while another enabled module requires it, and module data is kept. Neither command migrates or seeds.
 
+With a module file, `tenant:create acme --domain=acme.example.test --type=<type>` turns on the modules of the type and migrates them, so this step is only for exceptions. `tenant:module:show acme` lists what the tenant has and why. After a change of the file run `tenant:module:plan`.
+
 Migrate the tenant, first as a dry run:
 
 ```shell
@@ -497,7 +505,7 @@ Job runtime (not wired by the provider):
 - `tenant:seed`, `tenant:backup`, `tenant:restore` and `tenant:purge-due --execute` take the engines from the container (`TenantEngines`, or one `TenantEngine`) and use the one stored with the tenant (`tenants.db_engine`; `NULL` is the default engine). `with_http` registers the layer's engines; without `with_http`, call `app.instance(TenantEngine::MySql)` (or `MariaDb`, or the SQLite engine) or the commands fail closed.
 - Attaching it to the framework's queue worker was **NOT VERIFIED**. Treat it as app work.
 
-Mail, storage, cache and broadcasting: the crate has helpers (`src/mail.rs`, `src/storage.rs`, `src/cache.rs`, `src/broadcasting.rs`). The provider does not wire them. Read [ISOLATION.md](ISOLATION.md) and the relevant ADR before use. Per-tenant mail transport needs a framework feature that is not built (see [ROADMAP.md](ROADMAP.md)).
+Mail, storage, cache and broadcasting: the crate has helpers (`src/mail.rs`, `src/storage.rs`, `src/cache.rs`, `src/broadcasting.rs`). The provider wires only the cache store `tenant` (`CACHE_STORE=tenant`, see [GUIDE.md](GUIDE.md)), not the others. Read [ISOLATION.md](ISOLATION.md) and the relevant ADR before use. Per-tenant mail transport needs a framework feature that is not built (see [ROADMAP.md](ROADMAP.md)).
 
 ## 12. Tenant routes: groups
 
@@ -527,7 +535,8 @@ Never register a tenant route outside `tenant_only` or a `HostSplit` universal g
 | Setting `TENANCY_PRO_RESOLVER` changes nothing | The application builds the resolver with a fixed kind | Pass `config.resolver_kind()` and `config.resolver_options()` to `resolver::build_with` (step 6). |
 | A tenant page answers 500: `Table '<tenant database>.sessions' doesn't exist` | The tenant database has no `sessions` table | Add the migration of step 6 to the core folder, then run `tenant:migrate` for each tenant. |
 | A tenant page answers 500: `You have an error in your SQL syntax ... near 'as `excluded` on duplicate key update` | A MariaDB server used through the MySQL driver | Set `DATABASE_URL=mariadb://...` and build the layer with `TenantConnection::with_mariadb()` (step 6 does both). |
-| A tenant you just activated still answers 404, or a suspended one is still served | The running server read the tenant before the change and keeps that record until `TENANCY_PRO_CACHE_TTL` ends (300 seconds by default) | Restart the server while you develop, or lower the TTL (0 turns the cache off). A console command cannot clear a running server's cache; the application calls `registry().invalidate_tenant`. |
+| A tenant you just activated still answers 404, or a suspended one is still served | The running server read the tenant before the change. It compares the status of the tenants it holds with the table about every 30 seconds | Wait 30 seconds, or restart the server while you develop. |
+| `tenant:maintenance on` fails: `it is saved, but visitors do not see it` | Nothing in this application asks about maintenance; the text names the missing line (`src/request_path.rs`) | Add the line it names (step 4), then run the command again. |
 | Setting `TENANCY_PRO_ENABLED=false` makes every route in the `web` and `api` groups answer 404, central ones included | Read at boot (`src/provider.rs:139-151`) | Set it to `true` (the default). |
 | `tenant:create` refuses: `refusing: the database host is invalid` | `--host` is not `host[:port]` | Fix the host. |
 | `tenant:create` refuses: `--username needs --password-file` or `--password-file is only used with --username` | `--username` without `--password-file`, or the reverse | Pass both or neither. |
@@ -535,9 +544,10 @@ Never register a tenant route outside `tenant_only` or a `HostSplit` universal g
 | A command fails with the container's error and writes nothing | `TenancyBackend` or `TenantAdmin` not registered | Complete step 6 `register`. |
 | `module X is enabled but has no migrations registered` | Module key in `tenant_modules` has no `ModuleMigrations` entry | Register the module in `ModuleMigrations` (step 6). |
 | `tenant:seed`: `no tenant owns the domain` | Domain not in `domains` | Insert the domain row, or use the correct host. |
-| `tenant:drop` refuses: `tenant ... is active; suspend, block or deactivate it first` | Drop needs a non-active tenant | Run `tenant:suspend <id>`, then drop. |
+| `tenant:drop` refuses: `tenant ... is active; suspend, block or deactivate it first` | Drop needs a non-active tenant | Run `tenant:suspend <id>`, then `tenant:schedule-drop <id> --confirm=<id>`. |
 | `tenant:backup` fails: `TENANCY_PRO_BACKUP_DIR is not set` | `TenancyServiceProvider` is not registered, so there is no default directory | Register the provider, or set the variable (step 3). |
 | `no engine of the tenant databases is registered` | `with_http` is not used and no `TenantEngine` or `BackupEngine` is registered | `app.instance(TenantEngine::MySql)`, or the engine your tenants are on. |
+| Every page of a tenant answers 500 `tenant database settings are invalid`, and the log has `tenancy_pro::identity` | `TENANCY_PRO_DATABASE_IDENTITY=true` and its database has no mark or another tenant's (`src/identity.rs`) | Run `tenant:mark <id>`: it names the reason. No mark: add `--apply` when the database is the right one. Another tenant's: correct the row in `tenants`. |
 | Migration stops partway | A migration failed. Earlier names stay applied | Fix the migration, run `tenant:migrate` again. |
 | Tenant requests refused under load | The pool budget is exhausted (`src/middleware/layer.rs` refuses the request). Limits: `TENANCY_PRO_MAX_ACTIVE_POOLS`, `TENANCY_PRO_POOL_MAX_TOTAL_CONNECTIONS`, `TENANCY_PRO_POOL_ACQUIRE_TIMEOUT` | Raise the limits within the server's connection capacity; see `src/pool/limits.rs`. |
 | Error: `tenant uses the shared database (default mode), which is not enabled or not supported here` | The tenant row has `database_mode = default` (`src/mysql/row.rs`), and the policy is off or the command needs a database of the tenant's own | Create the tenant in dedicated mode and copy its data, or set up the shared PostgreSQL database (ADR-0014). |

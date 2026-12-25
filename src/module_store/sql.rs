@@ -1,14 +1,16 @@
 //! [`TenantModuleStore`] over `tenant_modules` with the query builder: MySQL, MariaDB,
 //! PostgreSQL and SQLite. The rules for tenants are in `rules.rs`.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use laravel::db::{self, Connection, Values, col};
 
-use super::rules;
+use super::{rules, types};
 use crate::backend::{BackendError, BackendResult, BoxFuture};
 use crate::commands::TenantModuleStore;
 use crate::module_rules::{Change, Diff, Refusal, Rules, decide};
+use crate::module_types::{TenantProfile, TypeChange, TypeOrder};
 use crate::modules::ModuleCatalog;
 use crate::tenant::TenantId;
 
@@ -62,7 +64,7 @@ pub(crate) async fn stored(name: &str, tenant: &str) -> BackendResult<Option<Vec
         .map_err(|error: laravel::Error| failed("reading the tenant's modules", &error))
 }
 
-async fn exists(conn: &Connection, tenant: &str) -> laravel::Result<bool> {
+pub(super) async fn exists(conn: &Connection, tenant: &str) -> laravel::Result<bool> {
     let row = conn
         .table("tenants")
         .select(["id"])
@@ -74,7 +76,7 @@ async fn exists(conn: &Connection, tenant: &str) -> laravel::Result<bool> {
     Ok(row.is_some_and(|(id,)| id == tenant))
 }
 
-async fn keys(conn: &Connection, tenant: &str) -> laravel::Result<Vec<String>> {
+pub(super) async fn keys(conn: &Connection, tenant: &str) -> laravel::Result<Vec<String>> {
     let rows = conn
         .table(MODULES)
         .select(["module_key"])
@@ -86,7 +88,12 @@ async fn keys(conn: &Connection, tenant: &str) -> laravel::Result<Vec<String>> {
     Ok(rows.into_iter().map(|(key,)| key).collect())
 }
 
-async fn add(conn: &Connection, tenant: &str, module: &str, by: &str) -> laravel::Result<()> {
+pub(super) async fn add(
+    conn: &Connection,
+    tenant: &str,
+    module: &str,
+    by: &str,
+) -> laravel::Result<()> {
     let row = Values::new()
         .set("tenant_id", tenant)
         .set("module_key", module)
@@ -105,6 +112,17 @@ async fn delete(conn: &Connection, tenant: &str, module: &str) -> laravel::Resul
     Ok(())
 }
 
+/// A write that changes nothing: the row (SQLite: the database) is now locked, and what is read
+/// next cannot change before the transaction ends. Not `id`: a collation may match another
+/// spelling, which this would then overwrite.
+pub(super) async fn lock(conn: &Connection, tenant: &str) -> laravel::Result<()> {
+    conn.table("tenants")
+        .filter(col("id").eq(tenant))
+        .update(Values::new().set("status", col("status")))
+        .await?;
+    Ok(())
+}
+
 /// Checks and writes one change as one step. `None` when there is no such tenant.
 pub(crate) async fn change(
     name: &str,
@@ -117,19 +135,13 @@ pub(crate) async fn change(
     let id = tenant.as_str();
     let done = conn
         .transaction(async |_| {
-            // A write that changes nothing: the row (SQLite: the database) is now locked, and
-            // what is read below cannot change before this transaction ends. Not `id`: a
-            // collation may match another spelling, which this would then overwrite.
-            conn.table("tenants")
-                .filter(col("id").eq(id))
-                .update(Values::new().set("status", col("status")))
-                .await?;
+            lock(&conn, id).await?;
             if !exists(&conn, id).await? {
                 return Ok(None);
             }
             let stored = keys(&conn, id).await?;
             // Read after the lock: a rule saved while this waited counts.
-            let rules = rules::read()
+            let rules = rules::read(catalog)
                 .await
                 .map_err(|error| laravel::Error::msg(error.to_string()))?;
             let diff = match decide(catalog, &stored, &rules, change) {
@@ -142,6 +154,7 @@ pub(crate) async fn change(
             for module in &diff.removed {
                 delete(&conn, id, module).await?;
             }
+            types::follow(&conn, catalog, id, change, by).await?;
             Ok::<_, laravel::Error>(Some(Ok(diff)))
         })
         .await;
@@ -209,7 +222,7 @@ impl TenantModuleStore for SqlTenantModuleStore {
     }
 
     fn rules(&self) -> BoxFuture<'_, BackendResult<Rules>> {
-        Box::pin(rules::read())
+        Box::pin(rules::read(&self.catalog))
     }
 
     fn rules_revision(&self) -> BoxFuture<'_, BackendResult<u64>> {
@@ -222,10 +235,29 @@ impl TenantModuleStore for SqlTenantModuleStore {
         by: &'a str,
         revision: u64,
     ) -> BoxFuture<'a, BackendResult<bool>> {
-        Box::pin(rules::save(wanted, by, revision))
+        Box::pin(rules::save(&self.catalog, wanted, by, revision))
     }
 
     fn everyone(&self) -> BoxFuture<'_, BackendResult<Option<Vec<(String, String)>>>> {
         Box::pin(async move { everyone(&self.name()).await.map(Some) })
+    }
+
+    fn profile<'a>(&'a self, tenant: &'a TenantId) -> BoxFuture<'a, BackendResult<TenantProfile>> {
+        Box::pin(async move { types::profile(&self.name(), tenant.as_str()).await })
+    }
+
+    fn profiles(&self) -> BoxFuture<'_, BackendResult<BTreeMap<String, TenantProfile>>> {
+        Box::pin(async move { types::profiles(&self.name()).await })
+    }
+
+    fn set_type<'a>(
+        &'a self,
+        tenant: &'a TenantId,
+        order: &'a TypeOrder,
+        by: &'a str,
+    ) -> BoxFuture<'a, BackendResult<Option<Result<TypeChange, Refusal>>>> {
+        Box::pin(
+            async move { types::set_type(&self.name(), &self.catalog, tenant, order, by).await },
+        )
     }
 }

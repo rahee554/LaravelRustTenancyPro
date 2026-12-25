@@ -55,12 +55,13 @@ impl Draft {
     }
 
     /// The path of the partial file, for a writer that opens files by name.
+    #[cfg(feature = "sqlite")]
     pub(crate) fn path(&self) -> &Path {
         &self.partial
     }
 
     /// The open partial file.
-    #[cfg(feature = "postgres")]
+    #[cfg(feature = "laravel")]
     pub(crate) fn file(&mut self) -> &mut File {
         &mut self.file
     }
@@ -105,7 +106,7 @@ impl Draft {
             sha256,
         };
         let described = manifest_path(&self.target);
-        if let Err(err) = write_manifest(&described, &manifest) {
+        if let Err(err) = write_private(&described, &manifest.text()) {
             return Err(self.fail(err));
         }
         drop(self.file); // close before the partial is linked
@@ -119,11 +120,12 @@ impl Draft {
     }
 }
 
-fn write_manifest(path: &Path, manifest: &Manifest) -> Result<(), BackupError> {
+/// Writes a small text file with a private partial file first, and never over another file.
+pub(crate) fn write_private(path: &Path, text: &str) -> Result<(), BackupError> {
     let partial = partial_path(path);
     let mut file = claim_file(&partial)?;
     let guard = Partial::new(partial);
-    file.write_all(manifest.text().as_bytes())
+    file.write_all(text.as_bytes())
         .and_then(|()| file.sync_all())
         .map_err(io_error)?;
     drop(file);

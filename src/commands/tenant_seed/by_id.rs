@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use laravel::container::resolve;
 
-use super::{connection_config, register, seed_connection_name};
+use super::{connection_config, register, seed_connection_name, verified};
 use crate::backend::{BackendResult, BoxFuture, TenancyBackend};
 use crate::commands::TenantModuleStore;
 use crate::middleware::registered_engines;
@@ -115,9 +115,13 @@ pub(crate) async fn seed_tenant(
     })?;
     let target = SeedTarget::on_private_connection(scope, seed_connection_name(&tenant.id));
     let unconnected = "The tenant's database connection could not be set up.";
+    engine.ready(&tenant.id, &tenant.database.name).await;
     let config = connection_config(engine, &tenant).map_err(|_| SeedFailure::from(unconnected))?;
     let _added = register(target.connection(), config, engine, &tenant)
         .map_err(|_| SeedFailure::from(unconnected))?;
+    verified(target.connection(), &tenant)
+        .await
+        .map_err(|why| SeedFailure::from(why.0.as_str()))?;
 
     for module in todo {
         // A suspension while an earlier seeder ran counts for the next one.

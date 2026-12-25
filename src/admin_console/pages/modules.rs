@@ -5,6 +5,7 @@ use laravel::db::Connection;
 use laravel::http::{Response, StatusCode};
 
 use super::actions::{Look, form, hidden};
+use super::module_types;
 use super::parts::{self, Frame};
 use crate::admin_console::html::Html;
 use crate::admin_console::jobs;
@@ -59,7 +60,8 @@ async fn content(
             "For tenants",
         ],
         rows,
-    ));
+    ))
+    .part(module_types::section(modules, &usage).await?);
     if frame.role >= AdminRole::Operator {
         let fields = hidden("request", &jobs::request_key()?);
         content = content
@@ -79,7 +81,9 @@ async fn content(
         if let Some(words) = left(modules, &usage) {
             content = content.part(parts::paragraph(&words));
         }
-        content = content.part(rules(frame, modules)?);
+        content = content
+            .part(rules(frame, modules)?)
+            .part(module_types::way_back(frame, modules)?);
     }
     Ok(content)
 }
@@ -112,7 +116,7 @@ fn cells(
         .raw("/modules/")
         .text(module)
         .raw("\">")
-        .text(module)
+        .text(modules.catalog().label(module))
         .raw("</a>");
     let needs = modules.needs(module);
     let needs = if needs.is_empty() {
@@ -155,7 +159,7 @@ fn cells(
         count(users.as_ref().map(Vec::len)),
         count(without),
         count(late),
-        parts::text(words(rule(modules, module))),
+        parts::text(words(rule(modules, module))).part(module_types::changed(modules, module)),
     ]
 }
 
@@ -182,7 +186,7 @@ fn rules(frame: &Frame<'_>, modules: &Registered) -> laravel::Result<Html> {
     for module in modules.catalog().keys().filter(|key| *key != CORE) {
         fields = fields
             .raw("<label>")
-            .text(module)
+            .text(modules.catalog().label(module))
             .raw(" <select name=\"rules[")
             .text(module)
             .raw("]\">");

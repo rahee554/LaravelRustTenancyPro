@@ -26,6 +26,13 @@ async fn a_listed_backup_is_shown_confirmed_and_restored() {
         assert!(page.contains(words), "{words}: {page}");
     }
 
+    // Only `mysqldump` leaves something out.
+    assert!(!page.contains("triggers, stored routines"), "{page}");
+    let dump = "acme-1700000000.sql";
+    std::fs::write(owner.folder("acme").join(dump), b"-- a dump").expect("writes");
+    let shown = owner.page(&page_of(dump)).await;
+    assert!(shown.contains("triggers, stored routines"), "{shown}");
+
     let started = owner.send(&page, TO, "acme").await;
     let ended = owner.finished(&started).await;
     assert!(ended.contains(&format!("Restored from {file}.")), "{ended}");
