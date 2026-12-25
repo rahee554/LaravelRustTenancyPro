@@ -33,6 +33,7 @@ fn tenant(id: &str, status: TenantStatus) -> Tenant {
             name: DatabaseName::new(format!("db_{}", id.replace('-', "_"))).unwrap(),
             username: "app".into(),
             password: Secret::new("pw"),
+            engine: None,
         },
     }
 }
@@ -145,4 +146,17 @@ fn a_failed_lookup_refuses_the_job() {
     .unwrap_err();
     assert_eq!(err, JobRefusal::LookupFailed(tid("a")));
     assert!(!err.to_string().contains("db down"));
+    assert!(err.is_retryable(), "a failed lookup is temporary");
+}
+
+#[test]
+fn only_a_failed_lookup_is_retryable() {
+    let refusals = [
+        JobRefusal::MissingTenant,
+        JobRefusal::InvalidTenant,
+        JobRefusal::UnknownTenant(tid("a"), RefusalAction::Fail),
+        JobRefusal::UnservableTenant(tid("a"), RefusalAction::Discard),
+        JobRefusal::QueueMismatch,
+    ];
+    assert!(refusals.iter().all(|r| !r.is_retryable()));
 }

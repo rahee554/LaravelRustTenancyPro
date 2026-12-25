@@ -1,0 +1,109 @@
+# Publishes laravel-rust-tenancy-pro to crates.io. Committed, not run against any remote until the owner
+# authorises it. Not linted or run locally.
+#
+# How a release works:
+#   1. Bump `version` in Cargo.toml and update CHANGELOG.md, then merge to main.
+#   2. Push a tag `vX.Y.Z` that matches the Cargo.toml version. This workflow then verifies the crate
+#      (fmt, clippy, tests, package check) and publishes it.
+#   3. Or run it by hand from the Actions tab (workflow_dispatch). A manual run only does a dry run
+#      unless `publish` is set to true.
+#
+# One-time owner setup (nothing here can do these for you):
+#   - crates.io: create an API token with the "publish-new" and "publish-update" scopes limited to this crate.
+#   - GitHub: Settings > Environments > create `crates-io`, add the token as the secret
+#     CARGO_REGISTRY_TOKEN, and add yourself as a required reviewer so every publish needs your approval.
+#     Publishing a crate version cannot be undone (it can only be yanked).
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Really publish to crates.io (otherwise dry run only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Never run two releases at once.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Tag matches Cargo.toml version
+        if: github.ref_type == 'tag'
+        run: |
+          crate_version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          tag_version="${GITHUB_REF_NAME#v}"
+          if [ "$crate_version" != "$tag_version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $crate_version" >&2
+            exit 1
+          fi
+      - name: Changelog mentions this version
+        run: |
+          crate_version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          pattern="^## \[$(printf '%s' "$crate_version" | sed 's/[.+]/\\&/g')\]"
+          grep -Eq "$pattern" CHANGELOG.md || { echo "CHANGELOG.md has no '## [$crate_version]' heading" >&2; exit 1; }
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets --features mysql -- -D warnings
+      - run: cargo clippy --all-targets --features sqlite -- -D warnings
+      - run: cargo clippy --all-targets --features postgres -- -D warnings
+      - run: cargo test
+      - run: cargo test --features mysql
+      - run: cargo test --features sqlite
+      - run: cargo test --features postgres
+      # The Admin Console (ADR-0013).
+      - run: cargo test --features admin-console,sqlite --lib admin_console
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      # Builds the package exactly as crates.io will, from the packaged files only, and fails on
+      # missing metadata or files excluded by Cargo.toml `exclude`.
+      # `--all-features`, because the default build compiles none of the feature-gated modules and
+      # so would not notice a packaged file (such as `resources/`) that one of them includes.
+      - run: cargo package --locked --all-features
+      - run: cargo publish --dry-run --locked --all-features
+
+  publish:
+    needs: verify
+    # Tags publish. A manual run publishes only when the box was ticked.
+    if: github.ref_type == 'tag' || inputs.publish == true
+    runs-on: ubuntu-latest
+    environment: crates-io
+    # Least privilege: read the repo and read workflow run status (for the ci gate). Nothing is written.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tagged commit is on main
+        run: |
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_SHA is not an ancestor of origin/main; refusing to publish" >&2; exit 1; }
+      - name: ci workflow passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ok=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.total_count')
+          if [ "${ok:-0}" -lt 1 ]; then
+            echo "No successful ci.yml run found for $GITHUB_SHA; refusing to publish" >&2
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          test -n "$CARGO_REGISTRY_TOKEN" || { echo "CARGO_REGISTRY_TOKEN is not set in the crates-io environment" >&2; exit 1; }
+          cargo publish --locked

@@ -4,6 +4,7 @@ use std::fmt;
 use std::future::Future;
 
 use crate::middleware::TenantContext;
+use crate::pool::ReadTime;
 use crate::scope::TenantScope;
 use crate::tenant::{Tenant, TenantId};
 
@@ -77,6 +78,7 @@ impl Default for JobPolicy {
 
 /// Why a job did not run.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum JobRefusal {
     /// The payload carries no tenant id. Always fails the job.
     MissingTenant,
@@ -86,7 +88,11 @@ pub enum JobRefusal {
     UnknownTenant(TenantId, RefusalAction),
     /// The tenant exists but does not serve work.
     UnservableTenant(TenantId, RefusalAction),
-    /// The registry lookup itself failed. The job fails; it is not run without a tenant.
+    /// The registry lookup itself failed, for example during a short central database outage.
+    /// The job never runs without a tenant. It is temporary ([`is_retryable`](Self::is_retryable)):
+    /// the framework worker's `TenantJob` (feature `laravel`) releases the job to try
+    /// again within its `tries`. [`action`](Self::action) still says `Fail`, for a caller of
+    /// [`run_in_tenant`] that does not retry.
     LookupFailed(TenantId),
     /// The job came from the queue of one tenant but carries the marker of another. Always fails
     /// the job.
@@ -100,6 +106,13 @@ impl JobRefusal {
             Self::UnknownTenant(_, a) | Self::UnservableTenant(_, a) => *a,
             _ => RefusalAction::Fail,
         }
+    }
+
+    /// Whether the refusal is temporary, so the job should be tried again later instead of
+    /// failing for good. Only a failed lookup is: every other refusal is about the job or the
+    /// tenant itself and would be refused again.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::LookupFailed(_))
     }
 }
 
@@ -122,7 +135,13 @@ impl std::error::Error for JobRefusal {}
 ///
 /// `loader` returns `Ok(Some(tenant))`, `Ok(None)` for an unknown tenant, or `Err`. The loaded
 /// tenant must carry the stamped id: a loader that returns another tenant is refused.
-pub async fn restore_tenant<F, Fut, E>(
+///
+/// Trust: this turns a tenant id into a [`TenantContext`] (and so a [`TenantScope`]), and the
+/// loader is its trusted root (see [`crate::scope`]). It is crate-private; applications reach it
+/// through [`run_in_tenant`] or the framework worker, with the application's tenant registry as the
+/// loader. Never pass a closure that builds a [`Tenant`] from request or job input: the crate
+/// checks the id and the status of what the loader returns, not where its database is.
+pub(crate) async fn restore_tenant<F, Fut, E>(
     stamp: &TenantStamp,
     policy: JobPolicy,
     loader: F,
@@ -132,8 +151,8 @@ where
     Fut: Future<Output = Result<Option<Tenant>, E>>,
 {
     let id = stamp.id().clone();
-    let tenant = loader(id.clone())
-        .await
+    let (loaded, read) = ReadTime::of(|| loader(id.clone())).await;
+    let tenant = loaded
         .map_err(|_| JobRefusal::LookupFailed(id.clone()))?
         .ok_or_else(|| JobRefusal::UnknownTenant(id.clone(), policy.unknown_tenant))?;
     if tenant.id != id {
@@ -142,7 +161,7 @@ where
     if !tenant.status.is_servable() {
         return Err(JobRefusal::UnservableTenant(id, policy.unservable_tenant));
     }
-    Ok(TenantContext::new(std::sync::Arc::new(tenant)))
+    Ok(TenantContext::new(std::sync::Arc::new(tenant)).read_at(read))
 }
 
 /// Restores the stamped tenant, then runs `job` with that tenant's context. The job body only

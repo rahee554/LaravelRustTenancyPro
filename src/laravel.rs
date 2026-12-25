@@ -11,6 +11,7 @@ use crate::modules::{ModuleCatalog, ModuleError, TenantModules};
 
 /// Why a tenant's migration set could not be built.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum MigrationSetError {
     /// The module selection itself is invalid.
     Module(ModuleError),
@@ -45,7 +46,7 @@ impl From<ModuleError> for MigrationSetError {
 pub type MigrationsFn = fn() -> Migrations;
 
 /// Migration sets keyed by module. Each entry is the `migrations!` function of one module.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct ModuleMigrations {
     sets: BTreeMap<&'static str, MigrationsFn>,
 }

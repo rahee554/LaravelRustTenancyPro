@@ -23,13 +23,13 @@
 //! Requests that match no route at all get the framework's own 404 before any tenancy code
 //! runs. That answer does not depend on the host, so it reveals nothing about tenants.
 //!
-//! Framework facts (laravel-rust-http 0.3.0, verified in the registry source):
+//! Framework facts (laravel-rust-http 0.5.0, verified in the registry source):
 //! - A middleware `Err` becomes an empty response carrying a `PendingError`
-//!   (`laravel-rust-core-0.3.0/src/errors/report.rs:169-175`) that the error boundary renders
-//!   later, by content negotiation and debug mode (`src/errors/boundary.rs:180-206`). An `Ok`
+//!   (`laravel-rust-core-0.5.0/src/errors/report.rs:219-226`) that the error boundary renders
+//!   later, by content negotiation and debug mode (`src/errors/boundary.rs:177-206`). An `Ok`
 //!   response without a `PendingError` passes the boundary unchanged (`boundary.rs:135-155`), so
 //!   refusals return `Ok(not_found())` to keep the bytes fixed.
-//! - `Response::new`, `with_status` and `with_header` (`src/http/response.rs:33`, `:56`;
+//! - `Response::new`, `with_status` and `with_header` (`src/http/response.rs:34`, `:57`;
 //!   `src/http/response_headers.rs:189`); `&'static [u8]` is an `IntoResponse`
 //!   (`src/http/into_response.rs:173`).
 

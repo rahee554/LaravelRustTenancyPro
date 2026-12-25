@@ -3,8 +3,18 @@
 //! Each field reads its `TENANCY_PRO_*` variable, so the names match the PHP package where they overlap.
 //! Validation happens at boot. The application does not start with an invalid configuration.
 
+use std::time::Duration;
+
 use laravel::config::Section;
 use laravel::time::ExactDuration;
+
+use crate::registry::RegistryConfig;
+use crate::resolver::{ResolverKind, ResolverOptions};
+
+/// Longest accepted `TENANCY_PRO_CACHE_TTL` and `TENANCY_PRO_NEGATIVE_CACHE_TTL`, in seconds (one
+/// day). The positive TTL bounds how long another process can serve a tenant after it was
+/// suspended, so it stays short; the cache also refuses lifetimes over 1000 years by panicking.
+pub const MAX_CACHE_TTL_SECS: u64 = 86_400;
 
 /// Settings for tenancy, read from the environment when the application starts.
 #[derive(Clone, Debug, Section)]
@@ -18,12 +28,32 @@ pub struct TenancyConfig {
     pub strict_mode: bool,
 
     /// Allows requests with no tenant to use the central database. Refused while strict mode is on.
+    /// When off (the default), the provider points the default connection at an unregistered
+    /// sentinel at boot, so a query outside a tenant scope fails instead of reaching the central
+    /// database ([`crate::database::fail_closed`], security review M1).
     #[env("TENANCY_PRO_ALLOW_CENTRAL_FALLBACK", default = false)]
     pub allow_central_fallback: bool,
 
-    /// Prefix for tenant database names.
-    #[env("TENANCY_PRO_DB_PREFIX", default = "tenant_")]
-    pub db_prefix: String,
+    /// How a request names its tenant: `domain`, `subdomain`, `path`, `header`, `query` or
+    /// `origin`. Pass [`resolver_kind`](Self::resolver_kind) and
+    /// [`resolver_options`](Self::resolver_options) to
+    /// [`resolver::build_with`](crate::resolver::build_with).
+    #[env("TENANCY_PRO_RESOLVER", default = "domain")]
+    pub resolver: String,
+
+    /// Comma-separated base domains of the subdomain strategy, such as `example.com`. Required by
+    /// that strategy.
+    #[env("TENANCY_PRO_BASE_DOMAINS", default = "")]
+    pub base_domains: String,
+
+    /// Comma-separated names the path and subdomain strategies never turn into a tenant, added to
+    /// [`DEFAULT_RESERVED_NAMES`](crate::resolver::DEFAULT_RESERVED_NAMES).
+    #[env("TENANCY_PRO_RESERVED_NAMES", default = "")]
+    pub reserved_names: String,
+
+    /// Makes `TENANCY_PRO_RESERVED_NAMES` replace the default reserved names.
+    #[env("TENANCY_PRO_RESERVED_NAMES_REPLACE", default = false)]
+    pub reserved_names_replace: bool,
 
     /// Connections one tenant pool may open.
     #[env("TENANCY_PRO_POOL_MAX_CONNECTIONS", default = 3)]
@@ -45,20 +75,48 @@ pub struct TenancyConfig {
     #[env("TENANCY_PRO_POOL_ACQUIRE_TIMEOUT", seconds, default = 10)]
     pub pool_acquire_timeout: ExactDuration,
 
-    /// How long a resolved tenant stays in the registry cache.
+    /// How long a resolved tenant stays in the registry cache. `0` turns the positive cache off.
     #[env("TENANCY_PRO_CACHE_TTL", seconds, default = 300)]
     pub cache_ttl: ExactDuration,
 
-    /// How long a host that matched no tenant is remembered. Keeps unknown hosts from hitting the database.
+    /// How long a host that matched no tenant is remembered. Keeps unknown hosts from hitting the
+    /// database. `0` turns the negative cache off.
     #[env("TENANCY_PRO_NEGATIVE_CACHE_TTL", seconds, default = 60)]
     pub negative_cache_ttl: ExactDuration,
 
-    /// Tenant entries the registry cache may hold.
+    /// Entries the registry may hold, in the tenant cache and in the unknown-host cache each.
     #[env("TENANCY_PRO_CACHE_MAX_ENTRIES", default = 10000)]
     pub cache_max_entries: u64,
 }
 
 impl TenancyConfig {
+    /// The request-path registry cache settings (`TENANCY_PRO_CACHE_TTL`,
+    /// `TENANCY_PRO_NEGATIVE_CACHE_TTL`, `TENANCY_PRO_CACHE_MAX_ENTRIES`).
+    pub fn registry_config(&self) -> RegistryConfig {
+        RegistryConfig {
+            max_entries: self.cache_max_entries,
+            ttl: Duration::from(self.cache_ttl),
+            negative_max_entries: self.cache_max_entries,
+            negative_ttl: Duration::from(self.negative_cache_ttl),
+        }
+    }
+
+    /// The strategy named by `TENANCY_PRO_RESOLVER`. An unknown name is an error, never a
+    /// fallback to another strategy.
+    pub fn resolver_kind(&self) -> Result<ResolverKind, String> {
+        self.resolver.parse()
+    }
+
+    /// The base domains and reserved names for
+    /// [`resolver::build_with`](crate::resolver::build_with). An invalid entry is an error.
+    pub fn resolver_options(&self) -> Result<ResolverOptions, String> {
+        ResolverOptions::from_lists(
+            &self.base_domains,
+            &self.reserved_names,
+            self.reserved_names_replace,
+        )
+    }
+
     /// Checks the values that the framework's types cannot. Returns every problem found.
     pub fn problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
@@ -81,49 +139,32 @@ impl TenancyConfig {
         if self.cache_max_entries == 0 {
             problems.push("TENANCY_PRO_CACHE_MAX_ENTRIES must be at least 1".to_owned());
         }
-        // The prefix becomes part of a database name, so it passes the same identifier rule
-        // (SEC-001). It may be empty; the full name is validated again by `DatabaseName`.
-        if self.db_prefix.len() > 32
-            || (!self.db_prefix.is_empty()
-                && crate::identifiers::validate_identifier(&self.db_prefix).is_err())
+        if self.cache_ttl.as_secs() > MAX_CACHE_TTL_SECS
+            || self.negative_cache_ttl.as_secs() > MAX_CACHE_TTL_SECS
         {
-            problems.push(
-                "TENANCY_PRO_DB_PREFIX must be at most 32 characters of [A-Za-z0-9_] and must not name a MySQL system schema".to_owned(),
-            );
+            problems.push(format!(
+                "TENANCY_PRO_CACHE_TTL and TENANCY_PRO_NEGATIVE_CACHE_TTL must be at most {MAX_CACHE_TTL_SECS} seconds"
+            ));
+        }
+        let kind = self.resolver_kind();
+        if let Err(problem) = &kind {
+            problems.push(problem.clone());
+        }
+        match self.resolver_options() {
+            Err(problem) => problems.push(problem),
+            Ok(options) => {
+                if kind == Ok(ResolverKind::Subdomain) && options.base_domains.is_empty() {
+                    problems.push(
+                        "TENANCY_PRO_RESOLVER=subdomain needs TENANCY_PRO_BASE_DOMAINS".to_owned(),
+                    );
+                }
+            }
         }
         problems
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const PREFIX_PROBLEM: &str = "TENANCY_PRO_DB_PREFIX must be at most 32 characters of [A-Za-z0-9_] and must not name a MySQL system schema";
-
-    /// The `Section` derive generates `Default` from the `#[env(..., default = ...)]` values.
-    fn with_prefix(prefix: &str) -> TenancyConfig {
-        TenancyConfig {
-            db_prefix: prefix.to_owned(),
-            ..TenancyConfig::default()
-        }
-    }
-
-    #[test]
-    fn db_prefix_rejects_system_schemas_and_long_values() {
-        for bad in ["mysql".to_owned(), "Sys".to_owned(), "a".repeat(33)] {
-            assert_eq!(
-                with_prefix(&bad).problems(),
-                vec![PREFIX_PROBLEM.to_owned()],
-                "{bad}"
-            );
-        }
-    }
-
-    #[test]
-    fn db_prefix_accepts_default_and_empty() {
-        assert!(with_prefix("tenant_").problems().is_empty());
-        assert!(with_prefix("").problems().is_empty());
-        assert!(TenancyConfig::default().problems().is_empty());
-    }
-}
+mod exhaustive_tests;
+#[cfg(test)]
+mod tests;

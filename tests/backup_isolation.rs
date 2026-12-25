@@ -40,7 +40,7 @@ fn backup_dumps_only_the_named_tenants_database_without_leaking_credentials() {
     assert!(!format!("{:?}", calls[0]).contains(PASSWORD_A));
     // Fake-output check: the backup holds exactly what the tool wrote, byte for byte. The code
     // adds nothing to it, so a credential could only come from the tool itself; the password is
-    // handed to the tool in its environment only (asserted above on argv and Debug).
+    // handed to the runner for a private option file only (asserted above on argv and Debug).
     assert_eq!(std::fs::read_to_string(&report.file).unwrap(), DUMP_A);
     assert!(!report.lines().join("\n").contains(PASSWORD_A));
     let _ = std::fs::remove_dir_all(&d);

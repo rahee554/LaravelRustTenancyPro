@@ -4,6 +4,17 @@
 //! gets a clone of that handle; the name is never reopened). Only after the tool succeeded, the
 //! file ends with `-- Dump completed` and has been synced is it given its final name, so no
 //! half-written file ever carries a `.sql` name, and a cancelled call leaves nothing behind.
+//!
+//! Ordering contract (each step runs only after the one before it succeeded):
+//! 1. the partial file is created (`create_new`, never an existing name);
+//! 2. the tool runs and must succeed;
+//! 3. the file must end with `-- Dump completed`, then it is synced;
+//! 4. the file handle is closed, so the next step never works on an open file;
+//! 5. the partial is hard-linked to the final name (never overwriting), then its own name removed.
+//!
+//! On any failure the handle is closed first and the partial removed second ([`Partial::discard`]),
+//! so a remove never races an open handle; the guard declared after the handle would otherwise
+//! drop first. A final name never exists before step 5.
 
 use std::path::PathBuf;
 
@@ -86,6 +97,7 @@ pub async fn backup_tenant(
             Err(err) => Some(err),
         },
     };
+    drop(file); // close before the partial is removed or linked
     if let Some(err) = failure {
         return Err(match guard.discard() {
             Ok(()) => err,

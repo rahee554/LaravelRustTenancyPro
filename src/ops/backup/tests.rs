@@ -1,8 +1,13 @@
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::*;
+use crate::secret::Secret;
 use crate::tenant::DatabaseName;
+
+mod argv;
+mod defaults_file;
+mod stop;
 
 fn db(password: &str) -> TenantDatabase {
     TenantDatabase {
@@ -10,61 +15,8 @@ fn db(password: &str) -> TenantDatabase {
         name: DatabaseName::new("tenant_a").unwrap(),
         username: "app".to_owned(),
         password: Secret::new(password),
+        engine: None,
     }
-}
-
-#[test]
-fn dump_argv_is_exact_and_has_no_password() {
-    let settings = BackupSettings::new("/backups");
-    let cmd = dump_command(&settings, &db("s3cret-pw")).unwrap();
-    assert_eq!(cmd.program, "mysqldump");
-    assert_eq!(
-        cmd.args,
-        [
-            "--no-defaults",
-            "--host=db.internal",
-            "--user=app",
-            "--single-transaction",
-            "--routines",
-            "--triggers",
-            "--events",
-            "--no-tablespaces",
-            "--databases",
-            "tenant_a"
-        ]
-    );
-    assert!(cmd.args.iter().all(|a| !a.contains("s3cret-pw")));
-    assert_eq!(cmd.env.len(), 1);
-    assert_eq!(cmd.env[0].0, "MYSQL_PWD");
-    assert!(
-        !format!("{cmd:?}").contains("s3cret-pw"),
-        "Debug must redact"
-    );
-}
-
-#[test]
-fn empty_password_sets_no_env() {
-    let cmd = dump_command(&BackupSettings::new("/b"), &db("")).unwrap();
-    assert!(cmd.env.is_empty());
-}
-
-#[test]
-fn hostile_host_or_user_is_refused() {
-    let settings = BackupSettings::new("/b");
-    for host in ["", "h; rm -rf /", "-h", "a b", "h\n"] {
-        let mut d = db("x");
-        d.host = host.to_owned();
-        assert!(
-            matches!(
-                dump_command(&settings, &d),
-                Err(BackupError::InvalidConnection(_))
-            ),
-            "{host:?}"
-        );
-    }
-    let mut d = db("x");
-    d.username = "a b".to_owned();
-    assert!(dump_command(&settings, &d).is_err());
 }
 
 #[test]
@@ -127,6 +79,9 @@ fn command(program: String, args: &[&str]) -> ToolCommand {
         program,
         args: args.iter().map(|a| (*a).to_owned()).collect(),
         env: Vec::new(),
+        client_password: None,
+        timeout: LONG,
+        stop: None,
     }
 }
 
@@ -202,16 +157,46 @@ fn a_tool_that_outlives_its_deadline_is_killed_and_reported() {
 
 #[test]
 fn a_cancelled_run_kills_the_child() {
-    let cancel = AtomicBool::new(true);
+    let cancel = AtomicBool::new(false);
     let started = std::time::Instant::now();
-    let outcome = process::run_blocking(&sleeper(), ToolIo::default(), LONG, &cancel);
-    assert!(matches!(outcome, Err(BackupError::Io(_))), "{outcome:?}");
+    let outcome = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(400));
+            cancel.store(true, Ordering::Relaxed);
+        });
+        process::run_blocking(&sleeper(), ToolIo::default(), LONG, &cancel)
+    });
+    assert!(
+        matches!(outcome, Err(BackupError::Cancelled)),
+        "{outcome:?}"
+    );
     assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 #[test]
 fn the_default_deadline_is_thirty_minutes() {
     assert_eq!(TOOL_TIMEOUT, Duration::from_secs(1800));
+    assert_eq!(BackupSettings::new("d").timeout, TOOL_TIMEOUT);
+}
+
+#[test]
+fn the_runner_kills_the_tool_at_the_commands_own_deadline() {
+    let started = std::time::Instant::now();
+    let mut cmd = sleeper();
+    cmd.timeout = Duration::from_millis(400);
+    let mut run = SystemRunner.run(&cmd, ToolIo::default());
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    let outcome = loop {
+        if let std::task::Poll::Ready(outcome) = run.as_mut().poll(&mut cx) {
+            break outcome;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30), "not killed");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        matches!(outcome, Err(BackupError::Timeout(d)) if d == cmd.timeout),
+        "{outcome:?}"
+    );
 }
 
 #[test]
@@ -223,7 +208,7 @@ fn the_partial_name_is_not_a_sql_name() {
 
 #[test]
 fn the_completion_line_is_read_from_the_end_of_the_file() {
-    let dir = std::env::temp_dir().join(format!("af-ends-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("tenancy-pro-ends-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for (text, want) in [
         (
@@ -264,5 +249,19 @@ USE a;
         let mut file = std::fs::File::open(&path).unwrap();
         assert_eq!(partial::ends_complete(&mut file).unwrap(), want, "{text:?}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn publishing_never_replaces_an_existing_backup() {
+    let dir = std::env::temp_dir().join(format!("tenancy-pro-publish-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("a-1.sql");
+    let part = partial::partial_path(&target);
+    std::fs::write(&target, "original").unwrap();
+    std::fs::write(&part, "new").unwrap();
+    let result = partial::Partial::new(part.clone()).publish(&target);
+    assert!(matches!(result, Err(BackupError::AlreadyExists)));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "original");
     let _ = std::fs::remove_dir_all(&dir);
 }

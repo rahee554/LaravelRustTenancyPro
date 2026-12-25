@@ -17,6 +17,7 @@ fn dedicated_db(name: &str) -> TenantDatabase {
         name: DatabaseName::new(name).unwrap(),
         username: "app".into(),
         password: Secret::new("pw-must-not-appear"),
+        engine: None,
     }
 }
 
@@ -153,6 +154,21 @@ fn a_loaded_tenant_is_dedicated() {
     let policy = DatabaseModePolicy::dedicated_only();
     let target = resolve_target(&policy, &tenant.id, &placement).unwrap();
     assert_eq!(target.connection_name(), "tenant:acme");
+}
+
+#[test]
+fn a_shared_tenant_is_in_default_mode_and_needs_the_policy() {
+    let tenant = Tenant::shared(id("acme"), TenantStatus::Active);
+    let placement = DatabasePlacement::from(&tenant);
+    assert_eq!(placement, DatabasePlacement::Default);
+    let off = DatabaseModePolicy::dedicated_only();
+    assert_eq!(
+        resolve_target(&off, &tenant.id, &placement).unwrap_err(),
+        DatabaseModeError::DefaultModeRefused
+    );
+    let on = DatabaseModePolicy::with_default(DefaultConnection::new("tenants").unwrap());
+    let target = resolve_target(&on, &tenant.id, &placement).unwrap();
+    assert_eq!(target.connection_name(), "tenants");
 }
 
 #[test]

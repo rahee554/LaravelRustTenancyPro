@@ -13,6 +13,10 @@ use laravel_rust_tenancy_pro::ops::backup::{
 use laravel_rust_tenancy_pro::plan::Target;
 use laravel_rust_tenancy_pro::{DatabaseName, Domain, Secret, TenancyBackend, TenantDatabase};
 
+mod guard;
+#[allow(unused_imports)] // not every test file uses the guard fakes
+pub use guard::*;
+
 pub const PASSWORD_A: &str = "pw-for-a-9f3k";
 
 pub struct Backend(pub Vec<&'static str>);
@@ -68,6 +72,7 @@ pub fn database(name: &str, password: &str) -> TenantDatabase {
         name: DatabaseName::new(name).unwrap(),
         username: "app".into(),
         password: Secret::new(password),
+        engine: None,
     }
 }
 
@@ -89,6 +94,10 @@ pub struct FakeRunner {
     /// The file names in this directory while the tool ran, per call.
     pub watch: Option<PathBuf>,
     pub listings: Mutex<Vec<Vec<String>>>,
+    /// This program alone fails (exit 2, writes nothing); the others behave as above.
+    pub fail_program: Option<String>,
+    /// This program alone is killed at its deadline; the others behave as above.
+    pub late_program: Option<String>,
 }
 
 pub fn listing(dir: &std::path::Path) -> Vec<String> {
@@ -109,11 +118,25 @@ impl FakeRunner {
             stdin_seen: Mutex::new(vec![]),
             watch: None,
             listings: Mutex::new(vec![]),
+            fail_program: None,
+            late_program: None,
         }
     }
     pub fn watching(mut self, dir: &std::path::Path) -> Self {
         self.watch = Some(dir.to_path_buf());
         self
+    }
+    pub fn failing(mut self, program: &str) -> Self {
+        self.fail_program = Some(program.to_owned());
+        self
+    }
+    pub fn too_slow(mut self, program: &str) -> Self {
+        self.late_program = Some(program.to_owned());
+        self
+    }
+    /// The program of each call, in order.
+    pub fn programs(&self) -> Vec<String> {
+        self.calls().into_iter().map(|c| c.program).collect()
     }
     pub fn calls(&self) -> Vec<ToolCommand> {
         self.calls.lock().unwrap().clone()
@@ -130,6 +153,16 @@ impl ProcessRunner for FakeRunner {
             self.calls.lock().unwrap().push(command.clone());
             if self.result.is_err() {
                 return Err(BackupError::ToolMissing(command.program.clone()));
+            }
+            if self.fail_program.as_deref() == Some(command.program.as_str()) {
+                return Ok(ToolOutput {
+                    success: false,
+                    status: "exit 2".into(),
+                    stderr: "simulated failure".into(),
+                });
+            }
+            if self.late_program.as_deref() == Some(command.program.as_str()) {
+                return Err(BackupError::Timeout(command.timeout));
             }
             if let Some(dir) = &self.watch {
                 self.listings.lock().unwrap().push(listing(dir));
@@ -207,6 +240,44 @@ impl ProcessRunner for HangingRunner {
                 .write_all(b"-- half a dump\n")
                 .unwrap();
             std::future::pending().await
+        })
+    }
+}
+
+/// A tool set that dumps and loads, except that the program named here writes half a dump and then
+/// runs until the command's stop flag is set, as the real runner does.
+pub struct UntilStopped(pub &'static str);
+
+impl ProcessRunner for UntilStopped {
+    fn run<'a>(
+        &'a self,
+        command: &'a ToolCommand,
+        mut io: ToolIo,
+    ) -> BoxFuture<'a, Result<ToolOutput, BackupError>> {
+        use std::task::Poll;
+        Box::pin(async move {
+            let hangs = command.program == self.0;
+            if let Some(out) = io.stdout.as_mut() {
+                let text = if hangs { "-- half a dump\n" } else { DUMP_A };
+                out.write_all(text.as_bytes()).unwrap();
+            }
+            if !hangs {
+                return Ok(ToolOutput {
+                    success: true,
+                    status: "exit 0".into(),
+                    stderr: String::new(),
+                });
+            }
+            let stop = command.stop.clone().expect("the command traps signals");
+            std::future::poll_fn(|cx| {
+                if stop.is_stopped() {
+                    return Poll::Ready(());
+                }
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            })
+            .await;
+            Err(BackupError::Cancelled)
         })
     }
 }

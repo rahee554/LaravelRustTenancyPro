@@ -13,15 +13,15 @@ fn restore_refuses_another_tenants_dump_unless_forced() {
     let settings = BackupSettings::new(&d);
     let backend = Backend(vec!["a", "b"]);
     let runner = FakeRunner::new("");
+    let admin = suspended();
     let restore = |id: &str, file: &str, force: bool| {
         block_on(restore_tenant(
             &backend,
             &connections(),
+            &admin,
             &runner,
             &settings,
-            id,
-            file,
-            force,
+            &request(id, file).forced(force),
         ))
     };
     let err = restore("b", "a.sql", false).unwrap_err();
@@ -41,7 +41,24 @@ fn restore_refuses_another_tenants_dump_unless_forced() {
         "no path in argv"
     );
 
-    assert!(restore("b", "a.sql", true).unwrap().forced);
+    // --force cannot move the target: the dump's own `USE tenant_a` would leave tenant b's database.
+    assert!(matches!(
+        restore("b", "a.sql", true),
+        Err(BackupError::ForeignSwitch { .. })
+    ));
+    assert_eq!(
+        runner.calls().len(),
+        1,
+        "the client never ran for the forced attempt"
+    );
+    // A dump without USE or CREATE DATABASE (mysqldump without --databases) can be forced in.
+    let loose = format!("-- Host: x    Database: tenant_a\nINSERT INTO t VALUES (1);\n{TRAILER}");
+    std::fs::write(d.join("loose.sql"), &loose).unwrap();
+    assert!(matches!(
+        restore("b", "loose.sql", false),
+        Err(BackupError::DatabaseMismatch { .. })
+    ));
+    assert!(restore("b", "loose.sql", true).unwrap().forced);
     assert!(
         runner.calls()[1]
             .args
@@ -63,15 +80,15 @@ fn restore_refuses_traversal_absolute_paths_and_unnamed_dumps() {
     let settings = BackupSettings::new(&d);
     let runner = FakeRunner::new("");
     let backend = Backend(vec!["a"]);
+    let admin = suspended();
     let restore = |file: &str| {
         block_on(restore_tenant(
             &backend,
             &connections(),
+            &admin,
             &runner,
             &settings,
-            "a",
-            file,
-            false,
+            &request("a", file),
         ))
     };
     let name = outside.file_name().unwrap().to_str().unwrap().to_owned();
@@ -101,7 +118,7 @@ fn restore_refuses_comment_disguised_and_second_statement_dumps() {
     let hostile = [
         (
             "c.sql",
-            "/* x */ USE tenant_b;
+            "/*! */ USE tenant_b;
 ",
         ),
         (
@@ -138,11 +155,10 @@ CREATE TABLE t (a int, FOREIGN KEY (a) REFERENCES tenant_b.p (id));
         let result = block_on(restore_tenant(
             &backend,
             &connections(),
+            &suspended(),
             &runner,
             &settings,
-            "a",
-            name,
-            false,
+            &request("a", name),
         ));
         assert!(
             matches!(result, Err(BackupError::DatabaseMismatch { .. })),

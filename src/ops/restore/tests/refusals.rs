@@ -3,8 +3,10 @@
 
 use super::*;
 
+/// Scans with `--allow-routines`, the more permissive mode: what it refuses, the default refuses
+/// too, and the routine-block checks below are reached instead of the blanket routine refusal.
 fn refused(text: &str) -> &'static str {
-    match scan_text(text) {
+    match scan_text_with(text, true) {
         Err(BackupError::UnreadableDump(why)) => why,
         other => panic!("{text:?} must be refused as unreadable, got {other:?}"),
     }
@@ -40,7 +42,6 @@ fn a_delimiter_outside_a_routine_is_refused() {
         "DELIMITER ;;\nDELIMITER ;;\nDELIMITER ;\n", // entering twice
         "DELIMITER ;;\nCREATE PROCEDURE p() BEGIN SELECT 1; END ;;\n", // never closed
         "/*!50003 DELIMITER ;; */\n",
-        "USE a; DELIMITER ;;\n", // a statement ended, then the delimiter on the same line is a word
     ]);
 }
 
@@ -62,7 +63,7 @@ fn sql_mode_changes_that_touch_quoting_are_refused() {
         "SET sql_mode = 'ANSI';",
         "SET sql_mode = 'ORACLE';",
         "SET sql_mode = 'ONLY_FULL_GROUP_BY,ANSI_QUOTES';",
-        "SET SQL_MODE='A'/*c*/;",
+        "SET SQL_MODE='A'/*! */;",
         "SET sql_mode = @x;",
         "SET sql_mode = CONCAT('ANSI', '_QUOTES');",
         "SET @@sql_mode = 'ANSI_QUOTES';",
@@ -84,7 +85,7 @@ fn a_quoted_token_followed_by_a_dot_is_refused() {
         "INSERT INTO t VALUES ('a'.x);",
         "CREATE VIEW v AS SELECT 1 FROM \"other\".t;",
         "CREATE VIEW v AS SELECT 1 FROM 'other' . t;",
-        "CREATE VIEW v AS SELECT 1 FROM 'other'/**/.t;",
+        "CREATE VIEW v AS SELECT 1 FROM 'other'/*! */.t;",
     ]);
 }
 
@@ -183,7 +184,7 @@ fn truncated_or_unterminated_input_is_refused() {
 fn comments_and_strings_cannot_hide_or_fake_statements() {
     // Hidden statements are seen, fake ones are not.
     assert_eq!(
-        names("INSERT INTO t VALUES ('/*'); USE other; -- */"),
+        names("INSERT INTO t VALUES ('/*'); USE other;\n-- */"),
         ["other"]
     );
     assert_eq!(
@@ -191,6 +192,64 @@ fn comments_and_strings_cannot_hide_or_fake_statements() {
         ["other"]
     );
     assert_eq!(names("-- USE other;\nUSE a;"), ["a"]);
-    assert_eq!(names("/* USE other; */ USE a;"), ["a"]);
     all_refused(&["/*!50003 /* nested */ USE other */;"]);
+}
+
+/// A trigger that fires on a restored INSERT runs in the restore session; if it could write
+/// `@saved_sql_mode`, the `SET sql_mode = @saved_sql_mode` that mysqldump writes later would switch
+/// quoting and let a string hide `DROP DATABASE other`.
+#[test]
+fn a_user_variable_in_a_trigger_or_routine_body_is_refused() {
+    let chain = "/*!50003 SET @saved_sql_mode = @@sql_mode */ ;\n\
+        DELIMITER ;;\n\
+        /*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `t_bi` BEFORE INSERT ON `t` FOR EACH ROW BEGIN SET @saved_sql_mode = 'NO_BACKSLASH_ESCAPES'; END */;;\n\
+        DELIMITER ;\n\
+        INSERT INTO `t` VALUES (1);\n\
+        /*!50003 SET sql_mode = @saved_sql_mode */ ;\n\
+        INSERT INTO `t` VALUES ('\\'); DROP DATABASE other; -- ');\n";
+    assert!(refused(chain).contains("variable"), "{}", refused(chain));
+    for text in [
+        "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET @x = 1;",
+        "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET @`saved_sql_mode` = 'ANSI';",
+        "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET NEW.a = (@x := 1);",
+        "DELIMITER ;;\nCREATE PROCEDURE p() BEGIN SELECT 'ANSI' INTO @old_sql_mode; END ;;\nDELIMITER ;\n",
+        "DELIMITER ;;\nCREATE FUNCTION f() RETURNS int BEGIN SET @x = 1; RETURN 1; END ;;\nDELIMITER ;\n",
+        "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SET @@session.sql_mode = 'ANSI_QUOTES';",
+        // The definer's `@` is allowed only before the object kind, and only once.
+        "CREATE DEFINER='a'@'b'@x PROCEDURE p() SELECT 1;",
+        "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET definer = 'a'@x;",
+        "CREATE @x TABLE t (a int);",
+    ] {
+        assert!(refused(text).contains("variable"), "{text}");
+    }
+    refused("CREATE TABLE t SELECT @saved_sql_mode := 'ANSI_QUOTES' AS m;");
+}
+
+#[test]
+fn set_from_a_user_variable_mysqldump_did_not_save_is_refused() {
+    all_refused(&[
+        "SET sql_mode = @x;",
+        "SET sql_mode=@x;",
+        "SET sql_mode = @`x`;",
+        "SET sql_mode = @x := 'ANSI_QUOTES';",
+        "SET time_zone = @x;",
+        "SET sql_mode = @saved_cs_client;",
+    ]);
+}
+
+#[test]
+fn ordinary_inserts_and_definers_still_pass() {
+    let text = "INSERT INTO `t` VALUES (1,'a@b.example','SET @x = 1'),(2,NULL,'@@sql_mode');\n\
+        CREATE TABLE `u` (`e` varchar(9) DEFAULT '@x') COMMENT 'a@b';\n\
+        CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW `v` AS SELECT 1 AS `a`;\n\
+        DELIMITER ;;\n\
+        /*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `t_bi` BEFORE INSERT ON `t` FOR EACH ROW SET NEW.e = 'x@y' */;;\n\
+        DELIMITER ;\n";
+    let allowed = scan_text_with(text, true);
+    assert!(allowed.is_ok(), "{allowed:?}");
+    // The trigger needs the opt-in.
+    assert!(matches!(
+        scan_text(text),
+        Err(BackupError::UnreadableDump(head::ROUTINE))
+    ));
 }

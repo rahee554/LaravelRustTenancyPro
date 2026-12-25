@@ -4,6 +4,16 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+# Standalone: not part of the crate's workspace, and it needs no external database.
+[workspace]
+
 [dependencies]
-laravel-rust-tenancy-pro = { path = "../..", features = ["mysql"] }
-laravel-rust = { version = "0.3.0", default-features = false, features = ["database-mysql"] }
+# The package under test, used straight from its source. `sqlite` gives every tenant its own
+# SQLite file (ADR-0009), so the example runs with nothing installed.
+laravel-rust-tenancy-pro = { path = "../..", features = ["mysql", "sqlite"] }
+laravel-rust = { version = "0.5.0", default-features = false, features = ["database-sqlite"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
+
+[profile.dev]
+debug = false

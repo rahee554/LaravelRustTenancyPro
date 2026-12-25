@@ -1,10 +1,9 @@
 //! Tenant-namespaced cache keys and tenant-only cache clearing (ISO-CACHE-001).
 //!
-//! The framework's cache is one global store. `Store` has only `get`, `put`, `add`, `increment`,
-//! `forget` and `flush`, and `flush` empties every prefix (the `Store` trait in
-//! `laravel-rust-cache-0.3.0/src/cache/store.rs`; `repository.rs:626`). The store cannot list or
-//! delete keys by prefix. So the namespace is built into the key, and clearing is done by
-//! generation.
+//! The framework's cache is one global store. Its `Store` trait has no call that lists or deletes
+//! keys by prefix, and `flush` empties every prefix
+//! (`laravel-rust-cache-0.5.0/src/cache/store.rs:68`; `repository.rs:616-626`). So the namespace is
+//! built into the key, and clearing is done by generation.
 //!
 //! - **Namespace.** Every key a [`TenantCache`] touches is `tenant:<id>:g<generation>:<name>`.
 //!   A tenant id is `[a-z0-9_-]`, 64 bytes at most (`tenant.rs`, `TenantId::new`), so it never
@@ -23,6 +22,9 @@
 //! - **Expiry.** Entry TTLs are capped at [`MAX_TTL`]. The generation lives [`GENERATION_TTL`] from
 //!   the moment it is written and is not refreshed; when it lapses the tenant starts a new
 //!   namespace and the old entries stay hidden until their own TTL removes them.
+//!
+//! There are no tenant locks or counters here. `laravel::cache::lock` and `increment` are global:
+//! put the tenant id in the name when you call them for a tenant.
 //!
 //! Central (non-tenant) code must not use keys that start with `tenant:`. Values are strings;
 //! callers encode them. The cache backend is a port ([`CacheBackend`]); the framework adapter
@@ -43,11 +45,14 @@ mod repository;
 pub const MAX_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// How long a generation token lives before the tenant starts a new namespace.
 pub const GENERATION_TTL: Duration = Duration::from_secs(400 * 24 * 60 * 60);
-/// Longest key name accepted, in bytes.
+/// Longest key name accepted, in bytes. The namespace adds up to 106 bytes and the framework its
+/// `CACHE_PREFIX`, while the framework's `database` store keeps keys in a `varchar(255)`: with that
+/// store keep names under about 120 bytes, or the database refuses the write.
 pub const MAX_KEY_LEN: usize = 200;
 
 /// Why a cache call failed. `E` is the backend's own error type.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum CacheError<E> {
     /// The key name is empty or longer than [`MAX_KEY_LEN`].
     InvalidKey,

@@ -1,8 +1,8 @@
 # Security review: identifiers, secrets and fail-closed paths
 
 Task SEC-001 (spec section 21). Scope: tenant identification, database identifiers, credentials,
-and the paths that must fail closed. Provisioning (`CREATE DATABASE`, grants) is not implemented
-yet, so it is reviewed as a contract for the code that will add it.
+and the paths that must fail closed. Provisioning (`CREATE DATABASE`, grants) was not in this crate on 2026-12-20
+(no DDL outside `identifiers.rs` tests), so this review treated it as a contract. It is now in the crate for MySQL and MariaDB (`src/mysql/admin/`), and PostgreSQL roles are in `src/postgres/`. Those parts are not re-reviewed here. The framework version checked is laravel-rust 0.5.0. Later areas (queues, cache, sessions, storage, backup and restore) are covered by ADR-0004 and their own tests, not by this file.
 
 This file records what the implementing agent found. The independent security-reviewer pass is
 still to be done by the coordinator. It is not claimed here.
@@ -58,8 +58,7 @@ and this pass did not add a path to it. So a tenant row whose database equals th
 database's name is still accepted. This is why F-01 is only partially mitigated. The remaining
 control is part of decision D-SEC-1.
 
-Note: `TENANCY_PRO_DB_PREFIX` is checked with the same function, so a prefix equal to a system
-schema name (for example `sys`) is now refused at boot as well.
+Note: the `TENANCY_PRO_DB_PREFIX` setting was removed later (no code applied it to a name).
 
 Regression tests (`src/identifiers.rs`). Each rejected class is checked against the function,
 `quoted_identifier`, and `DatabaseName::new`:
@@ -79,15 +78,13 @@ Regression tests (`src/identifiers.rs`). Each rejected class is checked against 
 - `quoted_identifier_wraps_in_backticks`
 - `error_messages_never_repeat_the_input`
 
-Also still in force: `tenant::tests::database_names_reject_injection`, and the boot gate for
-`TENANCY_PRO_DB_PREFIX` (`tests/provider_boot.rs::db_prefix_with_sql_metacharacters_is_refused_at_boot`).
+Also still in force: `tenant::tests::database_names_reject_injection`.
 
-### F-02 (Medium): provisioning DDL and credentials are not built yet (PHP weaknesses 2 and 3)
+### F-02 (Medium): provisioning DDL and credentials (PHP weaknesses 2 and 3)
 
 PHP shares one credential set across all tenants, and it copies root credentials into the cached
 config. In this crate, `TenantDatabase` already carries per-tenant `username` and a `Secret`
-password. Provisioning code and provisioning credentials do not exist yet, so there is nothing to
-test.
+password. On 2026-12-20 the provisioning code and its credentials were not in the crate, so there was nothing to test. The MySQL provisioning in `src/mysql/admin/` came later and is not covered by this review. `tenant:create` reads the tenant password from `--password-file`, and `tenant:backup` passes it to `mysqldump` through a private option file (`--defaults-file`), never in argv or the environment.
 
 Decision D-SEC-1 (to be recorded by the coordinator). When provisioning is added:
 - It takes `&DatabaseName` and never `&str`.
@@ -112,7 +109,7 @@ Decision D-SEC-1 (to be recorded by the coordinator). When provisioning is added
 
 ### F-03 (Low, fails closed): derived database names can exceed 64 bytes or contain `-`
 
-A tenant id allows `-` and up to 64 bytes. `TENANCY_PRO_DB_PREFIX` allows up to 32 bytes. So
+A tenant id allows `-` and up to 64 bytes. An application may add a prefix. So
 `prefix + id` can be up to 96 bytes and can contain `-`, and `DatabaseName` refuses both. This is
 fail-closed (the tenant cannot be provisioned), not an injection.
 
@@ -163,7 +160,7 @@ and `impl fmt::Debug for Source`).
 Regression tests:
 - `secret::tests::debug_and_display_are_exact_and_hide_the_value`
 - `secret::tests::different_secrets_format_identically`
-- `secret::tests::crate_has_no_serde_dependency_so_secret_cannot_be_serialize`
+- `secret::tests::secret_does_not_implement_serialize`
 - `tenant::tests::tenant_debug_output_hides_the_password`
 - `registry` `debug_output_hides_the_password`
 - `middleware::settings` `connection_config_redacts_the_password`
@@ -195,12 +192,17 @@ own, and the spec requires only the password to be redacted. The crate never log
 - A tenant that is not servable (inactive, suspended or blocked) returns 404 before any pool is
   touched.
 - A malformed host or port returns 500 with a fixed message, and no config is built.
-- An exhausted pool budget, or settings that changed under a leased pool, return 503 with a fixed
+- An exhausted pool budget, or a server, database or engine that changed under a leased pool, return 503 with a fixed
   message.
+- A cached record from before a tenant moved never opens the old database again once the process has
+  read the new record: it gets 503 and is dropped from the cache (`src/pool/places.rs`).
 - An unknown or invalid host goes to the negative cache and never reaches the central database.
 - `TENANCY_PRO_STRICT_MODE` defaults to true. With strict mode on,
   `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK=true` is refused at boot (`provider.rs` `boot` calls
   `TenancyConfig::problems`).
+
+Every resolver's unknown and invalid input, trusted-proxy rule and tests are in the
+[resolver table](ISOLATION.md#resolvers-and-refusals).
 
 Note: with strict mode off and fallback on, no code path serves central data either. The
 middleware has no fallback branch. If one is added, it needs its own test.
@@ -236,7 +238,7 @@ Regression tests:
 
 ## Decisions to record
 
-The coordinator still needs to record these through `fl.py`. The implementing agent did not
+The coordinator still needs to record these through `axonloop.py`. The implementing agent did not
 record them.
 
 - **D-SEC-1**: the provisioning contract (F-02), including the database-name denylist (system

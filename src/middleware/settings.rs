@@ -1,11 +1,14 @@
 //! Timeouts and connection configuration for tenant connections.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::{PoisonError, RwLock};
 
-use laravel::config::database::{ConnectionConfig, MySqlOptions};
+use laravel::config::database::{ConnectionConfig, MySqlOptions, Source, SslMode};
 use laravel::time::ExactDuration;
 
 use crate::config::TenancyConfig;
+use crate::database::endpoint::split_endpoint;
 use crate::tenant::Tenant;
 
 /// Timeouts applied to every tenant connection.
@@ -28,7 +31,7 @@ impl ConnectionSettings {
 
     /// The framework connection configuration for `tenant`. The password is exposed only
     /// here, to hand it to the driver options; `ConnectionConfig`'s `Debug` redacts the
-    /// source (`laravel-rust-core-0.3.0/src/config/database.rs:447-461`, `:1065-1080`).
+    /// source (`laravel-rust-core-0.5.0/src/config/database.rs:543-560`, `:1178-1195`).
     ///
     /// # Errors
     ///
@@ -40,19 +43,55 @@ impl ConnectionSettings {
     ) -> Result<ConnectionConfig, HostError> {
         let db = &tenant.database;
         let (host, port) = split_host_port(&db.host)?;
-        let mut options = MySqlOptions::new()
+        let options = MySqlOptions::new()
             .host(host)
+            .port(port)
             .username(db.username.as_str())
             .password(db.password.expose())
             .database(db.name.as_str());
-        if let Some(port) = port {
-            options = options.port(port);
-        }
+        let options = match verified_ca(host, port) {
+            Some(ca) => options.ssl_mode(SslMode::VerifyFull).ssl_root_cert(&ca),
+            None => options,
+        };
         let mut config = ConnectionConfig::mysql(options).max_connections(max_connections);
         config.acquire_timeout = self.acquire_timeout;
         config.idle_timeout = Some(self.idle_timeout);
         Ok(config)
     }
+}
+
+/// Tenant servers whose certificate must be verified, by lower-cased host and port, with the CA
+/// file. Entries are only ever added or replaced, so a connection never loses the requirement.
+static VERIFIED: RwLock<BTreeMap<(String, u16), String>> = RwLock::new(BTreeMap::new());
+
+/// From now on every MySQL and MariaDB tenant configuration for `server` (`host[:port]`) verifies
+/// the certificate and host name against `ca_file`.
+#[cfg_attr(not(feature = "mysql"), allow(dead_code))]
+pub(crate) fn require_verified_tls(server: &str, ca_file: &str) -> Result<(), HostError> {
+    let (host, port) = split_host_port(server)?;
+    VERIFIED
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert((host.to_ascii_lowercase(), port), ca_file.to_owned());
+    Ok(())
+}
+
+fn verified_ca(host: &str, port: u16) -> Option<String> {
+    VERIFIED
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&(host.to_ascii_lowercase(), port))
+        .cloned()
+}
+
+/// `config` for a MariaDB server: the same options, with MariaDB's SQL
+/// (`laravel-rust-0.5.0/docs/database.md`, "their SQL syntax differs in places").
+pub(crate) fn as_mariadb(mut config: ConnectionConfig) -> ConnectionConfig {
+    config.source = match config.source {
+        Source::MySql(options) => Source::MariaDb(options),
+        other => other,
+    };
+    config
 }
 
 /// A tenant's database settings cannot be used. The message never contains the host or any other
@@ -68,51 +107,16 @@ impl fmt::Display for HostError {
 
 impl std::error::Error for HostError {}
 
-/// `host`, `host:port` or `[v6]` / `[v6]:port`. A bare value with several colons is an IPv6
-/// literal without a port. Anything else is rejected: an empty host, whitespace or control
-/// characters in the host, a port that is not digits in 1..=65535, text after `]` other than
-/// `:port`. A port is never guessed; the driver default applies only when none is given.
-fn split_host_port(raw: &str) -> Result<(&str, Option<u16>), HostError> {
-    let (host, port) = if let Some(rest) = raw.strip_prefix('[') {
-        let (host, tail) = rest.split_once(']').ok_or(HostError)?;
-        ipv6(host)?;
-        match tail {
-            "" => (host, None),
-            _ => (host, Some(tail.strip_prefix(':').ok_or(HostError)?)),
-        }
-    } else {
-        match raw.split_once(':') {
-            Some((host, port)) if !port.contains(':') => (host, Some(port)),
-            Some(_) => {
-                ipv6(raw)?;
-                (raw, None)
-            }
-            None => (raw, None),
-        }
-    };
-    if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(HostError);
-    }
-    let port = port.map(parse_port).transpose()?;
-    Ok((host, port))
+/// Splits the tenant's host text with the crate's one endpoint parser
+/// ([`crate::database::endpoint::split_endpoint`]), so the connection, `tenant:backup` and
+/// `tenant:restore` agree on what a host means. Anything that parser refuses is [`HostError`];
+/// a missing port is the MySQL default 3306, never a guess.
+fn split_host_port(raw: &str) -> Result<(&str, u16), HostError> {
+    split_endpoint(raw).map_err(|_| HostError)
 }
 
-/// The bracket contents and any bare value with several colons must be an IPv6 address.
-fn ipv6(text: &str) -> Result<(), HostError> {
-    text.parse::<std::net::Ipv6Addr>()
-        .map(|_| ())
-        .map_err(|_| HostError)
-}
-
-fn parse_port(text: &str) -> Result<u16, HostError> {
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(HostError);
-    }
-    match text.parse::<u16>() {
-        Ok(port) if port != 0 => Ok(port),
-        _ => Err(HostError),
-    }
-}
+#[cfg(feature = "sqlite")]
+mod sqlite;
 
 #[cfg(test)]
 mod tests;

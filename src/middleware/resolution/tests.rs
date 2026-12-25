@@ -12,7 +12,7 @@ use crate::queue::TenantLoader;
 use crate::resolver::ResolveError;
 use crate::resolver::{ResolverKind, build, build_trusted};
 use crate::secret::Secret;
-use crate::tenant::{DatabaseName, Tenant, TenantDatabase, TenantStatus};
+use crate::tenant::{DatabaseName, Tenant, TenantDatabase, TenantId, TenantStatus};
 
 /// Loads tenant records from a map, by id.
 struct MapLoader(HashMap<String, Tenant>);
@@ -32,6 +32,7 @@ fn tenant(id: &str, status: TenantStatus) -> Tenant {
             name: DatabaseName::new(format!("tenant_{id}")).expect("valid name"),
             username: "u".to_owned(),
             password: Secret::new("p"),
+            engine: None,
         },
     }
 }
@@ -51,6 +52,7 @@ fn parts(host: &str, path: &str) -> RequestParts {
         path: path.to_owned(),
         headers: Vec::new(),
         peer: None,
+        query: None,
     }
 }
 
@@ -119,18 +121,27 @@ async fn a_loader_that_returns_another_tenant_is_refused() {
 }
 
 #[laravel::test]
-async fn a_suspended_tenant_resolves_so_the_connection_layer_can_refuse_it() {
+async fn a_suspended_tenant_is_refused_by_domain_and_by_id() {
     let backend = FakeBackend::default().tenant("acme", "acme.example.test", &[], &[]);
     let tenants = [tenant("acme", TenantStatus::Suspended)];
-    let context = resolve_request(
+    let by_domain = resolve_request(
         build(ResolverKind::Domain, "").as_ref(),
         &backend,
         &loader(&tenants),
         &parts("acme.example.test", "/"),
     )
     .await
-    .expect("resolves");
-    assert_eq!(context.tenant().status, TenantStatus::Suspended);
+    .unwrap_err();
+    assert_eq!(by_domain, ResolveRequestError::NotServable);
+    let by_id = resolve_request(
+        build(ResolverKind::Path, "").as_ref(),
+        &backend,
+        &loader(&tenants),
+        &parts("app.example.test", "/acme/orders"),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(by_id, ResolveRequestError::NotServable);
 }
 
 #[laravel::test]
@@ -199,6 +210,7 @@ fn trusted_header_resolver() -> Box<dyn TenantResolver> {
 fn from_proxy(headers: Vec<(String, String)>) -> RequestParts {
     RequestParts {
         peer: Some(PROXY.parse().expect("valid address")),
+        query: None,
         headers,
         ..parts("app.example.test", "/")
     }
@@ -245,14 +257,17 @@ fn only_the_configured_header_is_collected_and_every_duplicate_is_kept() {
 #[test]
 fn tenant_headers_are_added_and_a_handler_cache_control_is_kept() {
     let plain = apply_tenant_headers(Response::new("x"), "X-Org");
-    assert_eq!(plain.headers()["vary"], "Host, X-Org");
+    assert_eq!(plain.headers()["vary"], "Host, X-Forwarded-Host, X-Org");
     assert_eq!(plain.headers()["cache-control"], "private, no-cache");
 
     let handler = Response::new("x")
         .with_header("vary", "Accept")
         .with_header("cache-control", "no-store");
     let merged = apply_tenant_headers(handler, "X-Org");
-    assert_eq!(merged.headers()["vary"], "Accept, Host, X-Org");
+    assert_eq!(
+        merged.headers()["vary"],
+        "Accept, Host, X-Forwarded-Host, X-Org"
+    );
     assert_eq!(merged.headers()["cache-control"], "no-store");
 }
 
@@ -281,11 +296,56 @@ fn create() -> Application {
 async fn a_tenant_response_carries_the_cache_headers_and_a_central_one_does_not(app: Application) {
     let tenant = app.get("/acme/ping").await;
     tenant.assert_status(200);
-    tenant.assert_header("vary", "Host, X-Org");
+    tenant.assert_header("vary", "Host, X-Forwarded-Host, X-Org");
     tenant.assert_header("cache-control", "private, no-cache");
 
     let central = app.get("/central/ping").await;
     central.assert_status(200);
     central.assert_header_missing("vary");
     central.assert_header_missing("cache-control");
+}
+
+fn request_from(peer: Option<&str>) -> Request {
+    let mut http = laravel::axum::http::Request::new(laravel::axum::body::Body::empty());
+    if let Some(peer) = peer {
+        http.extensions_mut().insert(ConnectInfo(SocketAddr::new(
+            peer.parse().expect("ip"),
+            4000,
+        )));
+    }
+    Request::from_http(http)
+}
+
+#[test]
+fn the_peer_is_the_direct_connection_in_canonical_form() {
+    assert_eq!(request_parts(&request_from(None), "X-Org").peer, None);
+    let v4 = request_parts(&request_from(Some("10.0.0.1")), "X-Org");
+    assert_eq!(v4.peer, Some("10.0.0.1".parse().unwrap()));
+    let mapped = request_parts(&request_from(Some("::ffff:10.0.0.1")), "X-Org");
+    assert_eq!(mapped.peer, Some("10.0.0.1".parse().unwrap()));
+}
+
+#[test]
+fn a_mapped_peer_matches_a_trusted_proxy_given_in_either_form() {
+    for configured in ["10.0.0.1", "::ffff:10.0.0.1"] {
+        let resolver = build_trusted(
+            ResolverKind::Header,
+            "X-Tenant-Id",
+            &[configured.parse().unwrap()],
+        );
+        let mut parts = request_parts(&request_from(Some("::ffff:10.0.0.1")), "X-Tenant-Id");
+        parts
+            .headers
+            .push(("X-Tenant-Id".to_owned(), "acme".to_owned()));
+        assert!(
+            matches!(resolver.resolve(&parts), Ok(Some(_))),
+            "{configured}"
+        );
+        let stranger = request_parts(&request_from(Some("10.0.0.2")), "X-Tenant-Id");
+        let mut stranger = stranger;
+        stranger
+            .headers
+            .push(("X-Tenant-Id".to_owned(), "acme".to_owned()));
+        assert!(resolver.resolve(&stranger).is_err());
+    }
 }

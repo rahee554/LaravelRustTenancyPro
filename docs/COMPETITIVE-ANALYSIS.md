@@ -29,7 +29,7 @@ Scale: 72 source files, about 40,000 lines including comments, 26 files with tes
 
 1. **Database-enforced isolation.** A per-tenant database role or user means a bug in application code still cannot read another tenant's rows. Our current design (ADR-0004) isolates in the application layer only.
 2. **Working drivers.** PostgreSQL and SQLite are built. Our roadmap lists them as "not in scope yet".
-3. **Operations tooling.** Backups, deletion, rotation, repair and maintenance mode exist. We have a first slice of migrate and status only.
+3. **Operations tooling.** Backups, deletion, rotation, repair and maintenance mode exist. We have migrate, status, seed, tenant create, list, show and drop, and backup and restore (BACKUP-001 still open). We have no scheduled deletion, rotation, repair or maintenance mode.
 4. **Published security history.** Findings are public with their fixes, which builds trust.
 5. **Breadth.** Impersonation, per-tenant settings and workflows are covered.
 
@@ -50,12 +50,12 @@ Priorities are ordered by how much they change the isolation guarantee.
 |---|---|---|---|
 | 1 | **Database-enforced isolation as an option**: per-tenant database user on MySQL and PostgreSQL, with grants limited to that tenant's schema | Stops cross-tenant reads even on an application bug | Not planned. Add as ADR-0005 |
 | 2 | **Working drivers for MySQL, PostgreSQL and SQLite** behind one trait | Their breadth is their main draw; we match it, then add the MySQL-first tuning | MySQL designed; PostgreSQL and SQLite not built |
-| 3 | **Tenant id in every log line, with a canary test per resource** | Closes the open log-isolation question and gives an audit trail | Open owner question; canary suite planned |
-| 4 | **Operations tooling**: backup, restore, scheduled deletion, rotation and repair, maintenance mode | Parity with their operations set | Only migrate and status |
+| 3 | **Tenant id in every log line, with a canary test per resource** | Closes the open log-isolation question and gives an audit trail | Tenant id and secret redaction built (`src/logging.rs`); lines are tagged, not split. Canary suite planned (ISO-TEST-001) |
+| 4 | **Operations tooling**: backup, restore, scheduled deletion, rotation and repair, maintenance mode | Parity with their operations set | Migrate, status, seed, create, list, show, drop, backup, restore. Missing: scheduled deletion, rotation, repair, maintenance mode |
 | 5 | **Impersonation with audit and automatic expiry** | Parity, plus a stronger audit requirement | Not planned |
 | 6 | **Pool-safe connection handling**: documented pooler modes, keepalive for long locks | Turns their documented limits into tested behaviour | Pool budget and eviction built; pooler modes not |
 | 7 | **Compatibility matrix in CI** against every supported framework minor, with a clear support window | Addresses their single-patch pin | Pins `=0.3.0` only |
-| 8 | **Smaller modules with a line limit** (D-012, 300 lines) | Easier audit than their 2,500-line command file | Two files over the limit |
+| 8 | **Smaller modules with a line limit** (D-012, 300 lines) | Easier audit than their 2,500-line command file | Three files over the limit: `src/registry.rs`, `src/modules.rs`, `src/ops/restore/lex.rs` |
 
 ## Documentation gap
 
@@ -65,12 +65,12 @@ Their README links to a full documentation site with pages for installation, eac
 - A version-pairing table, which we have in `docs/INSTALLATION.md` and need to keep in step with releases.
 - A per-driver page for each database once drivers exist.
 - A security-review history page, copied from our AxonLoop review records.
-- A worked example app, which our roadmap already lists as planned.
+- A worked example app, which our roadmap already lists as planned (`examples/basic` boots the provider only).
 
 ## Next steps (proposed, not yet recorded in AxonLoop)
 
 1. Record ADR-0005 for database-enforced isolation, with the owner question on per-tenant database users.
-2. Add AxonLoop tasks, through `fl.py project` only, for drivers (MySQL first), backup and deletion, and the compatibility matrix.
+2. Add AxonLoop tasks, through `axonloop.py project` only, for drivers (MySQL first), backup and deletion, and the compatibility matrix.
 3. Add the known-limits and security-history pages to the docs site.
 
 Nothing here has been pushed or published. Publishing to crates.io still needs owner authorization.

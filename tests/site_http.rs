@@ -86,6 +86,7 @@ fn tenant(id: &str, status: TenantStatus) -> Tenant {
             name: DatabaseName::new(format!("tenant_{id}")).unwrap(),
             username: "app".into(),
             password: Secret::new("site-http-password"),
+            engine: None,
         },
     }
 }
@@ -94,7 +95,7 @@ fn tenant(id: &str, status: TenantStatus) -> Tenant {
 /// is suspended but has a profile (so only its status can refuse it).
 fn storage_base() -> PathBuf {
     let base = std::env::temp_dir().join(format!("af-mt-site-http-{}", std::process::id()));
-    let logo = base.join("acme").join("brand");
+    let logo = base.join("acme/files/brand");
     std::fs::create_dir_all(&logo).unwrap();
     std::fs::write(logo.join("logo.png"), b"\x89PNG-acme").unwrap();
     std::fs::create_dir_all(base.join("plain")).unwrap();
@@ -281,7 +282,10 @@ async fn every_refusal_is_the_identical_response(app: Application) {
     for (name, value) in NOT_FOUND_HEADERS {
         assert_eq!(header(&name.to_ascii_lowercase()), [value], "{name}");
     }
-    assert_eq!(header("vary"), [format!("Host, {TENANT_HEADER}").as_str()]);
+    assert_eq!(
+        header("vary"),
+        [format!("Host, X-Forwarded-Host, {TENANT_HEADER}").as_str()]
+    );
     assert_eq!(header("x-request-id"), [REQUEST_ID]);
 }
 
@@ -291,7 +295,7 @@ async fn a_served_tenant_still_gets_its_own_page_and_asset(app: Application) {
     page.assert_status(200);
     page.assert_see("Acme Anvils");
     page.assert_dont_see("Frozen Foods");
-    page.assert_header("vary", &format!("Host, {TENANT_HEADER}"));
+    page.assert_header("vary", &format!("Host, X-Forwarded-Host, {TENANT_HEADER}"));
     page.assert_header("cache-control", "private, no-cache");
 
     let logo = get(&app, "acme.example.com", "/site/assets/brand/logo.png").await;

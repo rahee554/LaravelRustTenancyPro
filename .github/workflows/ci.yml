@@ -32,6 +32,128 @@ jobs:
       - run: cargo test --features mysql
       # Compiles the live-Redis test (it stays ignored without a server).
       - run: cargo clippy --all-targets --features redis -- -D warnings
+      # PostgreSQL driver (PG-DRIVER-001): unit tests only, no live server.
+      - run: cargo clippy --all-targets --features postgres -- -D warnings
+      - run: cargo test --features postgres
+      # SQLite driver (SQLITE-DRIVER-001): std only, uses a temporary directory.
+      - run: cargo clippy --all-targets --features sqlite -- -D warnings
+      - run: cargo test --features sqlite
+      - run: cargo clippy --all-targets --features mysql,sqlite -- -D warnings
+      - run: cargo test --features mysql,sqlite
+      # The Admin Console (ADR-0013).
+      - run: cargo test --features admin-console,sqlite --lib admin_console
+      # CREATE ROLE runs in a transaction: SQLite stands in for the server.
+      - run: cargo test --features postgres,sqlite --lib role_admin
+      # Every feature at once: what `deny` checks and what docs.rs builds, and the only build that
+      # compiles the features against each other.
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo doc --no-deps --all-features
+      # The example is its own package (not a workspace member), so check it from its directory.
+      - run: cargo check
+        working-directory: examples/basic
+      - run: cargo test --manifest-path examples/basic/Cargo.toml
+
+  central-console:
+    # Package-owned central console (feature `central-console`): lint and unit tests, no live server.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy --all-targets --features mysql,central-console -- -D warnings
+      - run: cargo test --features mysql,central-console --lib central_console
+
+  postgres-canary:
+    # PG-LIVE-001: the live PostgreSQL isolation canary (tests/postgres_canary.rs, ADR-0010)
+    # against a throw-away service container. The password is a literal for this ephemeral
+    # container only; it guards nothing and is not used anywhere else.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: tp_pg_ci_throwaway
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # The service has no TLS, so the canary's tenant connections use sslmode=disable too.
+      TENANCY_PG_URL: postgres://postgres:tp_pg_ci_throwaway@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # A skipped live test still counts as passed, so refuse to run without the URL.
+      - name: Assert live URL is set
+        shell: bash
+        run: |
+          test -n "$TENANCY_PG_URL" || { echo "TENANCY_PG_URL is unset: the canary would skip"; exit 1; }
+      - run: cargo test --features postgres --test postgres_canary -- --ignored --test-threads=1
+      # The central tables on PostgreSQL: migrations, tenant status, scheduled deletions, maintenance.
+      - run: cargo test --features mysql,postgres --test postgres_central_live -- --ignored --test-threads=1
+
+  mysql-canary:
+    # LIVE-CANARY-MYSQL-CI-001: the live MySQL suites (tenant isolation, tenant users, central
+    # migrations) against a throw-away service container. The password is a literal for this
+    # ephemeral container only; it guards nothing and is not used anywhere else. Any assertion
+    # that finds a cross-tenant row fails the job.
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: tp_my_ci_throwaway
+          MYSQL_DATABASE: tenancy_central
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ptp_my_ci_throwaway"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TENANCY_PRO_TEST_MYSQL_URL: mysql://root:tp_my_ci_throwaway@127.0.0.1:3306/tenancy_central
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # A skipped live test still counts as passed, so refuse to run without the URL.
+      - name: Assert live URL is set
+        shell: bash
+        run: |
+          test -n "$TENANCY_PRO_TEST_MYSQL_URL" || { echo "TENANCY_PRO_TEST_MYSQL_URL is unset: the suites would skip"; exit 1; }
+      # Not run here: backup_live and ops_backup's live test need the mysql/mysqldump client tools.
+      - run: cargo test --features mysql --test mysql_integration -- --ignored --test-threads=1
+      - run: cargo test --features mysql --test tenant_user -- --ignored --test-threads=1
+      - run: cargo test --features mysql --test central_migrations_live -- --ignored --test-threads=1
+      - run: cargo test --features mysql --test concurrency -- --ignored --test-threads=1
+      # docs/AGENT-SETUP.md from an empty server to a dropped tenant, with the documented wiring.
+      - run: cargo test --features mysql --test agent_setup_wiring -- --ignored --test-threads=1
+      # The one live test that sits in the library: `drop_tenant` refuses a row on another server.
+      - run: cargo test --features mysql --lib drop_tenant_refuses_a_row_stored_on_another_server -- --ignored
+      - run: cargo test --features mysql --test isolation -- --test-threads=1
+
+  framework-version:
+    # COMPAT-001: warns (does not fail) when a newer laravel-rust release exists than the pin.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check pinned laravel-rust version
+        shell: bash
+        run: |
+          set +e
+          bash scripts/check-framework-version.sh
+          code=$?
+          if [ "$code" -eq 1 ]; then
+            echo "::warning title=laravel-rust update available::A newer laravel-rust release exists than the pin in Cargo.toml. See docs/INSTALLATION.md, Upgrading the framework."
+            exit 0
+          fi
+          exit "$code"
 
   supply-chain:
     runs-on: ubuntu-latest
@@ -42,6 +164,7 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+          arguments: --all-features
 
   fuzz:
     # cargo-fuzz needs a nightly toolchain (libFuzzer sanitizer flags), unlike the jobs above.

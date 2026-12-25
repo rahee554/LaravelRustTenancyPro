@@ -9,7 +9,7 @@ fn main() {
             host: "localhost".into(),
             name: DatabaseName::new("t").unwrap(),
             username: "u".into(),
-            password: Secret::new("p"),
+            password: Secret::new("p"), engine: None,
         },
     };
     // A hand-built tenant cannot become a scope.

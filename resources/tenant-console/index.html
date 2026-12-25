@@ -1,0 +1,63 @@
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-pass" viewBox="0 0 16 16"><path d="M3 8.6 6.6 12 13 4.6"/></symbol>
+  <symbol id="i-not_tested" viewBox="0 0 16 16"><path d="M4 8h8"/></symbol>
+  <symbol id="i-fail" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+</svg>
+<div class="line">
+  <a id="console" href="#">All tenants</a>
+  <button id="theme" class="theme" type="button" aria-label="Switch between light and dark"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 3a7 7 0 0 1 0 14z" fill="currentColor"/></svg></button>
+</div>
+<main id="content">
+  <div class="door">
+    <div>
+      <h1 id="tenant">Loading</h1>
+      <p class="lead" id="lead" role="status">Asking the server which tenant this is.</p>
+    </div>
+    <dl class="facts">
+      <dt>Host</dt><dd id="host">-</dd>
+      <dt>Database</dt><dd id="db">-</dd>
+      <dt>Connection</dt><dd id="connection">-</dd>
+      <dt>Status</dt><dd id="status">-</dd>
+      <dt>Answered in</dt><dd id="rtt">-</dd>
+    </dl>
+  </div>
+
+  <section aria-labelledby="h-isolation">
+    <h2 id="h-isolation">Isolation</h2>
+    <p class="soft">Writes a marker row into this tenant's database and reads it back, then looks for other tenants' rows and the central tables. The request also carries a fake <code>?tenant=</code> and <code>X-Tenant</code>, which must be ignored.</p>
+    <div class="controls"><button id="run-isolation" class="primary" type="button">Run isolation checks</button></div>
+    <p id="isolation-verdict" class="answer" role="status"></p>
+    <ul id="isolation-rows" class="checks"></ul>
+  </section>
+
+  <section aria-labelledby="h-stress">
+    <h2 id="h-stress">Database load</h2>
+    <p class="soft">Runs many operations at once inside the server. Each one reads this tenant's id back from its database, and every second one also writes a row.</p>
+    <div class="controls">
+      <label>Operations<input id="n" type="number" min="1" max="2000" value="200"></label>
+      <label>At the same time<input id="c" type="number" min="1" max="64" value="16"></label>
+      <button id="run-stress" class="primary" type="button">Run the load</button>
+    </div>
+    <p id="stress-verdict" class="answer" role="status"></p>
+    <p id="stress-note" class="soft"></p>
+    <p id="stress-error" class="error"></p>
+    <div id="stress-charts" class="split" hidden>
+      <figure><figcaption>Latency of the last run, ms</figcaption><div id="bars"></div></figure>
+      <figure class="hist"><figcaption>How many operations took how long</figcaption><div id="hist"></div><div id="hist-range" class="range"></div></figure>
+    </div>
+    <div class="scroll" id="stress-history" hidden><table class="data"><thead><tr><th class="n">Run</th><th class="n">Operations</th><th class="n">At once</th><th>Result</th><th class="n">Errors</th><th class="n">Wrong tenant</th><th class="n">Reads a second</th><th class="n">Saves a second</th><th class="n">Median ms</th><th class="n">p95 ms</th><th class="n">p99 ms</th></tr></thead><tbody id="stress-rows"></tbody></table></div>
+  </section>
+
+  <section aria-labelledby="h-burst">
+    <h2 id="h-burst">Requests from this browser</h2>
+    <p class="soft">Sends many requests from this tab through the console to the tenant's own address, and checks that every answer names this tenant.</p>
+    <div class="controls">
+      <label>Requests<input id="burst-n" type="number" min="1" max="2000" value="200"></label>
+      <label>At the same time<input id="burst-c" type="number" min="1" max="64" value="16"></label>
+      <button id="run-burst" class="primary" type="button">Send the requests</button>
+    </div>
+    <p id="burst-verdict" class="answer" role="status"></p>
+    <p id="burst-result" class="soft"></p>
+  </section>
+</main>
+<noscript><p class="note">This page needs JavaScript.</p></noscript>

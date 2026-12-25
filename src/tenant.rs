@@ -3,12 +3,18 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::database::endpoint::{
+    DEFAULT_PORT, EndpointError, POSTGRES_PORT, host_with_port, join_host_port, split_endpoint_or,
+};
+use crate::pool::ConnectionEngine;
 use crate::secret::Secret;
 
 /// Why a tenant id or database name was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TenantError {
-    /// A tenant id must be `[a-z0-9][a-z0-9_-]{0,63}`.
+    /// A tenant id must be `[a-z0-9][a-z0-9_-]{0,63}` and must not be a Windows device name
+    /// (`con`, `nul`, `com1`, ...): ids name storage directories.
     InvalidId(String),
     /// A status string is not one of the four lifecycle values.
     UnknownStatus(String),
@@ -55,7 +61,9 @@ impl std::error::Error for TenantError {}
 pub struct TenantId(String);
 
 impl TenantId {
-    /// Validates a tenant id.
+    /// Validates a tenant id: `[a-z0-9][a-z0-9_-]{0,63}`, and not a Windows device name such as
+    /// `con`, `nul` or `com1`. The id becomes a storage directory and a backup file name, and on a
+    /// Windows host a device name opens a device instead (same rule as tenant storage paths).
     pub fn new(id: impl Into<String>) -> Result<Self, TenantError> {
         let id = id.into();
         let valid = !id.is_empty()
@@ -63,7 +71,8 @@ impl TenantId {
             && id.as_bytes()[0].is_ascii_alphanumeric()
             && id
                 .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+            && !crate::storage::path::is_reserved_name(&id);
         if valid {
             Ok(Self(id))
         } else {
@@ -152,6 +161,64 @@ pub struct TenantDatabase {
     pub username: String,
     /// Login password. Redacted in `Debug`.
     pub password: Secret,
+    /// The engine this database is on, as stored with the tenant (`tenants.db_engine`). `None`
+    /// means the application's default engine. An application that has not configured the named
+    /// engine refuses the tenant; it never opens it on another one (ADR-0012).
+    pub engine: Option<ConnectionEngine>,
+}
+
+impl TenantDatabase {
+    /// A tenant database on the application's default engine and the engine's default port.
+    pub fn new(
+        host: impl Into<String>,
+        name: DatabaseName,
+        username: impl Into<String>,
+        password: Secret,
+    ) -> Self {
+        Self {
+            host: host.into(),
+            name,
+            username: username.into(),
+            password,
+            engine: None,
+        }
+    }
+
+    /// Puts the database on `engine`, whatever the application's default is. Call it before
+    /// [`with_port`](Self::with_port).
+    #[must_use]
+    pub fn on_engine(mut self, engine: ConnectionEngine) -> Self {
+        self.engine = Some(engine);
+        self
+    }
+
+    /// Sets the port. [`host`](Self::host) holds `host[:port]`, so this rewrites it; the default
+    /// port 3306 is written as no port, except on PostgreSQL, where no port means 5432. Fails when
+    /// `host` already carries a port or is invalid.
+    pub fn with_port(mut self, port: u16) -> Result<Self, EndpointError> {
+        self.host = if self.engine == Some(ConnectionEngine::Postgres) {
+            host_with_port(&self.host, port)?
+        } else {
+            join_host_port(&self.host, port)?
+        };
+        Ok(self)
+    }
+
+    /// The bare host and the port, split from [`host`](Self::host). When the host text has no port
+    /// it is 5432 for a tenant stored on PostgreSQL and 3306 for every other. Tools that take
+    /// `--host` and `--port` separately must use this, never the raw `host` field.
+    pub fn endpoint(&self) -> Result<(&str, u16), EndpointError> {
+        let default = match self.engine {
+            Some(ConnectionEngine::Postgres) => POSTGRES_PORT,
+            _ => DEFAULT_PORT,
+        };
+        split_endpoint_or(&self.host, default)
+    }
+
+    /// The port of [`endpoint`](Self::endpoint). `None` when the host text is invalid.
+    pub fn port(&self) -> Option<u16> {
+        self.endpoint().ok().map(|(_, port)| port)
+    }
 }
 
 /// A tenant as the registry knows it: identity, status, and database location.
@@ -167,13 +234,54 @@ pub struct Tenant {
     pub id: TenantId,
     /// Current lifecycle status.
     pub status: TenantStatus,
-    /// Where the tenant's data lives.
+    /// Where the tenant's data lives. Unusable for a [`shared`](Self::shared) tenant.
     pub database: TenantDatabase,
+}
+
+impl Tenant {
+    /// A tenant without a database of its own: its rows are in the shared database (ADR-0014).
+    ///
+    /// Its `database` has no host, no name and no login, so no engine can open it and no statement
+    /// can name it: code that knows only databases per tenant refuses this tenant.
+    pub fn shared(id: TenantId, status: TenantStatus) -> Self {
+        let database = TenantDatabase::new("", DatabaseName(String::new()), "", Secret::new(""));
+        Self {
+            id,
+            status,
+            database,
+        }
+    }
+
+    /// Whether the tenant is in the shared database. Only [`shared`](Self::shared) makes an empty
+    /// database name; [`DatabaseName::new`] refuses it.
+    pub fn is_shared(&self) -> bool {
+        self.database.name.as_str().is_empty()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only `Tenant::shared` makes a shared tenant, and it holds nothing that could be opened.
+    #[test]
+    fn a_shared_tenant_has_no_database_that_could_be_opened() {
+        for status in [
+            TenantStatus::Active,
+            TenantStatus::Inactive,
+            TenantStatus::Suspended,
+            TenantStatus::Blocked,
+        ] {
+            let mut tenant = Tenant::shared(TenantId::new("acme").unwrap(), status);
+            assert!(tenant.is_shared());
+            assert_eq!(tenant.status, status);
+            assert!(tenant.database.endpoint().is_err(), "no host");
+            assert!(tenant.database.username.is_empty());
+            assert!(DatabaseName::new(tenant.database.name.as_str()).is_err());
+            tenant.database.name = DatabaseName::new("tenant_acme").unwrap();
+            assert!(!tenant.is_shared());
+        }
+    }
 
     #[test]
     fn tenant_ids_are_validated() {
@@ -191,6 +299,27 @@ mod tests {
             TenantId::new(long.clone()),
             Err(TenantError::InvalidId(long))
         );
+    }
+
+    #[test]
+    fn tenant_ids_refuse_windows_device_names() {
+        for bad in ["con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt0"] {
+            assert_eq!(
+                TenantId::new(bad),
+                Err(TenantError::InvalidId(bad.to_owned()))
+            );
+        }
+        for ok in [
+            "con1",
+            "console",
+            "nul-tenant",
+            "com10",
+            "lpt",
+            "acom1",
+            "com_1",
+        ] {
+            assert!(TenantId::new(ok).is_ok(), "{ok} should be valid");
+        }
     }
 
     #[test]
@@ -268,6 +397,33 @@ mod tests {
     }
 
     #[test]
+    fn database_endpoint_splits_host_and_port_with_default_3306() {
+        let db = |host: &str| {
+            TenantDatabase::new(host, DatabaseName::new("t").unwrap(), "u", Secret::new("p"))
+        };
+        assert_eq!(db("h").endpoint(), Ok(("h", 3306)));
+        assert_eq!(db("h:3307").endpoint(), Ok(("h", 3307)));
+        assert_eq!(db("h").with_port(3307).unwrap().host, "h:3307");
+        assert_eq!(db("h").with_port(3306).unwrap().host, "h");
+        assert!(db("h:1").with_port(2).is_err());
+        assert_eq!(db("h:3307").port(), Some(3307));
+        assert_eq!(db("-h").port(), None);
+    }
+
+    #[test]
+    fn a_postgres_tenant_never_gets_the_mysql_port() {
+        let db = |host: &str| {
+            TenantDatabase::new(host, DatabaseName::new("t").unwrap(), "u", Secret::new("p"))
+                .on_engine(ConnectionEngine::Postgres)
+        };
+        assert_eq!(db("h").endpoint(), Ok(("h", 5432)));
+        for port in [1, 3306, 5432, 65535] {
+            let set = db("h").with_port(port).unwrap();
+            assert_eq!(set.endpoint(), Ok(("h", port)));
+        }
+    }
+
+    #[test]
     fn tenant_debug_output_hides_the_password() {
         let tenant = Tenant {
             id: TenantId::new("tenant1").unwrap(),
@@ -277,6 +433,7 @@ mod tests {
                 name: DatabaseName::new("tenant_1").unwrap(),
                 username: "app".into(),
                 password: Secret::new("pw-should-not-appear"),
+                engine: None,
             },
         };
         assert!(!format!("{tenant:?}").contains("pw-should-not-appear"));

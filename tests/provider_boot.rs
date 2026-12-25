@@ -37,19 +37,34 @@ async fn central_fallback_is_refused_in_strict_mode() {
 }
 
 #[laravel::test]
-async fn db_prefix_with_sql_metacharacters_is_refused_at_boot() {
-    for prefix in ["t`;DROP", "t'x", "t x", "t;", "t-", &"a".repeat(33)] {
-        let err = boot_with(&[("TENANCY_PRO_DB_PREFIX", prefix)])
-            .await
-            .unwrap_err();
-        assert!(
-            err.to_string().contains("TENANCY_PRO_DB_PREFIX"),
-            "prefix {prefix:?} got: {err}"
-        );
-    }
-    boot_with(&[("TENANCY_PRO_DB_PREFIX", "")])
+async fn an_unknown_resolver_is_refused_at_boot() {
+    let err = boot_with(&[("TENANCY_PRO_RESOLVER", "magic")])
         .await
-        .expect("an empty prefix is allowed");
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("TENANCY_PRO_RESOLVER"),
+        "got: {err}"
+    );
+    boot_with(&[("TENANCY_PRO_RESOLVER", "path")])
+        .await
+        .expect("a known resolver boots");
+}
+
+#[laravel::test]
+async fn the_subdomain_resolver_needs_a_base_domain_at_boot() {
+    let err = boot_with(&[("TENANCY_PRO_RESOLVER", "subdomain")])
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("TENANCY_PRO_BASE_DOMAINS"),
+        "got: {err}"
+    );
+    boot_with(&[
+        ("TENANCY_PRO_RESOLVER", "subdomain"),
+        ("TENANCY_PRO_BASE_DOMAINS", "example.test"),
+    ])
+    .await
+    .expect("a base domain boots");
 }
 
 #[laravel::test]

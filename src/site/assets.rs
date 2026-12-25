@@ -13,6 +13,7 @@ pub const MAX_ASSET_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Why an asset was not served. Callers map every variant to the same 404.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AssetError {
     /// The path failed validation (traversal, absolute, control characters).
     Path(StoragePathError),
@@ -64,19 +65,6 @@ pub(super) fn has_allowed_extension(path: &str) -> bool {
     content_type(path).is_some()
 }
 
-/// Windows device names (`CON`, `NUL`, `COM1`, ...) are refused in any segment, with or without an
-/// extension, so a request can never open a device on a Windows host.
-fn is_reserved_name(segment: &str) -> bool {
-    let stem = segment.split('.').next().unwrap_or("").to_ascii_uppercase();
-    matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ["COM", "LPT"].iter().any(|p| {
-        stem.strip_prefix(p)
-            .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
-    })
-}
-
 /// The file path for `rel` inside the scope's tenant root. The path is validated first (including
 /// reserved device names), then joined to the root from [`StorageSettings::local_root`]. This is
 /// public so callers can compute the location; serving goes through [`serve_asset`], which also
@@ -87,9 +75,6 @@ pub fn asset_path(
     rel: &str,
 ) -> Result<PathBuf, AssetError> {
     let rel = validate_relative_path(rel).map_err(AssetError::Path)?;
-    if rel.split('/').any(is_reserved_name) {
-        return Err(AssetError::Unavailable);
-    }
     let root = settings.local_root(scope).ok_or(AssetError::NotLocal)?;
     Ok(root.join(rel))
 }

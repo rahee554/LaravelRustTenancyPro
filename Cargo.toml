@@ -1,26 +1,96 @@
 [package]
 name = "laravel-rust-tenancy-pro"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
 description = "Isolated database-per-tenant multitenancy for the Laravel Rust framework"
 readme = "README.md"
-repository = "https://github.com/artflow-studio/laravel-rust-tenancy-pro"
-keywords = ["multitenancy", "tenancy", "laravel", "saas"]
-categories = ["web-programming"]
+repository = "https://github.com/rahee554/LaravelRustTenancyPro"
+homepage = "https://github.com/rahee554/LaravelRustTenancyPro"
+keywords = ["multitenancy", "tenancy", "laravel", "saas", "mysql"]
+categories = ["web-programming", "database"]
+# Only what a user of the crate needs. Documents, tests, the site and local tooling stay in the repository.
+include = [
+    "/src/**", "/resources/**", "/build.rs", "/assets/brand/**",
+    "/README.md", "/CHANGELOG.md", "/SECURITY.md", "/LICENSE", "/NOTICE",
+]
 
 [dependencies]
 idna = "1"
 moka = { version = "0.12", features = ["future"] }
-laravel-rust = { version = "0.3.0", default-features = false, optional = true }
+laravel-rust = { version = "0.5.0", default-features = false, optional = true }
+# The framework facade hides `Migrator` and `MigrationsInternals`. The MySQL backend needs them to read
+# a migration set's names and run it on a tenant connection (src/mysql/migrate.rs). Same version as laravel-rust.
+# `tenant:migrate-fresh` needs its `drop_all`, the one `migrate:fresh` uses.
+laravel_database = { package = "laravel-rust-database", version = "0.5.0", default-features = false, features = ["database-mysql"], optional = true }
+# The facade re-exports `str::random` (panics without OS randomness) but not `str::try_random`, which
+# returns an error instead. Impersonation tokens must fail closed, not panic (src/impersonation/token.rs).
+# Already in Cargo.lock through laravel-rust; same version.
+laravel_core = { package = "laravel-rust-core", version = "0.5.0", default-features = false, optional = true }
+# SCRAM-SHA-256 verifiers for per-tenant PostgreSQL roles (src/postgres/scram.rs, ADR-0010): the server
+# is sent a verifier, never the password. All three are already in Cargo.lock through laravel-rust-core
+# 0.5.0 (same versions); no new crate is added.
+hmac = { version = "0.13", optional = true }
+sha2 = { version = "0.11", optional = true }
+base64 = { version = "0.23", optional = true }
+# SQLite's online backup API (src/sqlite/copy.rs): copies a live database, WAL included, and restores
+# into a file that other connections have open. The framework opens SQLite with this same crate and
+# version (already in Cargo.lock), but its own connections do not offer that API.
+rusqlite = { version = "0.43", default-features = false, features = ["backup", "bundled"], optional = true }
+# Logs the pool-exhausted 503 at warn instead of letting the framework log it at error (src/middleware/layer.rs).
+# Already in Cargo.lock through laravel-rust (0.1.44); no new crate is added.
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
+# Tenant workflows (src/workflows/) wrap the framework's own run store, and `laravel` does not
+# re-export the store manager that builds it. Already in Cargo.lock through laravel-rust; same version.
+laravel_workflow = { package = "laravel-rust-workflow", version = "0.5.0", default-features = false, optional = true }
+# The Admin Console's allow list and proxy list (src/admin_console/net.rs). Already in Cargo.lock
+# through laravel-rust; no new crate is added.
+ipnet = { version = "2", optional = true }
+# One-time codes for the admin console's operators.
+totp-rs = { version = "6", default-features = false, features = ["std", "otpauth"], optional = true }
+# run_each (src/run_each.rs): a set of concurrent futures and catching a panic in one of them.
+# Already in Cargo.lock through laravel-rust; no new crate is added.
+futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
+# The central console only (src/central_console/): its JSON answers and one lock held across an await.
+# tokio is also needed by `laravel`, to name the handle that `tenancy::spawn` returns (src/tenancy/hold.rs).
+# All three are already in Cargo.lock through laravel-rust; no new crate is added.
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+tokio = { version = "1", default-features = false, features = ["rt", "sync"], optional = true }
+
+# docs.rs builds the default features unless told otherwise, and most of this API is behind one.
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = []
-laravel = ["dep:laravel-rust", "laravel-rust/database-mysql"]
-mysql = ["laravel"]
+laravel = ["dep:serde", "dep:serde_json", "dep:futures-util", "dep:laravel-rust", "dep:laravel_database", "dep:laravel_core", "dep:laravel_workflow", "dep:sha2", "dep:tracing", "laravel-rust/database-mysql", "dep:tokio"]
+mysql = ["laravel", "dep:laravel_database", "dep:hmac"]
+# PostgreSQL tenant databases (src/postgres/): typed connection options, pool routing and a database
+# manager, and opt-in role per tenant (ADR-0010). Turns on the framework's own PostgreSQL driver, plus
+# hmac, sha2 and base64 for SCRAM verifiers (already in the lock file through the framework).
+postgres = ["laravel", "laravel-rust/database-postgres", "dep:hmac", "dep:sha2", "dep:base64"]
+# SQLite tenant files: path confinement and identifier checks (src/sqlite/), and backup and restore of
+# one tenant's file (rusqlite's online backup API, sha2 for the manifest). Together with `laravel` it
+# also turns on the framework's SQLite driver (weak feature: no framework without `laravel`), so
+# `TenantConnection::with_sqlite_directory` can register each tenant's `tenant:<id>` connection as a
+# SQLite connection to that tenant's file (ADR-0009).
+sqlite = ["laravel-rust?/database-sqlite", "dep:rusqlite", "dep:sha2"]
+# Throw-away SQLite tenants for an application's own tests (src/testing.rs). Never a default; a
+# release build with it on does not compile. Enable it in [dev-dependencies] only.
+testing = ["laravel", "sqlite"]
 # Lets the tests build the framework's Redis cache store (see src/cache/tests/redis.rs).
 redis = ["laravel", "laravel-rust/redis"]
+# The test page of the Admin Console (src/central_console/, ADR-0011), so it turns `admin-console`
+# on. Off by default; a feature alone is not a boundary (features unify), so it also needs
+# `TenancyConsoleProvider`, `TENANCY_PRO_CONSOLE=true`, `TENANCY_PRO_ADMIN=true`, `APP_ENV` exactly
+# `local` or `testing`, and strict mode off.
+# `sqlite` and `laravel_database` are for its demo, which makes SQLite tenants of its own.
+central-console = ["admin-console", "laravel", "sqlite", "dep:laravel_database", "dep:serde", "dep:serde_json", "dep:tokio"]
+# The Admin Console (src/admin_console/, ADR-0013): signed-in operators only. Off by default, and it
+# also needs `TenancyAdminProvider` and `TENANCY_PRO_ADMIN=true`.
+admin-console = ["laravel", "dep:sha2", "dep:ipnet", "dep:hmac", "dep:totp-rs"]
 
 [lints.rust]
 unsafe_code = "forbid"

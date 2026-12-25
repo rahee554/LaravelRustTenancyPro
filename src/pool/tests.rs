@@ -14,6 +14,7 @@ pub(crate) fn tenant(id: &str) -> Tenant {
             name: DatabaseName::new(format!("tenant_{}", id.replace('-', "_"))).unwrap(),
             username: "app".into(),
             password: Secret::new("pool-test-password"),
+            engine: None,
         },
     }
 }
@@ -92,6 +93,23 @@ fn same_tenant_shares_one_pool_and_counts_leases() {
         budget.is_open(&id("a")),
         "an idle pool stays open until evicted"
     );
+}
+
+#[test]
+fn clones_for_http_and_queue_share_one_budget() {
+    // The HTTP layer and the queue runtime each hold a clone; both must see one state.
+    let http = PoolBudget::new(PoolLimits::new(3, 300, 1).unwrap());
+    let queue = http.clone();
+    let sink = RecordingSink::default();
+    let lease = http.acquire(&tenant("a"), &sink).unwrap();
+    assert_eq!(queue.leases(&id("a")), 1);
+    assert!(queue.is_open(&id("a")));
+    // The single pool slot is leased by HTTP, so the queue cannot evict it.
+    assert!(matches!(
+        queue.acquire(&tenant("b"), &sink),
+        Err(PoolError::Exhausted { .. })
+    ));
+    drop(lease);
 }
 
 #[test]

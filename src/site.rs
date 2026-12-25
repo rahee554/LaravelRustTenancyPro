@@ -22,13 +22,38 @@
 //! - The symlink-escape test is unix-only.
 
 mod assets;
+#[cfg(feature = "laravel")]
+#[cfg_attr(not(feature = "admin-console"), allow(dead_code))]
+mod central;
+#[cfg(feature = "laravel")]
+mod claimed;
+#[cfg(feature = "laravel")]
+#[cfg_attr(not(feature = "admin-console"), allow(dead_code))]
+mod draft;
 mod file_source;
+#[cfg(feature = "laravel")]
+mod front;
 mod render;
 #[cfg(feature = "laravel")]
 mod routes;
 
 pub use assets::{AssetError, MAX_ASSET_BYTES, asset_path, serve_asset};
+#[cfg(feature = "laravel")]
+pub use central::CentralSiteSource;
+#[cfg(feature = "admin-console")]
+pub(crate) use central::{Record, Saved};
+#[cfg(feature = "admin-console")]
+pub(crate) use claimed::app_claims;
+#[cfg(feature = "laravel")]
+pub(crate) use draft::Draft;
+#[cfg(feature = "admin-console")]
+pub(crate) use draft::{SectionText, Slot};
 pub use file_source::{FileSiteSource, MAX_PROFILE_BYTES, PROFILE_FILE};
+#[cfg(feature = "laravel")]
+pub(crate) use front::{HomepageFront, HomepageMounted};
+#[cfg(feature = "admin-console")]
+pub(crate) use render::document as preview_document;
+pub(crate) use render::homepage_response;
 pub use render::render_homepage;
 #[cfg(feature = "laravel")]
 pub use routes::{ASSET_ROUTE, HOMEPAGE_ROUTE, SiteRoutes, site_routes};
@@ -54,6 +79,7 @@ pub const ASSET_PREFIX: &str = "/site/assets/";
 
 /// Why a [`SiteProfile`] value was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SiteError {
     /// A colour is not `#rgb` or `#rrggbb`.
     BadColour,
@@ -242,19 +268,7 @@ impl SiteResponse {
 /// Renders the homepage for the scope's tenant from the tenant's own data.
 pub fn serve_homepage(source: &dyn SiteSource, scope: &TenantScope) -> SiteResponse {
     match source.profile(scope) {
-        Some(profile) => SiteResponse {
-            status: 200,
-            content_type: "text/html; charset=utf-8",
-            headers: vec![
-                ("X-Content-Type-Options", "nosniff"),
-                (
-                    "Content-Security-Policy",
-                    "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; \
-                     frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-                ),
-            ],
-            body: render_homepage(scope, &profile).into_bytes(),
-        },
+        Some(profile) => homepage_response(scope, &profile),
         None => SiteResponse::not_found(),
     }
 }
@@ -270,3 +284,6 @@ pub fn serve_homepage_for(
         Err(_) => SiteResponse::not_found(),
     }
 }
+
+#[cfg(test)]
+mod tests;

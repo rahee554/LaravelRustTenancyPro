@@ -17,7 +17,7 @@ pub(super) fn address(settings: &TenantMailSettings) -> Address {
 }
 
 /// Sets the tenant's sender on `message` (`Message::from`,
-/// `laravel-rust-notifications-0.3.0/src/mail/message.rs:120`), so the global `MAIL_FROM_ADDRESS`
+/// `laravel-rust-notifications-0.5.0/src/mail/message.rs:120`), so the global `MAIL_FROM_ADDRESS`
 /// is not used as the `From`.
 ///
 /// This sets only `From`. It does not choose a transport: the framework has no per-tenant mailer,
@@ -28,7 +28,7 @@ pub fn tenant_message(settings: &TenantMailSettings, message: Message) -> Messag
 }
 
 /// A framework mailer config built from the tenant's transport (`Resend::new` and `endpoint` at
-/// `laravel-rust-core-0.3.0/src/config/mail.rs:214,230`). The caller owns it. The only framework
+/// `laravel-rust-core-0.5.0/src/config/mail.rs:214,230`). The caller owns it. The only framework
 /// way to use it is the global `Mail::add_mailer` (`config/mail.rs:115`) at boot, which this crate
 /// never calls, so it cannot make a running tenant send through it. The key is exposed only here.
 pub fn tenant_mailer_config(settings: &TenantMailSettings) -> MailerConfig {

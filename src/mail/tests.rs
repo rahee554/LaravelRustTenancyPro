@@ -114,6 +114,18 @@ fn tenant_without_settings_fails_closed_and_sends_nothing() {
 }
 
 #[test]
+fn comma_list_sender_is_refused() {
+    let s = Sender {
+        address: "a@x.com,b@evil.com".into(),
+        name: None,
+    };
+    assert_eq!(
+        TenantMailSettings::new(s, MailTransport::Log).unwrap_err(),
+        MailError::InvalidSender
+    );
+}
+
+#[test]
 fn invalid_settings_are_refused() {
     let log = || MailTransport::Log;
     let s = |a: &str| Sender {
@@ -276,4 +288,74 @@ mod framework {
             laravel::mail::Message::new().subject("Hi").text("x"),
         );
     }
+}
+
+#[test]
+fn recipients_and_subject_cannot_inject_headers_or_extra_recipients() {
+    let mut m = TenantMailers::new();
+    m.set(id("a"), settings("hello@a.test", "key-a"));
+    let sink = Recorder::default();
+    let with = |to: &str, subject: &str| Outgoing {
+        to: vec![to.into()],
+        subject: subject.into(),
+        text: "Body".into(),
+    };
+    for bad in [
+        with("u@x.test\r\nBcc: evil@x.test", "Hi"),
+        with("u@x.test", "Hi\r\nBcc: evil@x.test"),
+        with("u@x.test, v@x.test", "Hi"),
+        with("<u@x.test>", "Hi"),
+        with("u@@x.test", "Hi"),
+        with("no-at-sign", "Hi"),
+        with("@x.test", "Hi"),
+        with("u@", "Hi"),
+        Outgoing {
+            to: vec![],
+            ..mail()
+        },
+    ] {
+        let err = m.send_as(&sc("a"), bad, &sink).unwrap_err();
+        assert_eq!(err, MailError::InvalidMessage);
+    }
+    assert!(sink.0.borrow().is_empty(), "nothing reached the sink");
+    assert!(m.send_as(&sc("a"), mail(), &sink).is_ok());
+}
+
+#[test]
+fn private_and_loopback_endpoints_are_refused() {
+    let with = |endpoint: &str| {
+        TenantMailSettings::new(
+            Sender {
+                address: "a@a.test".into(),
+                name: None,
+            },
+            MailTransport::Resend {
+                api_key: Secret::new("k"),
+                endpoint: Some(endpoint.into()),
+            },
+        )
+    };
+    for bad in [
+        "https://localhost",
+        "https://LOCALHOST:8443/x",
+        "https://app.localhost",
+        "https://127.0.0.1",
+        "https://10.0.0.5/v1",
+        "https://192.168.1.1",
+        "https://172.16.0.1",
+        "https://169.254.169.254/latest/meta-data",
+        "https://0.0.0.0",
+        "https://[::1]:443",
+        "https://[fd00::1]",
+        "https://[fe80::1]",
+        "https://[::ffff:127.0.0.1]",
+        "https://2130706433",
+        "https://0x7f000001",
+        "https://db.internal",
+        "https://printer.local",
+    ] {
+        assert_eq!(with(bad).unwrap_err(), MailError::InvalidEndpoint, "{bad}");
+    }
+    assert!(with("https://api.resend.com").is_ok());
+    assert!(with("https://8.8.8.8/x").is_ok());
 }

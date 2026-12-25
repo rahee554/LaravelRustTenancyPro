@@ -1,0 +1,3 @@
+//! The core tables every tenant database gets. `sessions` is needed with `SESSION_DRIVER=database`.
+
+laravel::session::table!();

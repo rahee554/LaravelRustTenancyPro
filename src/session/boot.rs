@@ -6,9 +6,9 @@ use super::{SessionDriver, SessionFindings, SessionSettings, check};
 use crate::config::TenancyConfig;
 
 /// The isolation-relevant part of the framework's session section: `driver`, `connection`,
-/// `table` and `domain` (`laravel-rust-core-0.3.0/src/config/session.rs:19-20`, `:37-38`,
+/// `table` and `domain` (`laravel-rust-core-0.5.0/src/config/session.rs:19-20`, `:37-38`,
 /// `:42-43`, `:56-57`). The framework's env reader treats a blank value, `null` or `empty` as
-/// unset (`laravel-rust-core-0.3.0/src/config/env.rs:334-339`), so `Some` is a real value.
+/// unset (`laravel-rust-core-0.5.0/src/config/env.rs:334-339`), so `Some` is a real value.
 fn settings_from(session: &SessionConfig) -> SessionSettings {
     let driver = match &session.driver {
         Driver::Database => SessionDriver::Database,

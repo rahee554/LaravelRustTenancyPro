@@ -13,6 +13,7 @@ fn tenant(id: &str, status: TenantStatus) -> Tenant {
             name: DatabaseName::new(format!("tenant_{id}")).expect("valid name"),
             username: "u".to_owned(),
             password: Secret::new("p"),
+            engine: None,
         },
     }
 }

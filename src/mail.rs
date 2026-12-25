@@ -1,7 +1,7 @@
 //! Tenant-specific mail configuration without global mutation (ISO-MAIL-001).
 //!
 //! The framework registers its mailers once, at boot, in the global `mail` config section
-//! (`laravel-rust-core-0.3.0/src/config/mail.rs:44-59`), and has no API to add a mailer or a
+//! (`laravel-rust-core-0.5.0/src/config/mail.rs:44-59`), and has no API to add a mailer or a
 //! transport for one request. So this crate keeps a descriptor per tenant ([`TenantMailSettings`]),
 //! resolves it with [`TenantMailers::resolve`] and never writes the global section. Sending goes
 //! through a [`MailSink`], a seam the caller implements. This crate ships no transport and sends
@@ -10,29 +10,64 @@
 //! A tenant with no settings cannot send: there is no fallback to the application's default
 //! mailer or sender.
 //!
+//! Queued mail ([`QueuedMail`], [`dispatch_mail`] and [`work_mail`], and with the `laravel`
+//! feature `queue_tenant_mail` and `TenantMailJob`) is stamped with the tenant, placed on the
+//! tenant's own queue, and re-resolved against the tenant's settings on the worker, after the
+//! tenant is reloaded and its live status checked. No credential enters the queue payload. See
+//! `docs/DECISIONS/ADR-0007-tenant-mail.md`.
+//!
+//! # Checks on every resolve and send
+//!
+//! * **Scope.** [`TenantMailers::resolve`], [`TenantMailers::resolve_from`],
+//!   [`TenantMailers::send_as`] and [`TenantMailers::send_from`] take a [`TenantScope`], which
+//!   exists only for an active resolved tenant, so they cannot name a tenant by bare id.
+//! * **Status (ADR-0004), fail closed.** A status recorded with [`TenantMailers::set_status`] that
+//!   is not `Active` refuses the mail with [`MailError::TenantNotServable`], even when the
+//!   settings are present. Replacing a tenant's settings does not reset its status.
+//! * **Sender.** Mail always leaves with the tenant's configured sender. A caller that names a
+//!   `From` ([`TenantMailers::send_from`]) is refused with [`MailError::SenderMismatch`] unless it
+//!   equals that sender. One sender per tenant; several verified senders are deferred.
+//! * **Secrets.** The API key is a [`Secret`]; `Debug` of a transport prints only the endpoint's
+//!   scheme and host. A sink's error text is dropped ([`MailError::DeliveryFailed`]).
+//!
 //! # Limits (not enforced here)
 //!
 //! * No per-tenant framework transport exists. Mailers are built once from the global config at
-//!   startup (`laravel-rust-notifications-0.3.0/src/mail.rs:232-262`); `mail::mailer(name)` only
-//!   selects one of those (`mail.rs:123`, `mail/pending.rs:63`) and `Drivers::extend`
+//!   startup (`laravel-rust-notifications-0.5.0/src/mail.rs:254-284`); `mail::mailer(name)` only
+//!   selects one of those (`mail.rs:127`, `mail/pending.rs:65`) and `Drivers::extend`
 //!   (`mail/drivers.rs:81`) registers a driver factory by name, not a tenant mailer at runtime. So
 //!   `mail::to(..).send(tenant_message(..))` goes out through the default mailer with the tenant's
 //!   `From`. Only a caller-implemented [`MailSink`] binds sender and transport together.
-//! * [`TenantMailers::resolve`] and [`TenantMailers::send_as`] take a [`TenantScope`], which exists only for an active
-//!   resolved tenant, so they cannot name a tenant by bare id. `TenantMailSettings::new` does not
-//!   verify that the `From` domain belongs to the tenant (ADR-0004 status and verified-sender checks are not done yet).
+//! * A status change is seen only once the application records it here. On a queue worker the
+//!   tenant is also reloaded, and its live status checked, by `TenantJobRuntime::scope_for`.
+//! * `TenantMailSettings::new` does not prove that the tenant owns the `From` domain (DNS or
+//!   provider verification is the application's job).
 
 use std::collections::HashMap;
 use std::fmt;
 
 use crate::scope::TenantScope;
 use crate::secret::Secret;
-use crate::tenant::TenantId;
+use crate::tenant::{TenantId, TenantStatus};
+
+mod error;
+pub use error::MailError;
+mod policy;
+mod validate;
+use validate::{clean, endpoint_ok, recipient_ok};
 
 #[cfg(feature = "laravel")]
 mod framework;
 #[cfg(feature = "laravel")]
 pub use framework::{tenant_mailer_config, tenant_message};
+#[cfg(feature = "laravel")]
+mod queue_job;
+#[cfg(feature = "laravel")]
+pub use queue_job::{TenantMailJob, TenantMailService, queue_tenant_mail};
+mod queue;
+pub use queue::{MailQueue, QueuedMailError, dispatch_mail, work_mail};
+mod queued;
+pub use queued::QueuedMail;
 
 /// The tenant's own `From` address.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +79,10 @@ pub struct Sender {
 }
 
 /// How a tenant's email leaves. There is no variant for the application's default mailer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// `Debug` prints the key as `[redacted]` and the endpoint as its scheme and host only, because a
+/// provider token can ride in a URL's path or query.
+#[derive(Clone, PartialEq, Eq)]
 pub enum MailTransport {
     /// Writes to the application log and sends nothing.
     Log,
@@ -57,40 +95,21 @@ pub enum MailTransport {
     },
 }
 
-/// Why mail settings were refused, or a send could not start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MailError {
-    /// The sender address is empty, has no `@`, or has a control character.
-    InvalidSender,
-    /// The display name has a control character.
-    InvalidText,
-    /// The endpoint is not an `https://` URL with a host, or it carries userinfo or a control
-    /// character. The value is never echoed.
-    InvalidEndpoint,
-    /// The Resend API key is empty.
-    EmptyApiKey,
-    /// The tenant has no mail settings. The default mailer is never used instead.
-    NoSettings,
-    /// The sink failed. Its own error text is dropped so it cannot leak a credential.
-    DeliveryFailed,
-}
-
-impl fmt::Display for MailError {
+impl fmt::Debug for MailTransport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::InvalidSender => "tenant mail sender address is invalid",
-            Self::InvalidText => "tenant mail text has a control character",
-            Self::InvalidEndpoint => {
-                "tenant mail endpoint must be an https URL without credentials"
-            }
-            Self::EmptyApiKey => "tenant mail API key is empty",
-            Self::NoSettings => "tenant has no mail settings",
-            Self::DeliveryFailed => "tenant mail delivery failed",
-        })
+        match self {
+            Self::Log => f.write_str("Log"),
+            Self::Resend { api_key, endpoint } => f
+                .debug_struct("Resend")
+                .field("api_key", api_key)
+                .field(
+                    "endpoint",
+                    &endpoint.as_deref().map(validate::redacted_origin),
+                )
+                .finish(),
+        }
     }
 }
-
-impl std::error::Error for MailError {}
 
 /// One tenant's mail settings: its sender and its transport.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,27 +118,11 @@ pub struct TenantMailSettings {
     transport: MailTransport,
 }
 
-fn clean(text: &str) -> bool {
-    !text.chars().any(|c| c.is_control())
-}
-
-/// An `https://` URL with a non-empty host and no userinfo (`user:pass@`) in the authority.
-fn endpoint_ok(endpoint: &str) -> bool {
-    let Some(rest) = endpoint.strip_prefix("https://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    clean(endpoint)
-        && !authority.is_empty()
-        && !authority.contains(['@', '\\'])
-        && !authority.starts_with(':')
-}
-
 impl TenantMailSettings {
     /// Validates the sender and transport.
     pub fn new(sender: Sender, transport: MailTransport) -> Result<Self, MailError> {
         let address = sender.address.as_str();
-        if address.is_empty() || !address.contains('@') || !clean(address) {
+        if !recipient_ok(address) {
             return Err(MailError::InvalidSender);
         }
         if !sender.name.as_deref().is_none_or(clean) {
@@ -181,6 +184,7 @@ pub trait MailSink {
 #[derive(Debug, Default)]
 pub struct TenantMailers {
     settings: HashMap<TenantId, TenantMailSettings>,
+    statuses: HashMap<TenantId, TenantStatus>,
 }
 
 impl TenantMailers {
@@ -189,15 +193,52 @@ impl TenantMailers {
         Self::default()
     }
 
-    /// Sets (or replaces) one tenant's settings. Other tenants are untouched.
+    /// Sets (or replaces) one tenant's settings. Other tenants are untouched, and the tenant's
+    /// recorded status is kept.
     pub fn set(&mut self, tenant: TenantId, settings: TenantMailSettings) {
         self.settings.insert(tenant, settings);
     }
 
+    /// Records a tenant's lifecycle status. Any status but `Active` refuses its mail with
+    /// [`MailError::TenantNotServable`] until `Active` is recorded again.
+    pub fn set_status(&mut self, tenant: TenantId, status: TenantStatus) {
+        self.statuses.insert(tenant, status);
+    }
+
     /// Binds `message` to the tenant's own sender and transport.
     pub fn resolve(&self, scope: &TenantScope, message: Outgoing) -> Result<Resolved, MailError> {
+        self.bind(scope, None, message)
+    }
+
+    /// Like [`resolve`](Self::resolve), for a caller that names the `From` address. Refused with
+    /// [`MailError::SenderMismatch`] unless `from` is the tenant's configured sender.
+    pub fn resolve_from(
+        &self,
+        scope: &TenantScope,
+        from: &str,
+        message: Outgoing,
+    ) -> Result<Resolved, MailError> {
+        self.bind(scope, Some(from), message)
+    }
+
+    fn bind(
+        &self,
+        scope: &TenantScope,
+        from: Option<&str>,
+        message: Outgoing,
+    ) -> Result<Resolved, MailError> {
         let tenant = scope.tenant_id();
+        policy::check_status(&self.statuses, tenant)?;
+        if message.to.is_empty()
+            || !message.to.iter().all(|to| recipient_ok(to))
+            || !clean(&message.subject)
+        {
+            return Err(MailError::InvalidMessage);
+        }
         let s = self.settings.get(tenant).ok_or(MailError::NoSettings)?;
+        if from.is_some_and(|from| !policy::sender_matches(&s.sender.address, from)) {
+            return Err(MailError::SenderMismatch);
+        }
         Ok(Resolved {
             tenant: tenant.clone(),
             sender: s.sender.clone(),
@@ -208,16 +249,30 @@ impl TenantMailers {
 
     /// Resolves and delivers. A sink failure becomes [`MailError::DeliveryFailed`]; the sink's own
     /// text is dropped because it may echo a credential.
-    pub fn send_as<S: MailSink>(
+    pub fn send_as<S: MailSink + ?Sized>(
         &self,
         scope: &TenantScope,
         message: Outgoing,
         sink: &S,
     ) -> Result<(), MailError> {
-        let resolved = self.resolve(scope, message)?;
-        sink.deliver(&resolved)
-            .map_err(|_| MailError::DeliveryFailed)
+        deliver(sink, &self.resolve(scope, message)?)
     }
+
+    /// Like [`send_as`](Self::send_as), for a caller that names the `From` address. Nothing
+    /// reaches the sink unless `from` is the tenant's configured sender.
+    pub fn send_from<S: MailSink + ?Sized>(
+        &self,
+        scope: &TenantScope,
+        from: &str,
+        message: Outgoing,
+        sink: &S,
+    ) -> Result<(), MailError> {
+        deliver(sink, &self.resolve_from(scope, from, message)?)
+    }
+}
+
+fn deliver<S: MailSink + ?Sized>(sink: &S, mail: &Resolved) -> Result<(), MailError> {
+    sink.deliver(mail).map_err(|_| MailError::DeliveryFailed)
 }
 
 #[cfg(test)]

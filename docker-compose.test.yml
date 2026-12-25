@@ -1,0 +1,31 @@
+# Disposable MySQL 8 server for the live tests (see docs/TESTING.md).
+#
+# Start:  docker compose -f docker-compose.test.yml up -d --wait
+# Stop:   docker compose -f docker-compose.test.yml down -v
+#
+# The root password comes from the environment and is never written to this file:
+#   TENANCY_PRO_TEST_MYSQL_ROOT_PASSWORD  (required, no default)
+# The host port comes from TENANCY_PRO_TEST_MYSQL_PORT (default 33306, bound to 127.0.0.1 only).
+# Data lives in tmpfs, so nothing persists after the container stops.
+
+services:
+  mysql:
+    image: mysql:8
+    container_name: ${TENANCY_PRO_TEST_CONTAINER_NAME:-tenancypro-test}
+    environment:
+      MYSQL_ROOT_PASSWORD: ${TENANCY_PRO_TEST_MYSQL_ROOT_PASSWORD:?set TENANCY_PRO_TEST_MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: tenancy_central
+    ports:
+      - "127.0.0.1:${TENANCY_PRO_TEST_MYSQL_PORT:-33306}:3306"
+    # Memory stays bounded: the container, its swap and its tmpfs data are all capped.
+    mem_limit: 1g
+    memswap_limit: 1g
+    command: ["--innodb-buffer-pool-size=128M", "--max-connections=100"]
+    tmpfs:
+      - /var/lib/mysql:size=512m
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 10s

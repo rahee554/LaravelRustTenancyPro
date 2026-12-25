@@ -1,5 +1,5 @@
-# Publishes the docs site to GitHub Pages. Builds with scripts/build-pages.sh, which fails on any
-# broken local link. Runs only on pushes to main and on manual dispatch.
+# Builds the website from site/ and publishes it to GitHub Pages. scripts/build-pages.sh fails on
+# any broken link. A pull request only builds it; a push to main also publishes it.
 #
 # One-time owner setup: Settings > Pages > Build and deployment > Source: "GitHub Actions".
 name: pages
@@ -7,6 +7,7 @@ name: pages
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -14,7 +15,7 @@ permissions:
 
 # One deployment at a time; a newer push waits rather than racing an older one.
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -28,6 +29,8 @@ jobs:
           path: _site
 
   deploy:
+    # The repository's Pages environment normally accepts the default branch only.
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:

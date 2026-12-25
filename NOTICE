@@ -1,0 +1,127 @@
+NOTICE
+
+This crate (laravel-rust-tenancy-pro) contains code adapted from the
+laravel-rust-tenancy project, which is licensed under the MIT License.
+The reference copy lives in references/laravel-rust-tenancy/ and its
+licence text is reproduced verbatim below.
+
+Files adapted from the reference
+--------------------------------
+
+Each entry lists the file in this crate, the reference file it was adapted
+from, and the copyright line of the reference. Entries marked (header does
+not repeat it) cite the reference in their header comment but do not restate
+the copyright line; the copyright line given is the one in the reference LICENSE.
+
+ 1. src/commands/server_admin.rs
+    Reference: references/laravel-rust-tenancy/src/commands.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+ 2. src/commands/server_admin/directory.rs
+    Reference: references/laravel-rust-tenancy/src/commands.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+ 3. src/handoff.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/handoff.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+ 4. src/impersonation.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/impersonation.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+ 5. src/impersonation/decide.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/impersonation.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+ 6. src/impersonation/errors.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/impersonation.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+ 7. src/impersonation/token.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/impersonation.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+ 8. src/lifecycle.rs
+    Reference: references/laravel-rust-tenancy/src/lifecycle.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+ 9. src/postgres/manager.rs
+    Reference: references/laravel-rust-tenancy/src/database/postgres.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+10. src/postgres/retry.rs
+    Reference: references/laravel-rust-tenancy/src/database/postgres.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+11. src/postgres/sql.rs
+    Reference: references/laravel-rust-tenancy/src/database/postgres.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+12. src/postgres/tests_retry.rs
+    Reference: references/laravel-rust-tenancy/src/database/postgres.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+13. src/resolver/origin.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/resolvers.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+14. src/resolver/query.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/resolvers.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+15. src/signed.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/signed.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+16. src/sqlite/directory.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/database/sqlite.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+17. src/sqlite/error.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/database/sqlite.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+18. src/sqlite/file.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/database/sqlite.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+19. src/sqlite/mod.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/database/sqlite.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+20. src/sqlite/verify.rs (header does not repeat it)
+    Reference: references/laravel-rust-tenancy/src/database/sqlite.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+21. src/tenant_settings.rs
+    Reference: references/laravel-rust-tenancy/src/settings.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+22. src/tenant_settings/validate.rs
+    Reference: references/laravel-rust-tenancy/src/settings.rs
+    Copyright (c) 2026 Jonathan MacGregor
+
+Licence text (MIT), from references/laravel-rust-tenancy/LICENSE
+-----------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 Jonathan MacGregor
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

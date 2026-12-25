@@ -191,6 +191,7 @@ fn a_cache_built_from_a_scope_uses_that_tenants_namespace() {
             name: DatabaseName::new("tenant_acme").unwrap(),
             username: "u".to_owned(),
             password: Secret::new("p"),
+            engine: None,
         },
     };
     let scope = TenantScope::for_tenant(&tenant).unwrap();

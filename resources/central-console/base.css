@@ -1,0 +1,109 @@
+/* Shared look of the Admin Console and its test pages (central console and tenant page).
+   Colour only ever means a result or a database engine; everything else is ink on paper. */
+:root {
+  color-scheme: light;
+  --ground: #e4ebee; --surface: #ffffff; --well: #f1f5f7; --ink: #12303d; --soft: #4a626e;
+  --line: #c8d5db; --edge: #6b8592; --action: #12303d; --action-ink: #ffffff; --focus: #1b64be;
+  --pass: #0a6b36; --pass-fill: #d2ecdb; --fail: #b9242a; --fail-fill: #c62f34; --fail-tint: #fbe6e5;
+  --run: #7a4f00; --run-fill: #ffd263; --skip: #566b76;
+  --engine-sqlite: #257de0; --engine-mysql: #f47230; --engine-pgsql: #00b894; --engine-none: #7d929d;
+  --heat: 37, 125, 224;
+  --plate: "Bahnschrift", "DIN Alternate", "Roboto Condensed", "Segoe UI", system-ui, sans-serif;
+  --text: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --code: "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0c1f29; --surface: #122a36; --well: #0f2430; --ink: #e7eff2; --soft: #a0b5bf;
+  --line: #264452; --edge: #6b8592; --action: #e7eff2; --action-ink: #0c1f29; --focus: #6aabf1;
+  --pass: #7ddb9d; --pass-fill: #1c4a35; --fail: #ff9d99; --fail-fill: #d4383c; --fail-tint: #45242a;
+  --run: #ffd263; --run-fill: #d99a16; --skip: #9db1bb;
+  --engine-sqlite: #338ced; --engine-mysql: #e76624; --engine-pgsql: #00a888; --engine-none: #7d929d;
+  --heat: 51, 140, 237;
+}
+/* The same colours for a page that has not chosen: without a script the system decides. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --ground: #0c1f29; --surface: #122a36; --well: #0f2430; --ink: #e7eff2; --soft: #a0b5bf;
+    --line: #264452; --edge: #6b8592; --action: #e7eff2; --action-ink: #0c1f29; --focus: #6aabf1;
+    --pass: #7ddb9d; --pass-fill: #1c4a35; --fail: #ff9d99; --fail-fill: #d4383c; --fail-tint: #45242a;
+    --run: #ffd263; --run-fill: #d99a16; --skip: #9db1bb;
+    --engine-sqlite: #338ced; --engine-mysql: #e76624; --engine-pgsql: #00a888; --engine-none: #7d929d;
+    --heat: 51, 140, 237;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 400 15px/1.5 var(--text); }
+h1, h2, h3 { font-family: var(--plate); font-weight: 600; line-height: 1.15; margin: 0; text-wrap: balance; }
+h2 { font-size: 24px; }
+h3 { font-size: 17px; }
+p { margin: 0; }
+a { color: inherit; text-underline-offset: 3px; }
+code { font: 0.92em var(--code); overflow-wrap: anywhere; }
+p code { white-space: nowrap; }
+.soft { color: var(--soft); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sprite { position: absolute; width: 0; height: 0; }
+
+button, .button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 0 16px;
+  border: 1px solid var(--edge); border-radius: 4px; background: var(--surface); color: var(--ink);
+  font: 600 14px/1 var(--text); text-decoration: none; cursor: pointer;
+}
+button:hover:not(:disabled), .button:hover { border-color: var(--ink); }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--action); border-color: var(--action); color: var(--action-ink); }
+button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--action) 86%, var(--ground)); }
+:is(a, button, input, select, summary, [tabindex]):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+label { display: inline-flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--soft); }
+label.inline { flex-direction: row; align-items: center; gap: 7px; color: var(--ink); }
+input, select {
+  min-height: 38px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 4px;
+  background: var(--surface); color: var(--ink); font: 400 15px/1 var(--text);
+}
+input[type="number"] { width: 92px; font-variant-numeric: tabular-nums; }
+input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; margin: 0; accent-color: var(--action); }
+.controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px; }
+
+/* Positioned, so hidden text inside a wide table cannot stretch the page. */
+.scroll { position: relative; overflow-x: auto; }
+table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.data th { font-weight: 600; font-size: 13px; color: var(--soft); text-align: left; vertical-align: bottom; }
+table.data th, table.data td { padding: 8px 14px 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.data tbody tr:last-child td { border-bottom: 0; }
+table.data .n { text-align: right; font-variant-numeric: tabular-nums; }
+table.data .wrap { white-space: normal; min-width: 220px; }
+table.data .none { color: var(--soft); }
+
+/* A result: an icon and a word, never colour alone. */
+.state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 14px; white-space: nowrap; }
+.state svg, .checks svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.state.pass { color: var(--pass); } .state.fail { color: var(--fail); }
+.state.running { color: var(--run); } .state.not_tested, .state.idle { color: var(--skip); }
+
+.checks { list-style: none; margin: 0; padding: 0; }
+.checks li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 2px 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.checks li:first-child { border-top: 0; }
+.checks svg { margin-top: 4px; color: var(--pass); }
+.checks b { font-weight: 600; }
+.checks span { grid-column: 2; color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
+.checks li.fail { background: var(--fail-tint); margin: 0 -12px; padding-inline: 12px; }
+.checks li.fail svg, .checks li.fail b { color: var(--fail); }
+
+/* Columns with their value on the cap; the name of the measure is the chart's title. */
+.columns { display: flex; align-items: flex-end; gap: 14px; height: 150px; border-bottom: 1px solid var(--edge); }
+.columns div { flex: 0 1 56px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.columns i { display: block; width: 24px; min-height: 2px; background: var(--engine-sqlite); border-radius: 4px 4px 0 0; }
+.columns i.zero { min-height: 0; }
+.columns-axis { display: flex; gap: 14px; font-size: 13px; color: var(--soft); }
+.columns-axis span { flex: 0 1 56px; text-align: center; padding-top: 5px; }
+
+.theme { min-width: 38px; padding: 0 10px; }
+.theme svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

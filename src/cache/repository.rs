@@ -1,14 +1,18 @@
 //! Adapter from the framework's cache `Repository` to [`CacheBackend`].
 //!
 //! The repository adds the application's cache prefix itself
-//! (`laravel-rust-cache-0.3.0/src/cache/repository.rs:685-687`). Its methods panic outside an
+//! (`laravel-rust-cache-0.5.0/src/cache/repository.rs:685-687`). Its methods panic outside an
 //! application context (`get` `:118`, `put` `:206`, `add` `:297`), so call this from a request,
 //! command or job.
 //!
 //! Do not wrap a memoized repository (`Repository::memo()`). A memo keeps every read, misses
-//! included, for the rest of the request context (`repository.rs:82-107`, `:713-731`). A
+//! included, for the rest of the request context (`repository.rs:82-107`, `:713-732`). A
 //! `clear` from another process, or a new generation written by one, would then not be seen
 //! until the request ends, and this request could read entries the clear should have hidden.
+//!
+//! With a `failover` store, a `clear` made while the first store is down reaches only the next
+//! one. When the first store returns, that tenant's earlier entries are readable again until they
+//! expire.
 
 use std::time::Duration;
 
@@ -40,7 +44,7 @@ impl CacheBackend for RepositoryBackend {
 
     /// A value that is present but not a string (a number or object another process stored)
     /// makes the typed read fail with a decode error. `has` tells that apart from a store
-    /// failure: when the key is there, the value is reported as [`INVALID`] so it is replaced.
+    /// failure: when the key is there, the value is reported as `INVALID` so it is replaced.
     /// When the store itself failed, the original error is returned. A transient failure that
     /// clears between the two reads at worst replaces a good generation, which is a miss only.
     async fn get_generation(&self, key: &str) -> Result<Option<String>, Self::Error> {

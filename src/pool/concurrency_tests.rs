@@ -94,8 +94,9 @@ fn concurrent_leases_never_exceed_limits_or_lose_an_in_use_pool() {
                             assert!(open_pools as usize <= sink.capacity);
                             refused.fetch_add(1, Ordering::SeqCst);
                         }
-                        Err(PoolError::SettingsChanged) => {
-                            // Every tenant keeps the same settings here, so this cannot happen.
+                        Err(PoolError::SettingsChanged | PoolError::EngineMismatch) => {
+                            // Every tenant keeps the same settings and engine here, so this cannot
+                            // happen.
                             sink.violations.fetch_add(1, Ordering::SeqCst);
                         }
                     }

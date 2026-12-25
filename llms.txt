@@ -1,0 +1,53 @@
+# laravel-rust-tenancy-pro (TenancyPro)
+
+> Database-per-tenant multitenancy for the Laravel Rust framework (targets laravel-rust 0.5.0). Start with the runbook for a new or existing app. Verify every framework call against the source before you use it. Tenant identification fails closed, and the central database is never used silently.
+
+## Start here (AI agents)
+
+- [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md): step-by-step runbook to add TenancyPro to a new or existing app: Cargo.toml, .env, provider, MySQL wiring, first tenant, verification, troubleshooting.
+- [docs/MIGRATE-EXISTING-APP.md](docs/MIGRATE-EXISTING-APP.md): convert a single-database app to multi-tenant: audit, central/tenant migration split, moving data into tenant #1, cut-over and rollback, worked example.
+- [docs/AI-GUIDE.md](docs/AI-GUIDE.md): rules for AI coding assistants, public API names, what is not built yet.
+- [AGENTS.md](AGENTS.md): AxonLoop contract for this repository (the project's task harness). Read before changing this repository.
+- [CLAUDE.md](CLAUDE.md): Claude Code instructions for this repository, including verification commands.
+- [README.md](README.md): project overview, quick start and the documentation index.
+
+## Install and use (humans and agents)
+
+- [docs/INSTALLATION.md](docs/INSTALLATION.md): adding the crate, environment file and first run.
+- [docs/GUIDE.md](docs/GUIDE.md): everyday tasks, configuration reference and troubleshooting.
+- [docs/ISOLATION.md](docs/ISOLATION.md): what is isolated per tenant, and the rules for tenant code (read before writing tenant routes or jobs).
+- [docs/SECURITY.md](docs/SECURITY.md): security review of identifiers, secrets and fail-closed paths.
+- [SECURITY.md](SECURITY.md): how to report a vulnerability.
+
+## Design and decisions
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the parts fit together (resolver, registry, pools, middleware, backend).
+- [docs/STRUCTURE.md](docs/STRUCTURE.md): where code lives in `src/` and what each module owns.
+- [docs/LOGIC.md](docs/LOGIC.md): request, command and migration logic in detail.
+- [docs/DECISIONS/README.md](docs/DECISIONS/README.md): index of architecture decision records (ADR-0001 to ADR-0013).
+- [docs/BEST-PRACTICES.md](docs/BEST-PRACTICES.md): practices for running the crate, each tied to file:line in this crate and the framework source.
+
+## Status, scope and parity
+
+- [docs/ROADMAP.md](docs/ROADMAP.md): what is done, in progress and planned. Check before promising a feature.
+- [docs/FEATURE_PARITY.md](docs/FEATURE_PARITY.md): which features of the PHP package have a Rust counterpart.
+- [docs/COMMANDS_PARITY.md](docs/COMMANDS_PARITY.md): which PHP commands have a Rust counterpart.
+- [docs/PHP_ANALYSIS.md](docs/PHP_ANALYSIS.md): the PHP package this crate ports, and its weak points.
+- [docs/COMPETITIVE-ANALYSIS.md](docs/COMPETITIVE-ANALYSIS.md): comparison with the published `laravel-rust-tenancy` crate (version 0.3.0-beta.1, as reviewed).
+- [CHANGELOG.md](CHANGELOG.md): what changed in each version.
+
+## Testing and contribution
+
+- [docs/TESTING.md](docs/TESTING.md): how to run the offline tests, and the MySQL integration tests that need a server.
+- [docs/TEST-COVERAGE.md](docs/TEST-COVERAGE.md): test counts in the source, the live, browser and load runs with their dates and limits. Not a line-coverage measurement.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and send a change.
+
+## Examples
+
+- [examples/basic/src/main.rs](examples/basic/src/main.rs): minimal application that boots with the provider.
+- [examples/basic/Cargo.toml](examples/basic/Cargo.toml): dependency lines for an app with the `mysql` feature.
+
+## Human pages
+
+- [Website](https://rahee554.github.io/LaravelRustTenancyPro/): guides, commands, settings, status and comparison. Built from site/ by scripts/build-pages.sh.
+- [site/status.json](site/status.json): what is achieved, in progress and planned.

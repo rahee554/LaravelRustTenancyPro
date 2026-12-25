@@ -1,5 +1,7 @@
 //! A dump shaped like real `mysqldump --single-transaction --routines --triggers --events` output
-//! for one database must still pass, so the deny-by-default scan does not break real backups.
+//! for one database must still pass with `--allow-routines`, and the same dump without the routine
+//! section (what `tenant:backup` writes by default) must pass without it, so the deny-by-default
+//! scan does not break real backups.
 
 use super::*;
 
@@ -88,13 +90,41 @@ DELIMITER ;
 -- Dump completed on 2026-12-13 10:00:00
 "#;
 
+/// What `tenant:backup` writes by default (`--skip-routines --skip-triggers --skip-events`): the
+/// same dump without the trigger, procedure and event section.
+pub(super) fn plain_dump() -> String {
+    let start = REAL_DUMP
+        .find("/*!50003 SET @saved_cs_client      =")
+        .unwrap();
+    let end = REAL_DUMP
+        .find("/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;")
+        .unwrap();
+    format!("{}{}", &REAL_DUMP[..start], &REAL_DUMP[end..])
+}
+
 #[test]
 fn a_real_mysqldump_shaped_dump_for_the_tenant_passes() {
-    let scan = scan_text(REAL_DUMP).unwrap();
+    let plain = plain_dump();
+    assert!(!plain.contains("DELIMITER") && !plain.contains("TRIGGER"));
+    let scan = scan_text(&plain).unwrap();
     assert_eq!(scan.names, ["tenant_a"]);
     assert!(scan.complete);
     assert!(check_dump_names("tenant_a", &scan.names, false).is_ok());
     assert!(check_dump_names("tenant_b", &scan.names, false).is_err());
+    // The `--routines --triggers --events` dump passes with the opt-in, with the same names.
+    let with_routines = scan_text_with(REAL_DUMP, true).unwrap();
+    assert_eq!(with_routines.names, ["tenant_a"]);
+    assert!(with_routines.complete);
+}
+
+/// Owner decision Q-0008 (1A): without the opt-in the dump with a trigger, a procedure and an
+/// event is refused at its first routine part.
+#[test]
+fn the_routine_dump_is_refused_without_the_opt_in() {
+    assert!(matches!(
+        scan_text(REAL_DUMP),
+        Err(BackupError::UnreadableDump(head::ROUTINE))
+    ));
 }
 
 #[test]
@@ -108,8 +138,11 @@ fn the_same_dump_read_in_small_chunks_gives_the_same_result() {
             Ok(n)
         }
     }
-    let scan = scan_dump(&mut Slow(REAL_DUMP.as_bytes())).unwrap();
-    assert_eq!(scan, scan_text(REAL_DUMP).unwrap());
+    let scan = scan_dump_with(&mut Slow(REAL_DUMP.as_bytes()), true).unwrap();
+    assert_eq!(scan, scan_text_with(REAL_DUMP, true).unwrap());
+    let plain = plain_dump();
+    let scan = scan_dump(&mut Slow(plain.as_bytes())).unwrap();
+    assert_eq!(scan, scan_text(&plain).unwrap());
 }
 
 #[test]

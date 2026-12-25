@@ -46,12 +46,48 @@ fn a_host_without_a_port_uses_the_mysql_default() {
 
 #[test]
 fn host_and_port_are_split() {
-    assert_eq!(split_host_port("db"), Ok(("db", None)));
-    assert_eq!(split_host_port("db:3307"), Ok(("db", Some(3307))));
-    assert_eq!(split_host_port("[::1]:3307"), Ok(("::1", Some(3307))));
-    assert_eq!(split_host_port("[::1]"), Ok(("::1", None)));
-    assert_eq!(split_host_port("::1"), Ok(("::1", None)));
-    assert_eq!(split_host_port("db:65535"), Ok(("db", Some(65535))));
+    assert_eq!(split_host_port("db"), Ok(("db", 3306)));
+    assert_eq!(split_host_port("db:3307"), Ok(("db", 3307)));
+    assert_eq!(split_host_port("[::1]:3307"), Ok(("::1", 3307)));
+    assert_eq!(split_host_port("[::1]"), Ok(("::1", 3306)));
+    assert_eq!(split_host_port("::1"), Ok(("::1", 3306)));
+    assert_eq!(split_host_port("db:65535"), Ok(("db", 65535)));
+}
+
+/// L10: the connection and the backup tools use one parser, so they never disagree on a host.
+#[test]
+fn connection_and_endpoint_parsers_agree() {
+    use crate::database::endpoint::split_endpoint;
+    for raw in [
+        "db",
+        "db:3307",
+        "[::1]",
+        "[::1]:3310",
+        "::1",
+        "-h",
+        "-h:3306",
+        "db:0",
+        "[db]:1",
+        "",
+    ] {
+        assert_eq!(
+            split_host_port(raw).ok(),
+            split_endpoint(raw).ok(),
+            "{raw:?}"
+        );
+    }
+}
+
+#[test]
+fn an_ipv6_host_with_a_port_reaches_the_driver_unbracketed() {
+    let mut t = tenant("acme");
+    t.database.host = "[::1]:3310".into();
+    let config = settings().connection_config(&t, 3).unwrap();
+    let Source::MySql(options) = &config.source else {
+        panic!("expected typed MySQL options");
+    };
+    assert_eq!(options.host, "::1");
+    assert_eq!(options.port, 3310);
 }
 
 #[test]
@@ -84,6 +120,9 @@ fn malformed_hosts_are_rejected_not_defaulted() {
         "[::1]junk",
         "[::1",
         "[::1]:3307:",
+        // A leading `-` would read as an option to a command line tool (shared endpoint rule).
+        "-h",
+        "-h:3306",
     ] {
         assert_eq!(split_host_port(raw), Err(HostError), "{raw:?}");
     }
@@ -98,4 +137,19 @@ fn an_invalid_host_builds_no_config_and_names_no_host() {
     assert!(!format!("{err:?} {err}").contains("secret-host"));
     t.database.host = "db".into();
     assert!(settings().connection_config(&t, 3).is_ok());
+}
+
+/// A registered server's requirement covers its host and port in any spelling, and nothing else.
+#[test]
+fn verified_tls_is_required_for_that_host_and_port_only() {
+    require_verified_tls("Verified-Only.test", "ca.crt").unwrap();
+    for (host, port, pinned) in [
+        ("verified-only.test", 3306, true),
+        ("VERIFIED-ONLY.TEST", 3306, true),
+        ("verified-only.test", 3307, false),
+        ("other.test", 3306, false),
+    ] {
+        assert_eq!(verified_ca(host, port).is_some(), pinned, "{host}:{port}");
+    }
+    assert!(require_verified_tls("u:p@host", "ca.crt").is_err());
 }

@@ -2,8 +2,15 @@ use super::*;
 use crate::secret::Secret;
 use crate::tenant::DatabaseName;
 
+mod client;
+mod delimiter;
 mod mysqldump;
 mod refusals;
+mod regressions;
+mod row_alias;
+mod strict;
+mod variants;
+mod version_comment;
 
 fn db() -> TenantDatabase {
     TenantDatabase {
@@ -11,6 +18,7 @@ fn db() -> TenantDatabase {
         name: DatabaseName::new("tenant_a").unwrap(),
         username: "app".to_owned(),
         password: Secret::new("s3cret-pw"),
+        engine: None,
     }
 }
 
@@ -26,13 +34,21 @@ fn restore_argv_targets_the_tenant_database_and_has_no_file_or_password() {
     assert_eq!(
         cmd.args,
         [
-            "--no-defaults",
             "--host=db.internal",
+            "--port=3306",
+            "--protocol=TCP",
             "--user=app",
+            "--default-character-set=utf8mb4",
+            "--binary-mode",
             "--database=tenant_a"
         ]
     );
     assert!(cmd.args.iter().all(|a| !a.contains("s3cret-pw")));
+    assert!(cmd.env.is_empty(), "no password in the environment");
+    assert_eq!(
+        cmd.client_password.as_ref().map(Secret::expose),
+        Some("s3cret-pw")
+    );
 }
 
 #[test]
@@ -53,15 +69,12 @@ fn database_targets_are_read_from_use_create_and_headers() {
             vec!["tenant_e"],
         ),
         ("-- Current Database: `tenant_f`\n", vec!["tenant_f"]),
-        ("/* x */ USE other;", vec!["other"]),
+        ("/*! */ USE other;", vec!["other"]),
         ("USE\tother;", vec!["other"]),
         ("USE`other`;", vec!["other"]),
         ("USE `we``ird`;", vec!["we`ird"]),
-        ("USE tenant_aé;", vec!["tenant_aé"]),
+        ("USE `tenant_aé`;", vec!["tenant_aé"]),
         ("-- note\nUSE other;", vec!["other"]),
-        ("# note\nUSE other;", vec!["other"]),
-        ("/* a\nb */ USE other;", vec!["other"]),
-        ("/*M!100100 USE other */;", vec!["other"]),
         ("-- Dump completed\n", vec![]),
     ] {
         assert_eq!(names(text), want, "{text}");
@@ -106,7 +119,7 @@ fn every_qualified_name_is_checked_not_only_the_first() {
         ),
         ("CREATE TABLE t (a int) COMMENT 'other.x';", vec![]),
         (
-            "CREATE TABLE t /*c*/ ( a int, b int REFERENCES `other` /*c*/ . p(id));",
+            "CREATE TABLE t /*! */ ( a int, b int REFERENCES `other` /*! */ . p(id));",
             vec!["other"],
         ),
     ] {
@@ -135,9 +148,48 @@ fn long_lines_and_chunk_boundaries_are_scanned() {
     );
     assert_eq!(names(&long), ["other"]);
     // 65535 bytes of comment, so the next token straddles the 64 KiB read boundary.
-    let text = format!("-- {}\nUSE /**/\tother;\n", "x".repeat(65_531));
+    let text = format!("-- {}\nUSE /*!*/\tother;\n", "x".repeat(65_531));
     let mut cursor = std::io::Cursor::new(text.into_bytes());
     assert_eq!(scan_dump(&mut cursor).unwrap().names, ["other"]);
+}
+
+/// M4: header comment names are kept apart from the names SQL statements use, so `--force` can
+/// relax the first without the second.
+#[test]
+fn references_hold_statement_names_but_not_header_names() {
+    let s = scan_text(
+        "-- Host: x    Database: h\nINSERT INTO `q`.`t` VALUES (1);\nUSE a;\n-- Current Database: `h2`\n",
+    )
+    .unwrap();
+    assert_eq!(s.names, ["h", "q", "a", "h2"], "order of first appearance");
+    assert_eq!(s.references, ["q", "a"]);
+    assert_eq!(s.switches, ["a"]);
+    // A name in both a header and a statement is a reference.
+    let both = scan_text("-- Database: a\nINSERT INTO a.t VALUES (1);\n").unwrap();
+    assert_eq!(both.names, ["a"]);
+    assert_eq!(both.references, ["a"]);
+}
+
+#[test]
+fn foreign_qualified_names_are_refused_even_when_forced() {
+    assert!(check_references("tenant_a", &[]).is_ok());
+    assert!(check_references("tenant_a", &["tenant_a".to_owned()]).is_ok());
+    let found = vec!["tenant_a".to_owned(), "other".to_owned()];
+    let err = check_references("tenant_a", &found).unwrap_err();
+    assert!(
+        matches!(&err, BackupError::ForeignReference { found, .. } if found == &["\"other\""]),
+        "{err:?}"
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("other") && text.contains("--force cannot"),
+        "{text}"
+    );
+    // The forced header check passes; the qualified name is still refused.
+    let scan = scan_text("-- Database: tenant_b\nINSERT INTO `other`.`t` VALUES (1);\n").unwrap();
+    assert!(check_dump_names("tenant_a", &scan.names, true).is_ok());
+    assert!(check_switches("tenant_a", &scan.switches).is_ok());
+    assert!(check_references("tenant_a", &scan.references).is_err());
 }
 
 /// The check that stops a symlink (or `..`) from leaving the backup directory, run directly on

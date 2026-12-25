@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::*;
 use crate::pool::tests::{RecordingSink, tenant};
 use crate::pool::{PoolBudget, PoolError, PoolLimits};
-use crate::tenant::TenantStatus;
+use crate::tenant::{Tenant, TenantStatus};
 
 fn budget() -> PoolBudget {
     PoolBudget::new(PoolLimits::new(3, 300, 100).unwrap())
@@ -40,6 +40,28 @@ fn non_servable_tenant_is_refused() {
     assert_eq!(err, RoutingError::NotServable(TenantStatus::Suspended));
     assert_eq!(err.status(), 404);
     assert!(sink.events.lock().unwrap().is_empty());
+}
+
+/// Every status of a shared tenant: it has no database of its own, so it never gets a pool.
+#[test]
+fn a_shared_tenant_never_gets_a_pool() {
+    for status in [
+        TenantStatus::Active,
+        TenantStatus::Inactive,
+        TenantStatus::Suspended,
+        TenantStatus::Blocked,
+    ] {
+        let (pools, sink) = (budget(), RecordingSink::default());
+        let context = TenantContext::new(Arc::new(Tenant::shared(tenant("a").id, status)));
+        let err = route(Some(&context), &pools, &sink).unwrap_err();
+        let expected = match status {
+            TenantStatus::Active => RoutingError::InvalidSettings,
+            _ => RoutingError::NotServable(status),
+        };
+        assert_eq!(err, expected);
+        assert!(sink.events.lock().unwrap().is_empty(), "{status:?}");
+        assert_eq!(pools.stats().open_pools, 0);
+    }
 }
 
 #[test]

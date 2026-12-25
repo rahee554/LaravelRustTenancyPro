@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark-transparent.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/brand/logo-light-transparent.svg">
-    <img alt="tenancy-pro for Laravel Rust" src="assets/brand/logo-light-transparent.svg" width="560">
+    <img alt="TenancyPro for Laravel Rust" src="assets/brand/logo-light-transparent.svg" width="560">
   </picture>
 </p>
 
@@ -12,106 +12,180 @@
 </p>
 
 <p align="center">
-  <a href="docs/site/index.html">Documentation</a> ·
-  <a href="docs/INSTALLATION.md">Install</a> ·
-  <a href="docs/GUIDE.md">Usage guide</a> ·
-  <a href="docs/AI-GUIDE.md">AI guide</a> ·
-  <a href="docs/ROADMAP.md">Roadmap</a> ·
-  <a href="CONTRIBUTING.md">Contribute</a> ·
-  <a href="docs/index.html">Project page</a>
+  <strong>Beta: 0.1.0-beta.1.</strong> MySQL and MariaDB are the most tested engines. SQLite and PostgreSQL are behind features. The API may still change before 0.1.0.
 </p>
 
 <p align="center">
-  <img alt="status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
+  <a href="docs/INSTALLATION.md">Install</a> ·
+  <a href="docs/GUIDE.md">Usage guide</a> ·
+  <a href="docs/AGENT-SETUP.md">AI agent runbook</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a> ·
+  <a href="https://rahee554.github.io/LaravelRustTenancyPro/">Website</a>
+</p>
+
+<p align="center">
+  <img alt="status: beta" src="https://img.shields.io/badge/status-beta-orange">
   <img alt="Rust 1.99+" src="https://img.shields.io/badge/rust-1.99%2B-blue">
-  <img alt="laravel-rust 0.3.0" src="https://img.shields.io/badge/laravel--rust-0.3.0-red">
+  <img alt="laravel-rust 0.5.0" src="https://img.shields.io/badge/laravel--rust-0.5.0-red">
   <img alt="license MIT" src="https://img.shields.io/badge/license-MIT-green">
 </p>
 
 ---
 
-Each customer (**tenant**) of your Laravel Rust application gets its **own database**, its **own ERP module set**, and its **own isolated resources**. A request that cannot be matched to a tenant is refused with a 404. It never falls back to the central database.
+## What it is
 
-It is the Rust successor to the PHP package `artflow-studio/tenancy`, with that package's weak spots fixed: credentials are never shown, the central database is never used silently, and tenant configuration is validated at boot.
+TenancyPro gives a Laravel Rust application one database per tenant. Each tenant's data lives in its own database, and a request runs on that tenant's connection only. A request with no valid tenant is refused. It never falls back to the central database.
 
-> **Status: in development.** The framework integration, configuration, module catalog, migrations, pools, tenant identity, secrets, the request path and the isolation design (ADR-0004) are built and tested in unit and in-process tests. The live MySQL integration tests still need a running Docker daemon. See the [roadmap](docs/ROADMAP.md) for exactly what is done.
+Tenant modules are part of the design. A tenant runs only the migrations of the modules it has enabled.
 
----
-
-## Why it exists
-
-| Problem in a shared database | What laravel-rust-tenancy-pro does |
-|---|---|
-| One bug or one bad query can expose every customer's data | Each tenant has its own database and its own connection scope |
-| Every customer gets every module, even ones they did not buy | A tenant runs only the migrations and routes of the modules it has enabled |
-| An unknown host quietly uses the default database | A request with no tenant is refused. Central fallback is off, and strict mode refuses it |
-| Credentials leak into logs and debug output | Passwords are a `Secret`, always shown as `[redacted]` |
-| A bad setting is found in production | Invalid `TENANCY_PRO_*` values stop the application at boot |
-
-## How it fits together
-
-```
- request ──► tenant resolver ──► tenant registry (cached) ──► status check
-                                                                  │
-                    ┌─────────────────────────────────────────────┘
-                    ▼
-        pool budget (bounded) ──► db::using_connection(tenant) ──► your handler
-                                                                  │
-                                       central database is never used here
-```
-
-- **Resolver:** finds the tenant from the domain, a path segment or a header (`ResolverKind`).
-- **Registry:** a bounded, time-limited cache of tenants, with explicit invalidation.
-- **Pools:** per-tenant connection pools under a global budget, with idle and LRU eviction. Leased pools are never evicted.
-- **Context:** the request runs inside the framework's scoped default connection, so the tenant's queries go to the tenant's database.
-
-Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full picture.
-
-## Quick start
-
-Add the crate (it is not on crates.io yet, so use the path):
+## Install
 
 ```toml
 [dependencies]
-laravel-rust-tenancy-pro = { path = "../laravel-rust-tenancy-pro", features = ["mysql"] }
+laravel-rust = { version = "0.5.0", default-features = false, features = ["database-mysql"] }
+laravel-rust-tenancy-pro = { version = "0.1.0-beta.1", features = ["mysql"] }
 ```
 
-Register the provider. This validates configuration at boot and adds tenancy to your application:
+Use the exact version `0.1.0-beta.1`. Cargo does not pick a pre-release for `"0.1"`.
 
-```rust
-use laravel_rust_tenancy_pro::TenancyServiceProvider;
+Requirements: Rust 1.99 or newer (edition 2024) and `laravel-rust` 0.5.0.
 
-Application::configure()
-    .with_providers(|providers| {
-        providers.add(TenancyServiceProvider::new());
-    })
-    .run()
-```
+## Quick start
 
-With only `TenancyServiceProvider::new()`, every tenant route answers 404 by design. To serve tenant requests, add a resolver and a connection, as described in the [usage guide](docs/GUIDE.md#first-steps).
+1. Add the dependencies above.
+2. Put the `TENANCY_PRO_*` and database settings in `.env`. See [Installation, step 3](docs/INSTALLATION.md#3-configure-the-environment).
+3. Register the provider. `TenancyServiceProvider::new()` alone answers every tenant route with 404. Add `with_http` with a resolver and a tenant connection to serve tenant requests:
 
-The full install steps, including the environment file, are in [docs/INSTALLATION.md](docs/INSTALLATION.md).
+   ```rust
+   providers.add(TenancyServiceProvider::new().with_http(resolver, connection));
+   ```
+
+4. Run `cargo run -- tenancy:check`. It exits 0 once the setup is right.
+
+The full steps are in [docs/INSTALLATION.md](docs/INSTALLATION.md). A working application is in [examples/basic](examples/basic): two SQLite tenants, one request each, and no database server needed.
+
+Using an AI coding agent? Start with [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md). It is the runbook for a new or existing app.
+
+## Features
+
+| Area | What you get |
+|---|---|
+| Isolation | One database per tenant. Tenant requests use the tenant's connection only. Central fallback is off, and strict mode refuses it. |
+| Resolvers | `domain`, `subdomain`, `path`, `header`, `query` and `origin` (`TENANCY_PRO_RESOLVER`). |
+| Engines | MySQL and MariaDB (`mysql`), one SQLite file per tenant (`sqlite`), one PostgreSQL role per tenant (`postgres`). |
+| Lifecycle | Create, activate, suspend, maintenance, migrate, seed, modules on and off, scheduled deletion. |
+| Backup | `tenant:backup` and `tenant:restore`, full on MySQL and MariaDB. |
+| Commands | Tenant and server commands, and `tenant:run` for code that runs once per tenant. |
+| Admin Console | A web console for signed-in operators. Off by default. See below. |
+| Secrets | Passwords are a `Secret`, printed as `[redacted]`. |
+
+### Cargo features
+
+| Feature | Turns on |
+|---|---|
+| *(none, default)* | Configuration types, module catalog, resolver, pools and identifiers. No framework needed. |
+| `laravel` | The provider, middleware, route groups, console commands and session guard. |
+| `mysql` | The MySQL and MariaDB backend. |
+| `sqlite` | One SQLite file per tenant. |
+| `postgres` | One PostgreSQL role and database per tenant. |
+| `admin-console` | The Admin Console. Needs `TENANCY_PRO_ADMIN=true` at run time too. |
+| `central-console` | The test page inside the Admin Console, for development. Includes `admin-console` and `sqlite`. |
+| `testing` | Throw-away SQLite tenants for your own tests. Use it in `[dev-dependencies]` only. |
+| `redis` | The Redis cache store, used by the crate's tests. |
+
+## Commands
+
+Registered by `TenancyServiceProvider`. Run them as `cargo run -- <command>`.
+
+| Command | Purpose |
+|---|---|
+| `tenancy:install` | Set up a new application. |
+| `tenancy:check` | Report pending migrations and seeders. Read only. |
+| `tenant:create <id> --domain=<host> --database=<name>` | Register a tenant, inactive, and make its database. |
+| `tenant:list`, `tenant:show <id>` | List tenants, or show one. |
+| `tenant:activate <id>`, `tenant:suspend <id>` | Switch a tenant on or off. |
+| `tenant:maintenance on\|off\|status` | Maintenance (503) for one tenant, all tenants or the central app. |
+| `tenant:migrate`, `tenant:migrate-status`, `tenant:seed` | Migrations and seeders per tenant. |
+| `tenant:module:enable`, `tenant:module:disable` | Turn a module on or off for one tenant. Disabling keeps the data. |
+| `tenant:backup <id>`, `tenant:restore <id> <file> --confirm=<id>` | Back up and restore one tenant database. |
+| `tenant:schedule-drop <id> --confirm=<id>`, `tenant:purge-due` | Delete after a grace period. |
+| `tenant:drop <id> --confirm=<id>` | Drop a tenant that is not active. It makes no backup. |
+| `tenant:rollout` | Migrate tenants in steps, with pause, resume and cancel. |
+| `tenant:run COMMAND` | Run a registered handler once per tenant. |
+| `tenancy:server-*` | List, show, check and manage database servers. Never prints credentials. |
+
+The full list, with arguments, is in [docs/GUIDE.md](docs/GUIDE.md). Each command's test is named in [docs/COMMANDS_PARITY.md](docs/COMMANDS_PARITY.md).
+
+## Admin Console
+
+The Admin Console is off by default. It answers only on the central domain set by `TENANCY_PRO_ADMIN_HOST`, and only to signed-in operators. Operators sign in with a single-use link and a one-time code. Three roles: viewer, operator and owner.
+
+It needs `TenancyAdminProvider`, and these settings:
+
+| Setting | Meaning |
+|---|---|
+| `TENANCY_PRO_ADMIN=true` | Turns the console on. Off by default. |
+| `TENANCY_PRO_ADMIN_HOST` | The central domain it answers on. |
+| `TENANCY_PRO_ADMIN_TOKEN` | A secret of 64 hex digits. Make one with `tenancy:admin-token`. |
+| `TENANCY_PRO_ADMIN_DANGEROUS=true` | Turns on restore, deletion and central migrations in the console. Off by default. |
+| `TENANCY_PRO_ADMIN_ALLOW_IPS` | Allowed client addresses. Empty means loopback only. Required outside `APP_ENV` `local` or `testing`. |
+
+Roles: a viewer reads, an operator changes tenants (maintenance, suspend, backup, migrate), and an owner also creates and renames tenants, manages domains, and sees the audit log and sessions. The test page needs an owner. The other settings are in [docs/GUIDE.md](docs/GUIDE.md).
+
+## Environment
+
+The main settings. The full list is in [docs/GUIDE.md](docs/GUIDE.md).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TENANCY_PRO_ENABLED` | `true` | When `false`, every `web` and `api` route answers 404. |
+| `TENANCY_PRO_STRICT_MODE` | `true` | Refuses unsafe session settings and fallback. |
+| `TENANCY_PRO_ALLOW_CENTRAL_FALLBACK` | `false` | Keep it `false`. Strict mode refuses `true`. |
+| `TENANCY_PRO_RESOLVER` | `domain` | Which resolver finds the tenant. An unknown name stops boot. |
+| `TENANCY_PRO_BASE_DOMAINS` | empty | Base domains for the `subdomain` resolver. |
+| `TENANCY_PRO_POOL_MAX_CONNECTIONS` | `3` | Connections one tenant pool may open. |
+| `TENANCY_PRO_BACKUP_DIR` | `storage/tenants/<id>/backups/` | Where backups go. |
+| `TENANCY_PRO_ERROR_LOG` | `true` | Keeps the error log. |
+
+The framework reads its own variables too, including `DB_CONNECTION`, `DATABASE_URL` and `SESSION_DRIVER`. In strict mode `SESSION_DRIVER` must be `database`.
+
+## Known limits of this beta
+
+- `tenancy:install` does not turn on maintenance mode by itself. A tenant in maintenance can show an empty 404, or it can stay reachable.
+- `tenant:drop` makes no backup. Run `tenant:backup` first.
+- A restore on MySQL or MariaDB can leave tables made after the backup.
+- Restore and scheduled deletion have fixes under review. Test them on a copy first.
+- An application with only SQLite tenants does not have some tenant commands.
+- Not in this beta: a maintenance page with redirect, conversion of a tenant between engines, a choice of database, files or both for a backup, and a JSON file for modules and tenant types.
+- The default shared-database mode is not served (ADR-0006).
+- Backup and restore of PostgreSQL tenants is experimental: findings of a review are not confirmed as fixed. Use `pg_dump` for data you need.
+- Shared-database mode is experimental. After you give a shared tenant its own database, code that still calls `SharedDatabase::run` for it writes to the old shared rows.
+- PostgreSQL 13 and 14 have not been run.
+
+The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Documentation
 
 | Read | For |
 |---|---|
-| [Installation](docs/INSTALLATION.md) | adding the crate, the environment file, the first run |
-| [Usage guide](docs/GUIDE.md) | everyday tasks, configuration, troubleshooting |
-| [AI guide](docs/AI-GUIDE.md) | install and use the crate with an AI coding assistant |
-| [Roadmap](docs/ROADMAP.md) | what is done, what is in progress, what is planned |
-| [Contributing](CONTRIBUTING.md) | how to build, test and send a change |
-| [Security](SECURITY.md) | how to report a vulnerability |
-| [Changelog](CHANGELOG.md) | what changed in each version |
-| [Architecture](docs/ARCHITECTURE.md) · [Logic](docs/LOGIC.md) · [Structure](docs/STRUCTURE.md) | how it is built |
-| [Tenant isolation](docs/ISOLATION.md) | what is isolated per tenant, and the rules for tenant code |
-| [Decisions](docs/DECISIONS/README.md) | architecture decision records |
-| [Feature parity](docs/FEATURE_PARITY.md) · [Command parity](docs/COMMANDS_PARITY.md) | what the PHP package does and what has a Rust counterpart |
-| [PHP analysis](docs/PHP_ANALYSIS.md) | the PHP package this crate ports, and its weak points |
+| [Installation](docs/INSTALLATION.md) | Adding the crate, the environment file, the first run |
+| [Usage guide](docs/GUIDE.md) | Everyday tasks, configuration, troubleshooting |
+| [AI agent runbook](docs/AGENT-SETUP.md) | Step-by-step setup for an agent or a person |
+| [Existing app migration](docs/MIGRATE-EXISTING-APP.md) | Turning a single-database app into a multi-tenant one |
+| [AI guide](docs/AI-GUIDE.md) | Rules and API names for AI coding assistants |
+| [Tenant isolation](docs/ISOLATION.md) | What is isolated per tenant, and the rules for tenant code |
+| [Changelog](CHANGELOG.md) | What changed in each version |
+| [Roadmap](docs/ROADMAP.md) | What is done, in progress and planned |
+| [llms.txt](llms.txt) | An index of every doc, for LLM agents |
+| [Decisions](docs/DECISIONS/README.md) | Architecture decision records |
+| [Security](SECURITY.md) | How to report a vulnerability |
+| [Contributing](CONTRIBUTING.md) | How to build, test and send a change |
 
 ## Development
 
-Verification commands, run from the crate root:
+Run these from the crate root:
 
 ```
 cargo fmt --all -- --check
@@ -120,11 +194,11 @@ cargo test --features mysql
 cargo test
 ```
 
-The MySQL integration tests are `#[ignore]`d and need a running server. Start Docker Desktop, then run `cargo test --features mysql -- --ignored`.
+Most MySQL integration tests need a running server. They are marked `#[ignore]`. Start a server, then run `cargo test --features mysql -- --ignored`.
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a change. Tenant isolation is the non-negotiable rule: a change that can route tenant data to the wrong database will not be merged.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Tenant isolation is the rule that matters most: a change that can route tenant data to the wrong database will not be merged.
 
 ## License
 

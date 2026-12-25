@@ -4,7 +4,7 @@
 #   0  pinned version is the latest stable (or newer than it)
 #   1  a newer stable release exists: read its changelog before bumping the pin
 #   2  the pin could not be read from the manifest
-#   3  crates.io could not be queried or returned no version
+#   3  crates.io could not be queried, or returned no plain x.y.z max_stable_version (fails closed)
 #   4  the pinned version is not a plain x.y.z version
 set -uo pipefail
 
@@ -30,11 +30,11 @@ json=$(curl -fsSL --max-time 30 --retry 2 -A "laravel-rust-tenancy-pro-compat-ch
 latest=$(printf '%s' "$json" | grep -oE '"max_stable_version" *: *"[^"]*"' | head -1 \
   | sed -E 's/.*: *"([^"]*)"/\1/' || true)
 if [ -z "$latest" ]; then
-  latest=$(printf '%s' "$json" | grep -oE '"max_version" *: *"[^"]*"' | head -1 \
-    | sed -E 's/.*: *"([^"]*)"/\1/' || true)
+  echo "check-framework-version: crates.io returned no max_stable_version" >&2
+  exit 3
 fi
-if [ -z "$latest" ]; then
-  echo "check-framework-version: crates.io returned no version" >&2
+if ! printf '%s' "$latest" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+  echo "check-framework-version: crates.io version '$latest' is not plain x.y.z" >&2
   exit 3
 fi
 

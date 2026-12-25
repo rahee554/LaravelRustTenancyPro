@@ -26,6 +26,7 @@ const MAX_CONNECTION_NAME: usize = 64;
 
 /// Why a placement or a connection target was refused. `Display` never repeats stored values; `UnknownMode` keeps a short, escaped copy of the stored mode for `Debug` only.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DatabaseModeError {
     /// The tenant record carries no mode. A mode is never guessed from the other columns.
     MissingMode,
@@ -144,6 +145,25 @@ impl DatabaseModePolicy {
             default_connection: Some(connection),
         }
     }
+
+    /// Whether the operator enabled default mode (R5).
+    pub fn default_enabled(&self) -> bool {
+        self.default_connection.is_some()
+    }
+
+    /// Checks that a tenant may be created or served in `mode` under this policy. `Dedicated` is
+    /// always allowed; `Default` only when the operator enabled it.
+    ///
+    /// # Errors
+    ///
+    /// [`DatabaseModeError::DefaultModeRefused`] for `Default` while default mode is off.
+    pub fn allows(&self, mode: DatabaseMode) -> Result<(), DatabaseModeError> {
+        match mode {
+            DatabaseMode::Dedicated => Ok(()),
+            DatabaseMode::Default if self.default_enabled() => Ok(()),
+            DatabaseMode::Default => Err(DatabaseModeError::DefaultModeRefused),
+        }
+    }
 }
 
 /// A tenant's stored placement: the mode and, for dedicated, the database settings.
@@ -183,9 +203,13 @@ impl DatabasePlacement {
 }
 
 impl From<&Tenant> for DatabasePlacement {
-    /// A [`Tenant`] always carries database settings, so it is dedicated.
+    /// Dedicated, unless the tenant was made with [`Tenant::shared`].
     fn from(tenant: &Tenant) -> Self {
-        Self::Dedicated(tenant.database.clone())
+        if tenant.is_shared() {
+            Self::Default
+        } else {
+            Self::Dedicated(tenant.database.clone())
+        }
     }
 }
 

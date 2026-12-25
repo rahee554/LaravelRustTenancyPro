@@ -59,8 +59,10 @@ fn create_dispatching() -> Application {
         .map(|id| (id.to_owned(), tenant(id)))
         .into_iter()
         .collect();
-    let runtime = TenantJobRuntime::new(Arc::new(Loader(tenants)), JOB_POOLS.clone(), settings());
     let middleware = TenantConnection::new(JOB_POOLS.clone(), settings());
+    // The documented wiring: the worker opens the HTTP layer's engine.
+    let runtime = TenantJobRuntime::new(Arc::new(Loader(tenants)), JOB_POOLS.clone(), settings())
+        .with_engine(middleware.engine().clone());
     Application::configure()
         .with_services(move |app| {
             app.instance(runtime);

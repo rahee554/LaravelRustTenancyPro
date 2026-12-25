@@ -1,22 +1,32 @@
 //! A byte-at-a-time SQL lexer for the restore check.
 //!
 //! It turns the dump into tokens and statement ends. It follows the `mysql` client, not the SQL
-//! standard: executable comments (`/*! ... */`, `/*M! ... */`) are code, `--` needs a following
-//! space, and `;` inside an executable comment ends the statement. State carries across read
-//! chunks, so no line length limit applies. Only the shapes `mysqldump` writes are accepted; the
-//! rest is refused with a reason:
+//! standard: executable comments (`/*! ... */`) are code, `--` needs a following space. State carries
+//! across read chunks. Only the shapes `mysqldump` writes are accepted; the rest is refused with a
+//! reason:
 //!
 //! - a backslash outside a string (`\r`, `\T`, `\P`, `\!` and every other client command);
-//! - a `/*` inside an executable comment, a NUL byte, an unterminated string or comment;
-//! - `DELIMITER` with anything but the routine delimiter `;;` to enter and `;` to leave it, or
-//!   with an argument longer than the line buffer.
+//! - a byte above 0x7F outside a string, comment or backtick name;
+//! - a `$` outside a string, comment or backtick name (a dollar-quoted string in the client);
+//! - a `/*` inside an executable comment (see also [`version`]), a NUL byte, an unterminated string or comment;
+//! - `/*M! ... */`, `/*+ ... */`, and a statement that ends inside an executable comment;
+//! - `--` followed by anything but a space, a tab or a line end;
+//! - `DELIMITER` in any form but the lines `DELIMITER ;;` and `DELIMITER ;` around a routine, and
+//!   a line whose newline the client drops (see [`line`]).
 
 use super::tok::{Event, Refuse, Tok};
+
+mod comment;
+mod line;
+mod tail;
+mod version;
 
 const WORD_CAP: usize = 256;
 const STR_CAP: usize = 256;
 const COMMENT_CAP: usize = 4096;
 const DELIM_CAP: usize = 64;
+const NON_ASCII: Refuse = "a byte above 0x7F outside a string, quoted name or comment";
+const CONTROL: Refuse = "a control byte (vertical tab, form feed, ...) outside a string or comment";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum St {
@@ -25,6 +35,7 @@ enum St {
     Slash,
     Dash,
     DashDash,
+    DashCr,
     Line,
     BlockOpen,
     BlockM,
@@ -32,6 +43,7 @@ enum St {
     BlockStar,
     ExecDigits,
     Star,
+    ExecEnd,
     Str(u8),
     StrEsc(u8),
     Back,
@@ -42,15 +54,30 @@ enum St {
 pub(super) struct Lexer {
     st: St,
     exec: bool,
+    /// How many executable comments were opened so far.
+    execs: u64,
+    /// The number of the last one, 0 without a number.
+    version: u32,
+    /// The byte before the current one.
+    last: u8,
     buf: Vec<u8>,
     long: bool,
     double: bool,
     semi: bool,
+    /// No token of the current statement was read yet.
     at_start: bool,
+    /// A comment of any kind was read since the last statement ended.
+    commented: bool,
+    /// The first bytes of the physical line, and how many bytes of it were read.
+    line: [u8; 9],
+    column: usize,
+    /// Where in the line the last `-` that may open a comment is.
+    dash: usize,
 }
 
+/// `$` is not a word byte: see the `$` arm in [`Lexer::normal`].
 fn is_word(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
+    b.is_ascii_alphanumeric() || b == b'_'
 }
 
 impl Lexer {
@@ -58,11 +85,18 @@ impl Lexer {
         Self {
             st: St::Normal,
             exec: false,
+            execs: 0,
+            version: 0,
+            last: 0,
             buf: Vec::new(),
             long: false,
             double: false,
             semi: false,
             at_start: true,
+            commented: false,
+            line: [0; 9],
+            column: 0,
+            dash: 0,
         }
     }
 
@@ -83,21 +117,13 @@ impl Lexer {
         String::from_utf8_lossy(&self.buf).into_owned()
     }
 
-    fn tok(&mut self, out: &mut Vec<Event>, tok: Tok) {
-        self.at_start = false;
-        out.push(Event::Tok(tok));
-    }
-
-    fn end(&mut self, out: &mut Vec<Event>) {
-        self.at_start = true;
-        out.push(Event::End);
-    }
-
     /// Feeds one byte; events are appended to `out`.
     pub(super) fn step(&mut self, b: u8, out: &mut Vec<Event>) -> Result<(), Refuse> {
         if b == 0 {
             return Err("a NUL byte in the dump");
         }
+        self.check_hidden_end(b)?;
+        self.check_line(b)?;
         if self.semi && !(self.st == St::Normal && b == b';') {
             self.semi = false;
             self.tok(out, Tok::Punct(b';'));
@@ -112,13 +138,16 @@ impl Lexer {
             b';' if self.double && !self.semi => self.semi = true,
             b';' => {
                 self.semi = false;
-                self.end(out);
+                self.end(out)?;
             }
             b'/' => self.st = St::Slash,
-            b'-' => self.st = St::Dash,
+            b'-' => {
+                self.dash = self.column - 1;
+                self.st = St::Dash;
+            }
             b'#' => {
-                self.begin();
-                self.st = St::Line;
+                self.outside_block()?;
+                self.line_comment()?;
             }
             b'*' if self.exec => self.st = St::Star,
             b'\'' | b'"' => {
@@ -129,55 +158,26 @@ impl Lexer {
                 self.begin();
                 self.st = St::Back;
             }
+            // A current Oracle client opens a dollar-quoted string (`$$ ... $$`, `$tag$ ... $tag$`)
+            // at a `$`, depending on the byte before it and the charset; inside it `;`, quotes and
+            // comments are text. So every `$` here is refused, also one that ends a word (`a$$`,
+            // `\xC0$$`). mysqldump quotes every name in backticks.
+            b'$' => return Err("a dollar sign outside a string or quoted name ($$ ... $$)"),
             _ if is_word(b) => {
                 self.begin();
                 self.put(b, WORD_CAP);
                 self.st = St::Word;
             }
-            _ if b.is_ascii_whitespace() => {}
+            b' ' | b'\t' | b'\n' | b'\r' => {}
+            // The client and the server disagree about vertical tab, form feed and the other
+            // control bytes, so they are never accepted between tokens.
+            _ if b.is_ascii_control() => return Err(CONTROL),
+            // Collations read an accented letter as the plain one, in a variable (`sql_modé`) or, for
+            // a MariaDB client, in `delimiter`; and some clients join it to a word before a comment.
+            _ if !b.is_ascii() => return Err(NON_ASCII),
             _ => self.tok(out, Tok::Punct(b)),
         }
         Ok(false)
-    }
-
-    fn end_word(&mut self, out: &mut Vec<Event>) -> Result<(), Refuse> {
-        let word = self.text();
-        self.st = St::Normal;
-        if self.at_start && word.eq_ignore_ascii_case("delimiter") {
-            if self.exec {
-                return Err("DELIMITER inside a comment");
-            }
-            self.begin();
-            self.st = St::DelimLine;
-            return Ok(());
-        }
-        self.tok(out, Tok::Word(word));
-        Ok(())
-    }
-
-    fn delimiter(&mut self, out: &mut Vec<Event>) -> Result<(), Refuse> {
-        if self.long {
-            return Err("DELIMITER longer than the scan buffer");
-        }
-        let arg = self.text();
-        self.at_start = true;
-        match (arg.trim(), self.double) {
-            (";;", false) => {
-                self.double = true;
-                out.push(Event::Block(true));
-            }
-            (";", true) => {
-                self.double = false;
-                out.push(Event::Block(false));
-            }
-            _ => return Err("DELIMITER other than ';;' around a routine and ';' after it"),
-        }
-        Ok(())
-    }
-
-    fn start_exec(&mut self) {
-        self.exec = true;
-        self.st = St::ExecDigits;
     }
 
     /// Handles `b` in the current state; true means `b` must be handled again in the new state.
@@ -190,7 +190,10 @@ impl Lexer {
                 return Ok(true);
             }
             St::Slash if b == b'*' && self.exec => return Err("a comment inside a comment"),
-            St::Slash if b == b'*' => self.st = St::BlockOpen,
+            St::Slash if b == b'*' => {
+                self.commented = true;
+                self.st = St::BlockOpen;
+            }
             St::Slash => {
                 self.st = St::Normal;
                 self.tok(out, Tok::Punct(b'/'));
@@ -202,46 +205,13 @@ impl Lexer {
                 self.tok(out, Tok::Punct(b'-'));
                 return Ok(true);
             }
-            St::DashDash if b.is_ascii_whitespace() => {
-                self.begin();
-                self.st = St::Line;
-                return Ok(true);
-            }
-            St::DashDash => {
-                self.st = St::Normal;
-                self.tok(out, Tok::Punct(b'-'));
-                self.tok(out, Tok::Punct(b'-'));
-                return Ok(true);
-            }
-            St::Line if b == b'\n' => {
-                self.st = St::Normal;
-                out.push(Event::Comment(self.text()));
-            }
-            St::Line => self.put(b, COMMENT_CAP),
-            St::BlockOpen if b == b'!' => self.start_exec(),
-            St::BlockOpen if b == b'M' => self.st = St::BlockM,
-            St::BlockM if b == b'!' => self.start_exec(),
-            St::BlockOpen | St::BlockM => {
-                self.st = St::Block;
-                return Ok(true);
-            }
-            St::Block => {
-                if b == b'*' {
-                    self.st = St::BlockStar;
-                }
-            }
-            St::BlockStar => match b {
-                b'/' => self.st = St::Normal,
-                b'*' => {}
-                _ => self.st = St::Block,
-            },
-            St::ExecDigits if b.is_ascii_digit() => {}
+            St::ExecDigits if b.is_ascii_digit() => self.put(b, DELIM_CAP),
             St::ExecDigits => {
-                self.st = St::Normal;
+                self.end_digits(b)?;
                 return Ok(true);
             }
             St::Star if b == b'/' => {
-                self.st = St::Normal;
+                self.st = St::ExecEnd;
                 self.exec = false;
             }
             St::Star => {
@@ -280,36 +250,8 @@ impl Lexer {
                 self.delimiter(out)?;
             }
             St::DelimLine => self.put(b, DELIM_CAP),
+            _ => return self.in_comment(b, out),
         }
         Ok(false)
-    }
-
-    /// Ends the input; refuses an unterminated string, comment or routine block.
-    pub(super) fn finish(&mut self, out: &mut Vec<Event>) -> Result<(), Refuse> {
-        match self.st {
-            St::Normal => {}
-            St::Word => self.end_word(out)?,
-            St::Slash => self.tok(out, Tok::Punct(b'/')),
-            St::Dash => self.tok(out, Tok::Punct(b'-')),
-            St::DashDash => {
-                self.tok(out, Tok::Punct(b'-'));
-                self.tok(out, Tok::Punct(b'-'));
-            }
-            St::Line => out.push(Event::Comment(self.text())),
-            St::BackQ => {
-                let name = self.text();
-                self.tok(out, Tok::Quoted(name));
-            }
-            St::DelimLine => self.delimiter(out)?,
-            _ => return Err("an unterminated string or comment"),
-        }
-        if self.exec {
-            return Err("an unterminated executable comment");
-        }
-        if self.semi {
-            self.semi = false;
-            self.tok(out, Tok::Punct(b';'));
-        }
-        Ok(())
     }
 }

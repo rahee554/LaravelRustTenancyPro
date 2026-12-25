@@ -8,7 +8,7 @@ use laravel::time::ExactDuration;
 
 use super::*;
 use crate::backend::{BackendError, BoxFuture};
-use crate::middleware::{ConnectionSettings, TenantContext, test_support::serial};
+use crate::middleware::{ConnectionSettings, TenantContext, TenantEngine, test_support::serial};
 use crate::pool::tests::{RecordingSink, tenant};
 use crate::pool::{PoolBudget, PoolLimits};
 use crate::queue::JobPolicy;
@@ -86,7 +86,9 @@ fn runtime(pools: PoolBudget, policy: JobPolicy) -> TenantJobRuntime {
         acquire_timeout: ExactDuration::default(),
         idle_timeout: ExactDuration::default(),
     };
-    TenantJobRuntime::new(Arc::new(Fixture(tenants)), pools, settings).with_policy(policy)
+    TenantJobRuntime::new(Arc::new(Fixture(tenants)), pools, settings)
+        .with_policy(policy)
+        .with_engine(TenantEngine::MySql)
 }
 
 fn app_with(runtime: Option<TenantJobRuntime>) -> Application {

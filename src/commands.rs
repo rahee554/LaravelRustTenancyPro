@@ -1,4 +1,6 @@
-//! Console commands `tenant:migrate` and `tenancy:check` (D-007).
+//! Console commands `tenant:migrate` and `tenancy:check` (D-007); `tenant:seed` is in
+//! `src/commands/tenant_seed.rs`, and the `tenancy:server-*` commands over the
+//! [`ServerDirectory`] port in `src/commands/server_admin.rs`.
 //!
 //! Both are thin: they parse arguments, call [`crate::ops`] and print. The database access comes
 //! from a [`TenancyBackend`] that the application registers with
@@ -9,12 +11,29 @@ use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
 
 use crate::backend::TenancyBackend;
-use crate::domain::Domain;
 use crate::ops;
-use crate::seeding::{ModuleSeeders, SeedLedger, seed_modules};
 
 mod backup;
+mod server_admin;
+mod tenancy_install;
 mod tenant_admin;
+mod tenant_db_users;
+mod tenant_delete;
+mod tenant_doctor;
+pub(crate) mod tenant_domain;
+mod tenant_maintenance;
+mod tenant_migrate_fresh;
+mod tenant_module;
+mod tenant_pending;
+mod tenant_rollout;
+pub(crate) mod tenant_run;
+pub(crate) mod tenant_seed;
+mod tenant_status;
+pub(crate) mod tenant_sync;
+mod tenant_usage;
+
+pub use server_admin::{RegisteredServer, ServerDirectory, TenantPlacement};
+pub use tenant_module::TenantModuleStore;
 
 fn failure(err: ops::OpsError) -> laravel::Error {
     laravel::Error::msg(err.to_string())
@@ -78,57 +97,27 @@ impl TenancyCheck {
     }
 }
 
-/// Run the seeders of one module for one tenant, only if the seed ledger does not list it (D-006).
-#[derive(clap::Parser)]
-#[command(name = "tenant:seed")]
-struct TenantSeed {
-    /// The host of the tenant to seed. Normalized as in request handling.
-    #[arg(long)]
-    domain: String,
-    /// The module whose seeders to run. Seeds once per tenant; enablement is not checked yet.
-    #[arg(long)]
-    module: String,
-}
-
-#[laravel::console::command]
-impl TenantSeed {
-    async fn handle(
-        self,
-        backend: Inject<dyn TenancyBackend>,
-        ledger: Inject<dyn SeedLedger>,
-        seeders: Inject<ModuleSeeders>,
-        console: &mut Console,
-    ) -> laravel::Result<()> {
-        let domain = Domain::parse(&self.domain)
-            .map_err(|err| laravel::Error::msg(format!("invalid domain: {err}")))?;
-        let tenant = backend
-            .tenant_for_domain(&domain)
-            .await
-            .map_err(|err| laravel::Error::msg(err.to_string()))?
-            .ok_or_else(|| {
-                laravel::Error::msg(format!("no tenant owns the domain `{}`", domain.as_str()))
-            })?;
-        let report = seed_modules(&*ledger, &seeders, &tenant, &[self.module])
-            .await
-            .map_err(|err| laravel::Error::msg(err.to_string()))?;
-        for module in &report.seeded {
-            console.line(format!("Seeded: {module}"));
-        }
-        for module in &report.skipped {
-            console.line(format!("Already seeded: {module}"));
-        }
-        Ok(())
-    }
-}
-
 /// Registers `tenant:migrate`, `tenancy:check` and `tenant:seed` with the framework's command list.
 pub fn register(app: &mut Registrar) {
-    app.commands()
-        .add::<TenantMigrate>()
-        .add::<TenancyCheck>()
-        .add::<TenantSeed>();
+    app.commands().add::<TenantMigrate>().add::<TenancyCheck>();
+    tenant_seed::register_command(app);
     backup::register(app);
     tenant_admin::register(app);
+    tenant_db_users::register(app);
+    tenant_delete::register(app);
+    tenant_domain::register(app);
+    tenant_status::register(app);
+    tenant_maintenance::register(app);
+    tenant_migrate_fresh::register(app);
+    tenant_module::register(app);
+    tenant_pending::register(app);
+    tenant_rollout::register(app);
+    tenant_run::register(app);
+    tenant_sync::register(app);
+    tenant_usage::register(app);
+    server_admin::register(app);
+    tenancy_install::register(app);
+    tenant_doctor::register(app);
 }
 
 #[cfg(test)]
@@ -168,69 +157,6 @@ mod tests {
         assert!(definition.find_subcommand("tenant:seed").is_some());
     }
 
-    #[derive(Default)]
-    struct Ledger(std::sync::Mutex<std::collections::BTreeSet<String>>);
-
-    impl SeedLedger for Ledger {
-        fn seeded<'a>(
-            &'a self,
-            _tenant: &'a str,
-        ) -> crate::backend::BoxFuture<
-            'a,
-            crate::backend::BackendResult<std::collections::BTreeSet<String>>,
-        > {
-            Box::pin(async move { Ok(self.0.lock().unwrap().clone()) })
-        }
-
-        fn record<'a>(
-            &'a self,
-            _tenant: &'a str,
-            module: &'a str,
-        ) -> crate::backend::BoxFuture<'a, crate::backend::BackendResult<()>> {
-            Box::pin(async move {
-                self.0.lock().unwrap().insert(module.to_owned());
-                Ok(())
-            })
-        }
-    }
-
-    #[laravel::test]
-    async fn seed_command_seeds_once_then_reports_already_seeded() {
-        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counter = runs.clone();
-        let seeders = ModuleSeeders::new().register(
-            "inventory",
-            Arc::new(move |_| {
-                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                Box::pin(async { Ok(()) })
-            }),
-        );
-        let backend = store();
-        let ledger: Arc<dyn SeedLedger> = Arc::new(Ledger::default());
-        let app = laravel::Application::configure()
-            .replace_env(laravel::config::Env::default())
-            .with_services(move |app: &mut Registrar| {
-                register(app);
-                app.instance_as::<dyn TenancyBackend>(backend.clone());
-                app.instance_as::<dyn SeedLedger>(ledger.clone());
-                app.instance(seeders.clone());
-            })
-            .create();
-        let line = "tenant:seed --domain=a.example.com --module=inventory";
-        app.command(line)
-            .await
-            .assert_successful()
-            .assert_output_contains("Seeded: inventory");
-        app.command(line)
-            .await
-            .assert_successful()
-            .assert_output_contains("Already seeded: inventory");
-        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
-        app.command("tenant:seed --domain=nobody.example.com --module=inventory")
-            .await
-            .assert_failed();
-    }
-
     #[laravel::test]
     async fn dry_run_through_the_console_leaves_the_row_count_unchanged() {
         let store = store();
@@ -264,16 +190,6 @@ mod tests {
             .await
             .assert_failed();
         assert_eq!(store.writes(), 0);
-    }
-
-    /// Stub for the live-database checks. It fails loudly until FEAT-004-F3 provides MySQL.
-    #[test]
-    #[ignore = "needs live MySQL: FEAT-004-F3 blocked"]
-    fn live_mysql_tenant_migrate_and_dry_run_row_counts() {
-        panic!(
-            "not implemented: needs a live MySQL database (FEAT-004-F3 is blocked); it must run \
-             tenant:migrate and check that a dry run leaves the migrations row count unchanged"
-        );
     }
 
     #[laravel::test]
