@@ -12,6 +12,7 @@ mod maintenance;
 mod measure;
 mod modules;
 mod new_tenant;
+mod root_login;
 mod status;
 mod tenant_details;
 
@@ -27,6 +28,7 @@ use super::respond;
 use super::role::AdminRole;
 use super::routes::{Handler, PREFIX};
 use super::store::sessions::Session;
+pub(crate) use root_login::tenants_server;
 use tenant_details::Change;
 
 /// What an action is given.
@@ -131,6 +133,9 @@ pub(crate) async fn submit(
         Handler::CancelDeletion => danger::cancel(&post).await?,
         Handler::Purge => danger::purge(&post, request).await?,
         Handler::MigrateCentral => danger::migrate_central(&post, request).await?,
+        Handler::SaveRootLogin(family) => root_login::save(&post, request, family).await?,
+        Handler::TestRootLogin(family) => root_login::test(&post, family).await?,
+        Handler::RemoveRootLogin(family) => root_login::remove(&post, request, family).await?,
         _ => return Ok(None),
     };
     Ok(Some(response))

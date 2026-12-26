@@ -34,6 +34,8 @@ mod new_tenant_type;
 pub(crate) mod parts;
 mod purge;
 mod restore;
+pub(crate) mod root_login;
+mod root_login_form;
 mod sessions;
 pub(crate) mod sign_in;
 mod site_link;
@@ -98,6 +100,9 @@ pub(crate) async fn show(
         Handler::Deletions => deletions::page(&frame, conn).await?,
         Handler::PurgePage => purge::page(&frame, conn).await?,
         Handler::CentralPage => central_migrations::page(&frame).await?,
+        Handler::RootLogins => root_login::index(&frame, conn).await?,
+        Handler::RootLoginPage(family) => root_login::page(&frame, conn, family).await?,
+        Handler::RemoveRootLoginPage(family) => root_login::remove(&frame, conn, family).await?,
         Handler::JobState => job::state(&frame, conn).await?,
         _ => return Ok(None),
     };

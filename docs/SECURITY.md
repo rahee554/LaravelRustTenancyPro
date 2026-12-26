@@ -236,6 +236,20 @@ Regression tests:
 - `header_resolver_reads_a_valid_id_and_refuses_an_invalid_one`
 - `path_resolver_refuses_empty_or_invalid_segments`
 
+### F-10 (Info): database root logins stored by the Admin Console
+
+An owner can store the login that creates and drops tenant databases (`src/root_login/`). The whole login, with host and user, is one encrypted value, protected against changes, in `tenancy_root_logins`, bound to its purpose and kind of server. The key is `TENANCY_PRO_ROOT_KEY` (AES-256-GCM), or `APP_KEY` with the application's cipher; without a strong key nothing is stored.
+
+| Threat | Result |
+|---|---|
+| A copy of the central database, without the key | The login cannot be read. |
+| A changed value, or one moved from the other kind of server | Refused. The work stops; it never falls back to the configured connection. |
+| An owner's session, or a read of any page, audit row or error text | The password is not there. |
+| The database together with the key, or control of the running application | **Not protected.** The login can be decrypted. |
+| Somebody who can write to the central database puts an older stored value back | **Not detected.** An old login is used until it is replaced. |
+
+Other limits: the password stays in the memory of the process (F-06), and the connection of a replaced login stays registered until a restart. After a login was exposed, change its password on the database server.
+
 ## Decisions to record
 
 The coordinator still needs to record these through `axonloop.py`. The implementing agent did not

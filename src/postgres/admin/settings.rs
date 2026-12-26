@@ -1,10 +1,13 @@
 //! What the PostgreSQL admin needs to know. It holds no credential: the administrator's login is
-//! in the framework connection the application configures from its environment.
+//! in the framework connection the application configures from its environment, or stored encrypted
+//! by the Admin Console (`src/root_login.rs`).
 
 use std::num::NonZeroU32;
 
+use crate::backend::BackendResult;
 use crate::domain::CentralDomains;
 use crate::postgres::{PgRoleSettings, PostgresConnectionSettings};
+use crate::root_login::{self, Family};
 
 /// Settings of [`PostgresTenantAdmin`](super::PostgresTenantAdmin).
 #[derive(Debug, Clone)]
@@ -39,6 +42,18 @@ impl PostgresAdminSettings {
             roles: PgRoleSettings::default(),
             central_domains: CentralDomains::default(),
         }
+    }
+
+    /// These settings for privileged work now: with the admin login that is stored in the Admin
+    /// Console in place of `admin_connection`, or unchanged when none is stored. A stored login
+    /// that cannot be used is an error (`src/root_login.rs`).
+    pub(super) async fn with_stored_login(&self) -> BackendResult<Self> {
+        let (central, configured) = (&self.central_connection, &self.admin_connection);
+        let admin = root_login::admin_connection(Family::Postgres, central, configured).await?;
+        Ok(Self {
+            admin_connection: admin,
+            ..self.clone()
+        })
     }
 
     /// Another prefix every tenant database must start with.

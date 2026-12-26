@@ -26,6 +26,12 @@ pub(crate) struct NewDatabase {
 
 /// One server (or directory) that holds tenant databases.
 pub(crate) trait MoveServer: Send + Sync {
+    /// This server with the admin login that is stored in the Admin Console now, for one move.
+    /// `None`: it has no admin login.
+    fn current(&self) -> BoxFuture<'_, BackendResult<Option<Arc<dyn MoveServer>>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The engine it runs.
     fn engine(&self) -> BackendResult<ConnectionEngine>;
 
@@ -103,11 +109,15 @@ impl Places {
             .await
             .map_err(|e| MoveError::refused(e.to_string()))?
             .ok_or_else(|| MoveError::refused("no tenant database engine is registered"))?;
-        #[allow(unused_mut)] // SQLite adds one.
         let mut servers = optional::<MoveServers>()
             .await
             .map_err(|e| unavailable("the registered database servers", &e))?
             .map_or_else(Vec::new, |found| found.servers.clone());
+        for server in &mut servers {
+            if let Some(now) = server.current().await? {
+                *server = now;
+            }
+        }
         #[cfg(feature = "sqlite")]
         if let Some(TenantEngine::Sqlite(directory)) = engines.get(ConnectionEngine::Sqlite) {
             servers.push(Arc::new(crate::sqlite::SqliteMoveServer::new(

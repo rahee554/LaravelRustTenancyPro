@@ -166,6 +166,9 @@ pub(crate) fn back(pattern: &str, param: Option<&str>) -> String {
         None if matches!(pattern, "/deletions/purge" | "/migrations/central") => {
             format!("{PREFIX}{pattern}")
         }
+        None if pattern.starts_with("/databases/logins") => {
+            format!("{PREFIX}/databases/logins")
+        }
         Some(id) if pattern.starts_with("/tenants/{id}") => {
             format!("{PREFIX}/tenants/{}", params::encode(id))
         }

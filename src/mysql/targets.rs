@@ -17,6 +17,7 @@ use super::backend::MysqlBackend;
 use super::central::{connection, fail, fetch_row};
 use super::engine::ensure_mysql;
 use super::servers::verify_tenant;
+use super::settings::with_stored_login;
 
 pub(super) use crate::module_backend::names;
 
@@ -106,17 +107,20 @@ impl MysqlBackend {
         let driver = match engine {
             Some(ConnectionEngine::MariaDb) => Driver::MariaDb,
             Some(_) => Driver::MySql,
-            None => self.tenant_driver(&connection(&self.settings.central_connection)?),
+            None => {
+                let settings = with_stored_login(&self.settings).await?;
+                let central = connection(&settings.central_connection)?;
+                tenant_driver(&central, &settings.admin_connection)
+            }
         };
         Ok(with_sql_of(driver, config))
     }
+}
 
-    /// Which SQL a tenant whose row names no engine needs. It lives on the admin connection's
-    /// server, so its driver decides; the central one's when this process has no admin connection.
-    fn tenant_driver(&self, central: &Connection) -> Driver {
-        connection(&self.settings.admin_connection)
-            .map_or_else(|_| central.driver(), |admin| admin.driver())
-    }
+/// Which SQL a tenant whose row names no engine needs. It lives on the server of the admin
+/// connection `admin`, so its driver decides; the central one's when this process has none.
+fn tenant_driver(central: &Connection, admin: &str) -> Driver {
+    connection(admin).map_or_else(|_| central.driver(), |admin| admin.driver())
 }
 
 /// `config` with the SQL of `driver`: MariaDB's differs from MySQL's in places.

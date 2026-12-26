@@ -125,6 +125,13 @@ impl PostgresMoveServer {
 }
 
 impl MoveServer for PostgresMoveServer {
+    fn current(&self) -> BoxFuture<'_, BackendResult<Option<Arc<dyn MoveServer>>>> {
+        Box::pin(async move {
+            let settings = Arc::new(self.settings.with_stored_login().await?);
+            Ok(Some(Arc::new(Self { settings }) as Arc<dyn MoveServer>))
+        })
+    }
+
     fn engine(&self) -> BackendResult<ConnectionEngine> {
         Ok(ConnectionEngine::Postgres)
     }

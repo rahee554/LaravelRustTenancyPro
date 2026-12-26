@@ -132,7 +132,8 @@ It needs `TenancyAdminProvider`, and these settings:
 | `TENANCY_PRO_ADMIN=true` | Turns the console on. Off by default. |
 | `TENANCY_PRO_ADMIN_HOST` | The central domain it answers on. |
 | `TENANCY_PRO_ADMIN_TOKEN` | A secret of 64 hex digits. Make one with `tenancy:admin-token`. |
-| `TENANCY_PRO_ADMIN_DANGEROUS=true` | Turns on restore, deletion and central migrations in the console. Off by default. |
+| `TENANCY_PRO_ADMIN_DANGEROUS=true` | Turns on restore, deletion, central migrations and stored database root logins in the console. Off by default. |
+| `TENANCY_PRO_ROOT_KEY` | Optional. `base64:` and 32 random bytes, a key that encrypts a stored database root login. Without it `APP_KEY` does. |
 | `TENANCY_PRO_ADMIN_ALLOW_IPS` | Allowed client addresses. Empty means loopback only. Required outside `APP_ENV` `local` or `testing`. |
 
 Roles: a viewer reads, an operator changes tenants (maintenance, suspend, backup, migrate), and an owner also creates and renames tenants, manages domains, and sees the audit log and sessions. The test page needs an owner. The other settings are in [docs/GUIDE.md](docs/GUIDE.md).

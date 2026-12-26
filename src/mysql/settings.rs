@@ -1,9 +1,13 @@
 //! Configuration of the MySQL backend.
 
+use std::sync::Arc;
+
+use crate::backend::BackendResult;
 use crate::database::endpoint::split_endpoint;
 use crate::database_mode::{DatabaseMode, DatabaseModePolicy};
 use crate::domain::CentralDomains;
 use crate::middleware::ConnectionSettings;
+use crate::root_login::{self, Family};
 use crate::secret::Secret;
 
 use super::account::DbHost;
@@ -40,7 +44,8 @@ pub struct MysqlSettings {
     /// Name of the central database. A tenant database must never equal it.
     pub central_database: String,
     /// Connection used for `CREATE DATABASE`, `CREATE USER` and `GRANT`. It needs those
-    /// privileges. Defaults to the central connection.
+    /// privileges. Defaults to the central connection. A login stored in the Admin Console
+    /// (Databases, Root logins) is used in its place.
     pub admin_connection: String,
     /// Server defaults for tenants without their own host, user or password.
     pub server: ServerDefaults,
@@ -123,6 +128,24 @@ impl MysqlSettings {
         self.tenant_max_connections = max.max(1);
         self
     }
+}
+
+/// `settings` for privileged work now: with the admin login that is stored in the Admin Console in
+/// place of `admin_connection`, or unchanged when none is stored. A stored login that cannot be
+/// used is an error (`src/root_login.rs`).
+pub(super) async fn with_stored_login(
+    settings: &Arc<MysqlSettings>,
+) -> BackendResult<Arc<MysqlSettings>> {
+    let configured = &settings.admin_connection;
+    let name =
+        root_login::admin_connection(Family::MySql, &settings.central_connection, configured)
+            .await?;
+    if name == *configured {
+        return Ok(settings.clone());
+    }
+    let mut own = MysqlSettings::clone(settings);
+    own.admin_connection = name;
+    Ok(Arc::new(own))
 }
 
 /// Why settings were refused.

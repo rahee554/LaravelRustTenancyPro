@@ -69,6 +69,10 @@ pub mod rolling;
 pub mod run_each;
 #[cfg(feature = "laravel")]
 pub mod servers;
+// Written by the Admin Console, read by whatever makes and drops tenant databases.
+#[cfg(any(feature = "mysql", feature = "postgres", feature = "admin-console"))]
+#[cfg_attr(not(feature = "admin-console"), allow(dead_code))]
+mod root_login;
 #[cfg(feature = "postgres")]
 pub mod shared_database;
 #[cfg(feature = "sqlite")]

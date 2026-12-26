@@ -31,7 +31,7 @@ struct DangerForm {
 
 /// The state is not the one that was confirmed: nothing is done, and the page shows the new one.
 /// A redirect, because a fresh code has changed the session's CSRF token.
-async fn changed(post: &Post<'_>, page: &str) -> laravel::Result<Response> {
+pub(super) async fn changed(post: &Post<'_>, page: &str) -> laravel::Result<Response> {
     let (actor, pattern) = (&post.session.operator, post.arrival.route.pattern);
     audit_log::request(
         post.conn,

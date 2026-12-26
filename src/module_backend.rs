@@ -21,7 +21,7 @@ use std::sync::Arc;
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Connection, Migrations};
 
-use crate::backend::{BackendError, BackendResult, TenancyBackend};
+use crate::backend::{BackendError, BackendResult, BoxFuture, TenancyBackend};
 use crate::commands::TenantModuleStore;
 use crate::config::TenancyConfig;
 use crate::identity::admission;
@@ -53,7 +53,7 @@ pub(crate) use sets::differ;
 /// How the migrations of an engine log in, when it is not the way requests do.
 pub(crate) trait AdminLogin: Send + Sync {
     /// The administrator's connection to the database of `tenant`.
-    fn login(&self, tenant: &Tenant) -> BackendResult<ConnectionConfig>;
+    fn login<'a>(&'a self, tenant: &'a Tenant) -> BoxFuture<'a, BackendResult<ConnectionConfig>>;
 }
 
 /// The package's backend for PostgreSQL and SQLite tenants. Build it with
@@ -195,7 +195,8 @@ impl ModuleBackend {
                 .postgres
                 .as_ref()
                 .ok_or_else(|| refused("no PostgreSQL administrator is configured"))?
-                .login(&tenant)?;
+                .login(&tenant)
+                .await?;
             return Ok((tenant, Some(login)));
         }
         let engines = registered_engines()

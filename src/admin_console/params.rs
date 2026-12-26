@@ -25,7 +25,8 @@ pub(crate) fn page(query: &str) -> u64 {
         .unwrap_or(1)
 }
 
-fn decode(value: &str) -> String {
+/// `value` with `+` and `%XX` decoded. Text that is not UTF-8 is replaced.
+pub(crate) fn decode(value: &str) -> String {
     let mut bytes = value.bytes();
     let mut out = Vec::with_capacity(value.len());
     while let Some(byte) = bytes.next() {

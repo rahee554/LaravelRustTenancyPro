@@ -5,6 +5,7 @@ use laravel::db::Connection;
 use laravel::http::{Response, StatusCode};
 
 use super::actions::{Look, form, hidden};
+use super::confirm;
 use super::databases_order::{Sort, Totals, order, totals};
 use super::parts::{self, Frame};
 use super::size_words;
@@ -49,6 +50,9 @@ pub(crate) async fn page(frame: &Frame<'_>, conn: &Connection) -> laravel::Resul
         content = content.part(parts::paragraph("No tenants yet."));
     } else {
         content = content.part(list(&tenants, sort, frame));
+    }
+    if frame.role >= AdminRole::Owner {
+        content = content.part(confirm::link("/databases/logins", "Root logins"));
     }
     Ok(frame.answer(StatusCode::OK, "databases", "Databases", content))
 }

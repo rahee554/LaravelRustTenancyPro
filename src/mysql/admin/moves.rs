@@ -16,7 +16,7 @@ use crate::moves::server::{MoveServer, NewDatabase};
 use crate::mysql::account::tenant_user_name;
 use crate::mysql::central::{connection, fail};
 use crate::mysql::row::TenantRow;
-use crate::mysql::settings::MysqlSettings;
+use crate::mysql::settings::{MysqlSettings, with_stored_login};
 use crate::mysql::sql;
 use crate::mysql::user::{AccountAdmin as _, create_limited_user, refuse_mariadb};
 use crate::pool::ConnectionEngine;
@@ -84,6 +84,15 @@ async fn exists(admin: &Connection, name: &DatabaseName) -> BackendResult<bool> 
 }
 
 impl MoveServer for MysqlMoveServer {
+    fn current(&self) -> BoxFuture<'_, BackendResult<Option<Arc<dyn MoveServer>>>> {
+        Box::pin(async move {
+            let settings = with_stored_login(&self.settings).await?;
+            Ok(Some(
+                Arc::new(Self::new(settings, self.default)) as Arc<dyn MoveServer>
+            ))
+        })
+    }
+
     fn engine(&self) -> BackendResult<ConnectionEngine> {
         match connection(&self.settings.admin_connection)?.driver() {
             Driver::MariaDb => Ok(ConnectionEngine::MariaDb),

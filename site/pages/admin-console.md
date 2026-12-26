@@ -32,7 +32,7 @@ Four things, with the settings below. With the console on and a setting wrong, t
 | `TENANCY_PRO_ADMIN_SIZE_KEEP_DAYS` | `90` | Days of database-size history kept per tenant |
 | `TENANCY_PRO_ADMIN_SIZE_WARN_MB` | `0` | Marks a tenant bigger than this many MB. `0` turns the mark off; nothing is blocked |
 
-`TENANCY_PRO_ADMIN_DANGEROUS` (default `false`) turns on the owner's restore, deletion, purge and central migration pages. Until it is `true` those pages refuse. `TENANCY_PRO_ADMIN_ROWS` (default `false`) is a second switch for the row view; the page that uses it is not covered here.
+`TENANCY_PRO_ADMIN_DANGEROUS` (default `false`) turns on the owner's restore, deletion, purge, central migration and root login pages. Until it is `true` those pages refuse. `TENANCY_PRO_ADMIN_ROWS` (default `false`) is a second switch for the row view; the page that uses it is not covered here.
 
 :::note
 Behind a reverse proxy, the console trusts the proxy only when it is listed both in `TENANCY_PRO_ADMIN_PROXIES` and in your application's trusted proxies. Without HTTPS from that proxy, sign-in is refused.
@@ -161,6 +161,17 @@ Owners see these pages only when `TENANCY_PRO_ADMIN_DANGEROUS=true`. Each one sh
 
 The same actions exist on the command line: `tenant:restore`, `tenant:schedule-drop` and `tenant:purge-due`.
 
+## Database root logins {#root-logins}
+An owner can store the login of the database administrator that creates and drops tenant databases: **Databases**, then **Root logins** (`/databases/logins`). There is one for MySQL or MariaDB and one for PostgreSQL. It needs `TENANCY_PRO_ADMIN_DANGEROUS=true` and the central migrations.
+
+- The login is tested first. One that cannot connect is not stored. The test also says whether the account may create databases and users.
+- Server, user and password are stored encrypted, with `TENANCY_PRO_ROOT_KEY` (`base64:` and 32 random bytes) or else with `APP_KEY`. The password is never shown again, and the audit log never has it.
+- While a login is stored, only that one is used. If it cannot be decrypted or the server refuses it, creating and dropping tenants stops with a message. Remove it to use the configured connection again.
+
+:::note
+The encryption protects a copy of the database. Whoever has both the database and the key can decrypt the login, so keep the key out of the database's backups.
+:::
+
 ## Tests page for owners {#tests}
 Owners see the test page at `/tenancy-pro/tests`. It is for checking the console and your tenants from the browser; viewers and operators do not see it. Its screenshot follows later.
 
@@ -174,6 +185,7 @@ The console works with tenants on MySQL and MariaDB, SQLite and PostgreSQL. A Po
 | New tenant | owner | `/tenancy-pro/tenants/new` |
 | Modules | viewer (rules: owner) | `/tenancy-pro/modules` |
 | Migrations, Backups, Databases, Errors | viewer | `/tenancy-pro/migrations`, `/backups`, `/databases`, `/errors` |
+| Root logins | owner | `/tenancy-pro/databases/logins` |
 | Jobs | viewer (cancel: operator) | `/tenancy-pro/jobs` |
 | Audit, Sessions, Tests | owner | `/tenancy-pro/audit`, `/sessions`, `/tests` |
 

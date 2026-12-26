@@ -127,7 +127,7 @@ The default reads `tenancy_admin_operators`. Each row there is sealed: a keyed h
 | Read | session and role | every page |
 | Change | `Origin` and CSRF token | back up, migrate one tenant, check, cancel a job, maintenance on and off, suspend, activate, sign out; for owners: rename a tenant, add a domain or make it primary, remove a domain (the last one also needs the tenant id typed), create a tenant (also needs a code of the last 5 minutes), give up a tenant whose creation never finished (also needs the tenant id typed and a code of the last 5 minutes) |
 | Confirm | the target typed exactly (tenant id, `all` or `central`), compared on the server | migrate all tenants, cancel a deletion |
-| Danger | a code entered within the last 5 minutes, and `TENANCY_PRO_ADMIN_DANGEROUS=true` | restore, schedule deletion, purge, central migrations, convert, copy, end another operator's sessions |
+| Danger | a code entered within the last 5 minutes, and `TENANCY_PRO_ADMIN_DANGEROUS=true` | restore, schedule deletion, purge, central migrations, store or remove a database root login, convert, copy, end another operator's sessions |
 
 **Owner decision of 2026-12-25:** maintenance and suspend are one click with a message or reason beside the button, so they are level Change; the typed confirmation is gone for them and for activate. The console also creates tenants and offers actions per tenant (ADMIN-CONSOLE-010).
 
@@ -224,6 +224,7 @@ The migrations follow the order of this table. Expired sign-ins and sessions are
 | `TENANCY_PRO_ADMIN_PROXIES` | none | Proxies that may report a client |
 | `TENANCY_PRO_ADMIN_SECOND_FACTOR` | `true` | `false` only with a loopback host |
 | `TENANCY_PRO_ADMIN_DANGEROUS` | `false` | Allows level Danger |
+| `TENANCY_PRO_ROOT_KEY` | none: `APP_KEY` | Encrypts stored database root logins (`base64:` and 32 random bytes) |
 | `TENANCY_PRO_ADMIN_ROWS` | `false` | Allows the row view |
 | `TENANCY_PRO_ADMIN_ROW_LIMIT` | `50` (max 200) | Rows per view |
 | `TENANCY_PRO_ADMIN_IDLE` | `900` s (max 3600) | Idle limit |

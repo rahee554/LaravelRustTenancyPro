@@ -8,6 +8,7 @@ use crate::backend::{BackendResult, BoxFuture};
 use crate::commands::{RegisteredServer, ServerDirectory, TenantPlacement};
 use crate::mysql::central::{connection, fail};
 use crate::mysql::servers::registry;
+use crate::mysql::settings::with_stored_login;
 
 use super::MysqlTenantAdmin;
 use super::endpoint::admin_endpoint;
@@ -18,7 +19,8 @@ impl ServerDirectory for MysqlTenantAdmin {
         self.settings.server.host.clone()
     }
 
-    /// The server `admin_connection` writes to, by the rule the H1 guard uses.
+    /// The server the configured `admin_connection` writes to, by the rule the H1 guard uses. A
+    /// login stored in the Admin Console is for the default server, which the console checks.
     fn admin_server(&self) -> BackendResult<String> {
         admin_endpoint(&self.settings).map(|server| server.to_string())
     }
@@ -71,7 +73,8 @@ impl ServerDirectory for MysqlTenantAdmin {
     /// `SELECT 1` on the admin connection's write side, where its statements run.
     fn ping_admin(&self) -> BoxFuture<'_, BackendResult<()>> {
         Box::pin(async move {
-            let admin = db::connection(&self.settings.admin_connection)
+            let settings = with_stored_login(&self.settings).await?;
+            let admin = db::connection(&settings.admin_connection)
                 .map_err(|e| fail("it is not available", e))?;
             admin
                 .query("SELECT 1")

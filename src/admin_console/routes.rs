@@ -4,9 +4,11 @@
 use laravel::http::Method;
 
 use super::role::AdminRole;
+use crate::root_login::Family;
 use crate::tenant::TenantId;
 
 mod danger;
+mod root_login;
 mod table;
 
 use table::ROUTES;
@@ -115,6 +117,12 @@ pub(crate) enum Handler {
     Purge,
     CentralPage,
     MigrateCentral,
+    RootLogins,
+    RootLoginPage(Family),
+    SaveRootLogin(Family),
+    TestRootLogin(Family),
+    RemoveRootLoginPage(Family),
+    RemoveRootLogin(Family),
 }
 
 /// One entry of the table.
@@ -167,7 +175,10 @@ impl Handler {
 
 /// The console's own entries, without those of the test page.
 pub(crate) fn own() -> impl Iterator<Item = &'static AdminRoute> {
-    ROUTES.iter().chain(danger::ROUTES)
+    ROUTES
+        .iter()
+        .chain(danger::ROUTES)
+        .chain(root_login::ROUTES)
 }
 
 /// Every entry of the table, the test page's included when it is compiled in.

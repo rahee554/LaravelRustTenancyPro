@@ -564,6 +564,25 @@ What your application must have: the package, its two providers (`TenancyService
 
 Creating a tenant does not run seeders, in the console or with `tenant:create`. Run `tenant:seed` afterwards, as before.
 
+### Store the database root login in the Admin Console
+
+Creating and dropping tenants needs an administrator of the database server (`root`, `postgres`, or a user with the same rights). By default that is the admin connection of your configuration. An owner can store another login instead, under **Databases**, then **Root logins**.
+
+1. Run `migrate` on the central database (new table `tenancy_root_logins`) and set `TENANCY_PRO_ADMIN_DANGEROUS=true`.
+2. Optional but better: set `TENANCY_PRO_ROOT_KEY` to a key of its own: `base64:` followed by 32 random bytes in base64, as `key:generate --show` prints. Restart the application. Without it `APP_KEY` encrypts the login. A weak key is refused.
+3. Choose the kind of server, enter host, port, user, password and TLS, type the word asked for, and press **Test and store the login**. A login that cannot connect is not stored.
+4. **Test the stored login** shows whether it may create databases and users.
+
+| Rule | Why |
+|---|---|
+| The password is never shown, also not to owners. Type it again for every change. | The page, the audit log and error texts never hold it. |
+| While a login is stored, only that one is used. If it cannot be decrypted or the server refuses it, creating and dropping tenants fails with a message. | No silent change to another account. |
+| For MySQL and MariaDB the host and port must be those of the server that new tenants are placed on. | Tenants would else be made where nobody looks for them. |
+| Servers added with `tenancy:server-add` keep their own logins. | One login for each server. |
+| For PostgreSQL, use the user that owns the existing tenant databases, on the same server. With another user, run `tenant:db-users repair` after later migrations. | PostgreSQL gives rights per owner. |
+
+**What the encryption protects.** Someone who has only a copy of the central database cannot read the login. Someone who has the database and the key can, and so can someone who controls the running application. Keep the key out of the database's backups. To change `TENANCY_PRO_ROOT_KEY`, set the new key, restart, and store the login again; until then creating and dropping tenants is refused.
+
 ### PostgreSQL tenants
 
 The package creates and drops PostgreSQL tenants itself: a database and a login role for each.

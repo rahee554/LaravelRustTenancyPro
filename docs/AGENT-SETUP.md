@@ -41,7 +41,7 @@ Database server: MySQL or MariaDB. For MariaDB write `DATABASE_URL=mariadb://...
 
 Database account rules:
 - The central connection needs to read and write the central tables.
-- Dedicated tenants need a connection with `CREATE DATABASE` (it is the admin connection; `MysqlSettings::admin_connection`, default = central connection). `CREATE USER` and `GRANT` are needed only if per-tenant users are enabled.
+- Dedicated tenants need a connection with `CREATE DATABASE` (it is the admin connection; `MysqlSettings::admin_connection`, default = central connection). `CREATE USER` and `GRANT` are needed only if per-tenant users are enabled. An owner can store this login encrypted in the Admin Console instead (**Databases**, **Root logins**; see [GUIDE.md](GUIDE.md)).
 
 Crate location: `<CRATE_PATH>` is the directory that contains this crate's `Cargo.toml`.
 

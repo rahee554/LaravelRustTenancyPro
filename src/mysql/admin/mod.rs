@@ -26,7 +26,7 @@ use crate::tenant::{DatabaseName, TenantId};
 
 use super::backend::MysqlBackend;
 use super::central::connection;
-use super::settings::MysqlSettings;
+use super::settings::{MysqlSettings, with_stored_login};
 
 pub(super) use db_users::MysqlDbAccounts;
 pub(super) use moves::MysqlMoveServer;
@@ -42,6 +42,8 @@ pub(super) use pending::MysqlPendingEngine;
 ///   migration steps do nothing, and no user is made.
 /// - Uniqueness of id, domain and database is enforced by the table keys, not by a check.
 /// - Drop removes the database (and the generated user), then the record, under a row lock.
+/// - The admin login stored in the Admin Console, when there is one, takes the place of the
+///   configured admin connection (`src/root_login.rs`).
 /// - Every database and account statement runs on the tenant's own server: the admin
 ///   connection's, or a trusted server of the registry. Any other is refused at create and at drop
 ///   (review H1).
@@ -99,7 +101,10 @@ impl TenantAdmin for MysqlTenantAdmin {
     }
 
     fn reserve<'a>(&'a self, tenant: &'a NewTenant) -> Done<'a> {
-        Box::pin(steps::reserve(&self.settings, tenant))
+        Box::pin(async move {
+            let settings = with_stored_login(&self.settings).await?;
+            steps::reserve(&settings, tenant).await
+        })
     }
 
     fn provisioning<'a>(&'a self, id: &'a TenantId) -> Done<'a, bool> {
@@ -107,11 +112,17 @@ impl TenantAdmin for MysqlTenantAdmin {
     }
 
     fn database_exists<'a>(&'a self, database: &'a DatabaseName) -> Done<'a, bool> {
-        Box::pin(steps::database_exists(&self.settings, database))
+        Box::pin(async move {
+            let settings = with_stored_login(&self.settings).await?;
+            steps::database_exists(&settings, database).await
+        })
     }
 
     fn owns_database<'a>(&'a self, id: &'a TenantId, database: &'a DatabaseName) -> Done<'a, bool> {
-        Box::pin(guard::owns_database(&self.settings, id, database))
+        Box::pin(async move {
+            let settings = with_stored_login(&self.settings).await?;
+            guard::owns_database(&settings, id, database).await
+        })
     }
 
     fn is_central_domain(&self, domain: &Domain) -> bool {
@@ -119,11 +130,17 @@ impl TenantAdmin for MysqlTenantAdmin {
     }
 
     fn create_database<'a>(&'a self, tenant: &'a NewTenant) -> Done<'a> {
-        Box::pin(steps::create_database(&self.settings, tenant))
+        Box::pin(async move {
+            let settings = with_stored_login(&self.settings).await?;
+            steps::create_database(&settings, tenant).await
+        })
     }
 
     fn adopt_database<'a>(&'a self, tenant: &'a NewTenant) -> Done<'a> {
-        Box::pin(steps::adopt_database(&self.settings, tenant))
+        Box::pin(async move {
+            let settings = with_stored_login(&self.settings).await?;
+            steps::adopt_database(&settings, tenant).await
+        })
     }
 
     fn migrate_database<'a>(&'a self, tenant: &'a NewTenant) -> Done<'a> {
@@ -135,11 +152,17 @@ impl TenantAdmin for MysqlTenantAdmin {
     }
 
     fn finish_create<'a>(&'a self, id: &'a TenantId) -> Done<'a> {
-        Box::pin(finish::finish_create(&self.settings, id))
+        Box::pin(async move {
+            let settings = with_stored_login(&self.settings).await?;
+            finish::finish_create(&settings, id).await
+        })
     }
 
     fn drop_database<'a>(&'a self, database: &'a DatabaseName) -> Done<'a> {
-        Box::pin(steps::drop_database(&self.settings, database))
+        Box::pin(async move {
+            let settings = with_stored_login(&self.settings).await?;
+            steps::drop_database(&settings, database).await
+        })
     }
 
     fn release<'a>(&'a self, id: &'a TenantId) -> Done<'a> {
@@ -149,7 +172,8 @@ impl TenantAdmin for MysqlTenantAdmin {
     fn drop_tenant<'a>(&'a self, id: &'a TenantId, database: &'a DatabaseName) -> Done<'a, bool> {
         Box::pin(async move {
             crate::moves::guard::refuse_drop(id).await?;
-            remove::drop_tenant(&self.settings, id, database).await
+            let settings = with_stored_login(&self.settings).await?;
+            remove::drop_tenant(&settings, id, database).await
         })
     }
 
@@ -161,7 +185,8 @@ impl TenantAdmin for MysqlTenantAdmin {
     ) -> Done<'a, DueDrop> {
         Box::pin(async move {
             crate::moves::guard::refuse_drop(id).await?;
-            remove::drop_due_tenant(&self.settings, id, database, now).await
+            let settings = with_stored_login(&self.settings).await?;
+            remove::drop_due_tenant(&settings, id, database, now).await
         })
     }
 }

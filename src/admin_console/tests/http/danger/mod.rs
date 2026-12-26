@@ -7,6 +7,7 @@ mod deletion;
 mod gate;
 mod purge;
 mod restore;
+mod root_login;
 mod scopes;
 mod step_up;
 

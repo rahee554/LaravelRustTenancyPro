@@ -5,11 +5,6 @@ use laravel::Application;
 use laravel::config::database::{ConnectionConfig, MySqlOptions, Source};
 use laravel::db::Driver;
 
-use crate::config::TenancyConfig;
-use crate::mysql::{MysqlSettings, MysqlTenancy, ServerDefaults};
-use crate::seeding::ModuleSeeders;
-use crate::{ConnectionSettings, ModuleCatalog, ModuleMigrations, Secret};
-
 use super::*;
 
 fn app() -> Application {
@@ -26,23 +21,7 @@ fn app() -> Application {
 }
 
 fn driver_with(central: &str, admin: &str) -> Driver {
-    let server = ServerDefaults {
-        host: "127.0.0.1".to_owned(),
-        username: "user".to_owned(),
-        password: Secret::new("password"),
-    };
-    let connections = ConnectionSettings::from_config(&TenancyConfig::default());
-    let settings = MysqlSettings::new(central, "central", server, connections)
-        .unwrap()
-        .with_admin_connection(admin);
-    let stack = MysqlTenancy::new(
-        settings,
-        ModuleCatalog::new([]).unwrap(),
-        ModuleMigrations::new(),
-        ModuleSeeders::new(),
-    );
-    let central = connection(central).unwrap();
-    stack.backend().tenant_driver(&central)
+    tenant_driver(&connection(central).unwrap(), admin)
 }
 
 #[laravel::test(app = app)]

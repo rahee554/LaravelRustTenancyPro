@@ -49,7 +49,7 @@ pub struct AdminSettings {
     #[env("TENANCY_PRO_ADMIN_SECOND_FACTOR", default = true)]
     pub second_factor: bool,
 
-    /// Allows the dangerous actions (restore, deletion, purge, central migrations).
+    /// Allows the dangerous actions (restore, deletion, purge, central migrations, root logins).
     #[env("TENANCY_PRO_ADMIN_DANGEROUS", default = false)]
     pub dangerous: bool,
 

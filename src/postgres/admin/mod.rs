@@ -54,6 +54,16 @@ enum Owner {
 }
 
 impl PostgresTenantAdmin {
+    /// This admin with the login to use now (`src/root_login.rs`).
+    async fn current(&self) -> BackendResult<Self> {
+        Ok(Self {
+            settings: Arc::new(self.settings.with_stored_login().await?),
+            catalog: self.catalog.clone(),
+            modules: self.modules.clone(),
+            other: self.other.clone(),
+        })
+    }
+
     fn central(&self) -> &str {
         &self.settings.central_connection
     }
@@ -156,7 +166,7 @@ impl TenantAdmin for PostgresTenantAdmin {
         Box::pin(async move {
             match self.other() {
                 Some(other) if !default_is_postgres().await? => other.reserve(tenant).await,
-                _ => create::reserve(self, tenant).await,
+                _ => create::reserve(&self.current().await?, tenant).await,
             }
         })
     }
@@ -176,7 +186,9 @@ impl TenantAdmin for PostgresTenantAdmin {
     fn owns_database<'a>(&'a self, id: &'a TenantId, database: &'a DatabaseName) -> Done<'a, bool> {
         Box::pin(async move {
             match self.by_id(id).await? {
-                Owner::Mine(row) => create::owns_database(self, &row, database).await,
+                Owner::Mine(row) => {
+                    create::owns_database(&self.current().await?, &row, database).await
+                }
                 Owner::Theirs(other) => other.owns_database(id, database).await,
             }
         })
@@ -185,7 +197,7 @@ impl TenantAdmin for PostgresTenantAdmin {
     fn database_exists<'a>(&'a self, database: &'a DatabaseName) -> Done<'a, bool> {
         Box::pin(async move {
             match self.by_database(database).await? {
-                Owner::Mine(_) => create::database_exists(self, database).await,
+                Owner::Mine(_) => create::database_exists(&self.current().await?, database).await,
                 Owner::Theirs(other) => other.database_exists(database).await,
             }
         })
@@ -194,7 +206,9 @@ impl TenantAdmin for PostgresTenantAdmin {
     fn create_database<'a>(&'a self, tenant: &'a NewTenant) -> Done<'a> {
         Box::pin(async move {
             match self.by_id(&tenant.id).await? {
-                Owner::Mine(row) => create::create_database(self, &row, &tenant.database).await,
+                Owner::Mine(row) => {
+                    create::create_database(&self.current().await?, &row, &tenant.database).await
+                }
                 Owner::Theirs(other) => other.create_database(tenant).await,
             }
         })
@@ -214,7 +228,9 @@ impl TenantAdmin for PostgresTenantAdmin {
     fn migrate_database<'a>(&'a self, tenant: &'a NewTenant) -> Done<'a> {
         Box::pin(async move {
             match self.by_id(&tenant.id).await? {
-                Owner::Mine(row) => create::migrate_database(self, &row, &tenant.database).await,
+                Owner::Mine(row) => {
+                    create::migrate_database(&self.current().await?, &row, &tenant.database).await
+                }
                 Owner::Theirs(other) => other.migrate_database(tenant).await,
             }
         })
@@ -223,7 +239,7 @@ impl TenantAdmin for PostgresTenantAdmin {
     fn finish_create<'a>(&'a self, id: &'a TenantId) -> Done<'a> {
         Box::pin(async move {
             match self.by_id(id).await? {
-                Owner::Mine(row) => finish::finish_create(self, row).await,
+                Owner::Mine(row) => finish::finish_create(&self.current().await?, row).await,
                 Owner::Theirs(other) => other.finish_create(id).await,
             }
         })
@@ -232,7 +248,9 @@ impl TenantAdmin for PostgresTenantAdmin {
     fn drop_database<'a>(&'a self, database: &'a DatabaseName) -> Done<'a> {
         Box::pin(async move {
             match self.by_database(database).await? {
-                Owner::Mine(row) => rollback::drop_database(self, &row, database).await,
+                Owner::Mine(row) => {
+                    rollback::drop_database(&self.current().await?, &row, database).await
+                }
                 Owner::Theirs(other) => other.drop_database(database).await,
             }
         })
@@ -283,7 +301,8 @@ impl TenantAdmin for PostgresTenantAdmin {
             match self.route("id", id.as_str()).await? {
                 None => {
                     crate::moves::guard::refuse_drop(id).await?;
-                    let done = drop::drop_tenant(self, id, database, None).await?;
+                    let done =
+                        drop::drop_tenant(&self.current().await?, id, database, None).await?;
                     Ok(done == DueDrop::Dropped)
                 }
                 Some(other) => other.drop_tenant(id, database).await,
@@ -304,7 +323,7 @@ impl TenantAdmin for PostgresTenantAdmin {
             match self.route("id", id.as_str()).await? {
                 None => {
                     crate::moves::guard::refuse_drop(id).await?;
-                    drop::drop_tenant(self, id, database, Some(now)).await
+                    drop::drop_tenant(&self.current().await?, id, database, Some(now)).await
                 }
                 Some(other) => other.drop_due_tenant(id, database, now).await,
             }

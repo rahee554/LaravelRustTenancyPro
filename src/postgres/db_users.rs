@@ -20,6 +20,7 @@ use super::role_sql;
 use crate::backend::{BackendError, BackendResult, BoxFuture};
 use crate::database::endpoint::join_host_port;
 use crate::db_users::{AccountTarget, DbAccounts, Found, Login, marker, try_login};
+use crate::root_login::{self, Family};
 use crate::secret::Secret;
 use crate::tenant::{DatabaseName, Tenant, TenantDatabase, TenantStatus};
 
@@ -48,6 +49,20 @@ impl PostgresDbAccounts {
             roles,
             connections,
         }
+    }
+
+    /// These accounts with the admin login to use now (`src/root_login.rs`).
+    async fn current(&self) -> BackendResult<Self> {
+        let central = crate::request_path::central_name().await.map_err(|_| {
+            BackendError::new("refusing: the central connection could not be looked up")
+        })?;
+        let admin = root_login::admin_connection(Family::Postgres, &central, &self.admin).await?;
+        Ok(Self {
+            admin,
+            prefix: self.prefix.clone(),
+            roles: self.roles.clone(),
+            connections: self.connections,
+        })
     }
 
     fn admin_config(&self) -> BackendResult<ConnectionConfig> {
@@ -140,12 +155,13 @@ impl DbAccounts for PostgresDbAccounts {
 
     fn check<'a>(&'a self, target: &'a AccountTarget) -> BoxFuture<'a, BackendResult<()>> {
         Box::pin(async move {
+            let this = self.current().await?;
             target
                 .check_engine(crate::pool::ConnectionEngine::Postgres)
                 .await?;
-            check_target(&self.prefix, target.database.as_str())?;
-            self.server()?;
-            self.endpoint(target).map(|_| ())
+            check_target(&this.prefix, target.database.as_str())?;
+            this.server()?;
+            this.endpoint(target).map(|_| ())
         })
     }
 
@@ -155,7 +171,8 @@ impl DbAccounts for PostgresDbAccounts {
         account: &'a str,
     ) -> BoxFuture<'a, BackendResult<Found>> {
         Box::pin(async move {
-            let comment = self.server()?.role_comment(&role(account)?).await?;
+            let this = self.current().await?;
+            let comment = this.server()?.role_comment(&role(account)?).await?;
             Ok(match comment {
                 None => Found::Missing,
                 Some(found) if marked(&found, &target.database) => Found::Ours,
@@ -171,17 +188,18 @@ impl DbAccounts for PostgresDbAccounts {
         password: &'a Secret,
     ) -> BoxFuture<'a, BackendResult<Login>> {
         Box::pin(async move {
+            let this = self.current().await?;
             let tenant = Tenant {
                 id: target.id.clone(),
                 status: TenantStatus::Active,
                 database: TenantDatabase::new(
-                    self.endpoint(target)?,
+                    this.endpoint(target)?,
                     target.database.clone(),
                     account,
                     password.clone(),
                 ),
             };
-            let config = self
+            let config = this
                 .connections
                 .connection_config(&tenant, 1)
                 .map_err(|e| BackendError::new(format!("refusing: {e}")))?;
@@ -195,10 +213,11 @@ impl DbAccounts for PostgresDbAccounts {
         account: &'a str,
     ) -> BoxFuture<'a, BackendResult<Secret>> {
         Box::pin(async move {
+            let this = self.current().await?;
             let database = target.database.as_str();
             let name = role(account)?;
-            let server = self.server()?;
-            let inside = self.inside(&target.database)?;
+            let server = this.server()?;
+            let inside = this.inside(&target.database)?;
             let comment = marker(&target.database);
             let made = create_role_named(
                 &server,
@@ -206,7 +225,7 @@ impl DbAccounts for PostgresDbAccounts {
                 database,
                 name,
                 Some(&comment),
-                &self.roles,
+                &this.roles,
             )
             .await;
             inside.close().await;
@@ -220,8 +239,9 @@ impl DbAccounts for PostgresDbAccounts {
         account: &'a str,
     ) -> BoxFuture<'a, BackendResult<()>> {
         Box::pin(async move {
+            let this = self.current().await?;
             let statement = role_sql::comment_role(&role(account)?, &marker(&target.database));
-            self.server()?.execute(statement).await
+            this.server()?.execute(statement).await
         })
     }
 
@@ -231,11 +251,12 @@ impl DbAccounts for PostgresDbAccounts {
         account: &'a str,
     ) -> BoxFuture<'a, BackendResult<()>> {
         Box::pin(async move {
+            let this = self.current().await?;
             let database = target.database.as_str();
             let name = role(account)?;
-            let server = self.server()?;
-            let inside = self.inside(&target.database)?;
-            let done = regrant(&server, &inside, database, &name, &self.roles).await;
+            let server = this.server()?;
+            let inside = this.inside(&target.database)?;
+            let done = regrant(&server, &inside, database, &name, &this.roles).await;
             inside.close().await;
             done
         })
@@ -247,8 +268,9 @@ impl DbAccounts for PostgresDbAccounts {
         account: &'a str,
     ) -> BoxFuture<'a, BackendResult<()>> {
         Box::pin(async move {
+            let this = self.current().await?;
             let name = role(account)?;
-            let server = self.server()?;
+            let server = this.server()?;
             match server.role_comment(&name).await? {
                 None => return Ok(()),
                 Some(found) if marked(&found, &target.database) => {}
@@ -258,13 +280,13 @@ impl DbAccounts for PostgresDbAccounts {
                     ));
                 }
             }
-            let inside = self.inside(&target.database)?;
+            let inside = this.inside(&target.database)?;
             let done = revoke_and_drop(
                 &server,
                 Some(&inside),
                 target.database.as_str(),
                 &name,
-                &self.roles,
+                &this.roles,
             )
             .await;
             inside.close().await;

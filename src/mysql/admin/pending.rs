@@ -17,7 +17,7 @@ use crate::tenant::{DatabaseName, Tenant, TenantDatabase, TenantId, TenantStatus
 use crate::mysql::backend::MysqlBackend;
 use crate::mysql::central::{connection, fail};
 use crate::mysql::migrate::run_locked;
-use crate::mysql::settings::MysqlSettings;
+use crate::mysql::settings::{MysqlSettings, with_stored_login};
 use crate::mysql::sql;
 use crate::mysql::targets::names;
 use crate::mysql::user::detached;
@@ -42,6 +42,14 @@ fn driver_refusal(driver: Driver) -> Option<String> {
 }
 
 impl MysqlPendingEngine {
+    /// This engine with the admin login to use now.
+    async fn current(&self) -> BackendResult<Self> {
+        Ok(Self {
+            settings: with_stored_login(&self.settings).await?,
+            backend: self.backend.clone(),
+        })
+    }
+
     fn set(&self) -> BackendResult<laravel::db::Migrations> {
         self.backend
             .modules
@@ -105,13 +113,14 @@ impl PendingEngine for MysqlPendingEngine {
 
     fn matches_new_tenant(&self) -> BoxFuture<'_, BackendResult<bool>> {
         Box::pin(async move {
+            let this = self.current().await?;
             let engines = registered_engines()
                 .await
                 .map_err(|e| fail("refusing", e))?;
             let Some(engines) = engines else {
                 return Ok(true);
             };
-            let pool = match connection(&self.settings.admin_connection)?.driver() {
+            let pool = match connection(&this.settings.admin_connection)?.driver() {
                 Driver::MariaDb => ConnectionEngine::MariaDb,
                 _ => ConnectionEngine::MySql,
             };
@@ -132,17 +141,19 @@ impl PendingEngine for MysqlPendingEngine {
 
     fn create<'a>(&'a self, name: &'a DatabaseName) -> BoxFuture<'a, BackendResult<()>> {
         Box::pin(async move {
-            self.not_central(name)?;
-            self.same_server()?;
+            let this = self.current().await?;
+            this.not_central(name)?;
+            this.same_server()?;
             let statement = sql::create_database(name);
-            self.run(statement, "creating the pre-created database failed")
+            this.run(statement, "creating the pre-created database failed")
                 .await
         })
     }
 
     fn exists<'a>(&'a self, name: &'a DatabaseName) -> BoxFuture<'a, BackendResult<bool>> {
         Box::pin(async move {
-            self.on_admin(async |admin| {
+            let this = self.current().await?;
+            this.on_admin(async |admin| {
                 admin
                     .query("SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?")
                     .bind(name.as_str())
@@ -158,9 +169,10 @@ impl PendingEngine for MysqlPendingEngine {
 
     fn migrate<'a>(&'a self, name: &'a DatabaseName) -> BoxFuture<'a, BackendResult<()>> {
         Box::pin(async move {
-            self.not_central(name)?;
-            self.same_server()?;
-            let server = &self.settings.server;
+            let this = self.current().await?;
+            this.not_central(name)?;
+            this.same_server()?;
+            let server = &this.settings.server;
             // Not a tenant: only its database settings are used, to build the connection.
             let pending = Tenant {
                 id: TenantId::new("pending").map_err(|e| fail("invalid tenant id", e))?,
@@ -172,16 +184,16 @@ impl PendingEngine for MysqlPendingEngine {
                     server.password.clone(),
                 ),
             };
-            let max = self.settings.tenant_max_connections.max(2);
-            let mut config = self
+            let max = this.settings.tenant_max_connections.max(2);
+            let mut config = this
                 .settings
                 .connections
                 .connection_config(&pending, max)
                 .map_err(|e| fail("tenant database settings are invalid", e))?;
-            if connection(&self.settings.admin_connection)?.driver() == Driver::MariaDb {
+            if connection(&this.settings.admin_connection)?.driver() == Driver::MariaDb {
                 config = as_mariadb(config);
             }
-            let set = self.set()?;
+            let set = this.set()?;
             // `:` is not allowed in a tenant id, so this lock name is no tenant's.
             let target = Target::Tenant(format!("pending:{}", name.as_str()));
             run_locked(&target, config, &set, &names(&set)).await
@@ -190,10 +202,11 @@ impl PendingEngine for MysqlPendingEngine {
 
     fn drop_database<'a>(&'a self, name: &'a DatabaseName) -> BoxFuture<'a, BackendResult<()>> {
         Box::pin(async move {
-            self.not_central(name)?;
-            self.same_server()?;
+            let this = self.current().await?;
+            this.not_central(name)?;
+            this.same_server()?;
             let statement = sql::drop_database(name);
-            self.run(statement, "dropping the pre-created database failed")
+            this.run(statement, "dropping the pre-created database failed")
                 .await
         })
     }

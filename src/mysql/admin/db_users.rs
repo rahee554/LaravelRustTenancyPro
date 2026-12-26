@@ -19,7 +19,7 @@ use crate::tenant::{DatabaseName, Tenant, TenantDatabase, TenantStatus};
 use crate::mysql::account::{DbHost, DbUser, tenant_user_name, tenant_user_twin};
 use crate::mysql::central::fail;
 use crate::mysql::row::TenantRow;
-use crate::mysql::settings::MysqlSettings;
+use crate::mysql::settings::{MysqlSettings, with_stored_login};
 use crate::mysql::sql;
 use crate::mysql::user::{
     AccountAdmin, MIN_GENERATED_PASSWORD, drop_user, marked_hosts, refuse_mariadb,
@@ -54,9 +54,15 @@ impl MysqlDbAccounts {
         }
     }
 
-    /// The server this tenant's account statements run on.
-    async fn server(&self, target: &AccountTarget) -> BackendResult<AdminTarget> {
-        target_of(&self.settings, &Self::row(target)).await
+    /// The server this tenant's account statements run on, and the settings with the admin login
+    /// for them.
+    async fn server(
+        &self,
+        target: &AccountTarget,
+    ) -> BackendResult<(Arc<MysqlSettings>, AdminTarget)> {
+        let settings = with_stored_login(&self.settings).await?;
+        let server = target_of(&settings, &Self::row(target)).await?;
+        Ok((settings, server))
     }
 
     /// The host part of the account in use.
@@ -159,8 +165,8 @@ impl DbAccounts for MysqlDbAccounts {
             {
                 return Err(BackendError::new("refusing: that is the central database"));
             }
-            let server = self.server(target).await?;
-            with_admin(&self.settings, &server, async |admin| {
+            let (settings, server) = self.server(target).await?;
+            with_admin(&settings, &server, async |admin| {
                 refuse_mariadb(admin).await
             })
             .await
@@ -174,8 +180,8 @@ impl DbAccounts for MysqlDbAccounts {
     ) -> BoxFuture<'a, BackendResult<Found>> {
         Box::pin(async move {
             let user = user(account)?;
-            let server = self.server(target).await?;
-            let (all, marked) = with_admin(&self.settings, &server, async |admin| {
+            let (settings, server) = self.server(target).await?;
+            let (all, marked) = with_admin(&settings, &server, async |admin| {
                 marked_hosts(admin, &user, &target.database).await
             })
             .await?;
@@ -223,8 +229,8 @@ impl DbAccounts for MysqlDbAccounts {
     ) -> BoxFuture<'a, BackendResult<Secret>> {
         Box::pin(async move {
             let user = user(account)?;
-            let server = self.server(target).await?;
-            with_admin(&self.settings, &server, async |admin| {
+            let (settings, server) = self.server(target).await?;
+            with_admin(&settings, &server, async |admin| {
                 create(admin, &self.settings, &target.database, &user).await
             })
             .await
@@ -242,8 +248,8 @@ impl DbAccounts for MysqlDbAccounts {
                 &Self::stored_host(target)?,
                 &target.database,
             );
-            let server = self.server(target).await?;
-            with_admin(&self.settings, &server, async |admin| {
+            let (settings, server) = self.server(target).await?;
+            with_admin(&settings, &server, async |admin| {
                 admin.execute(statement).await
             })
             .await
@@ -258,8 +264,8 @@ impl DbAccounts for MysqlDbAccounts {
         Box::pin(async move {
             let host = Self::stored_host(target)?;
             let statement = sql::grant_own_database(&target.database, &user(account)?, &host);
-            let server = self.server(target).await?;
-            with_admin(&self.settings, &server, async |admin| {
+            let (settings, server) = self.server(target).await?;
+            with_admin(&settings, &server, async |admin| {
                 admin.execute(statement).await
             })
             .await
@@ -273,8 +279,8 @@ impl DbAccounts for MysqlDbAccounts {
     ) -> BoxFuture<'a, BackendResult<()>> {
         Box::pin(async move {
             let user = user(account)?;
-            let server = self.server(target).await?;
-            with_admin(&self.settings, &server, async |admin| {
+            let (settings, server) = self.server(target).await?;
+            with_admin(&settings, &server, async |admin| {
                 let (_, marked) = marked_hosts(admin, &user, &target.database).await?;
                 for host in marked {
                     drop_user(admin, &user, &host).await?;
