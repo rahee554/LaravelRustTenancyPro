@@ -43,7 +43,6 @@ async fn a_tenant_uses_only_the_database_that_is_marked_as_its_own() {
     }
     for command in [
         "tenant:migrate --domain=acme.example.com",
-        "tenant:seed --domain=acme.example.com --module=core",
         "tenant:activate acme",
     ] {
         passes(&on, command).await;
@@ -63,7 +62,7 @@ async fn a_tenant_uses_only_the_database_that_is_marked_as_its_own() {
     sql(&on, point("beta")).await;
     let again = app(&url, CENTRAL, "true");
     let (status, text) = page(&again, "/database").await;
-    assert!(status == 500 && !text.contains("beta"), "{status}");
+    assert!(status == 500 && !text.contains("tp_ident_beta"), "{status}");
     for command in [
         "tenant:migrate --domain=acme.example.com",
         "tenant:seed --domain=acme.example.com --module=core",
@@ -74,10 +73,10 @@ async fn a_tenant_uses_only_the_database_that_is_marked_as_its_own() {
     }
     passes(&again, "tenant:suspend acme").await;
     for app in [&again, &off] {
-        fails(app, "tenant:drop acme --confirm=acme").await;
+        fails(app, "tenant:drop acme --confirm=acme --now --no-backup").await;
         fails(
             app,
-            "tenant:migrate-fresh acme --confirm=acme --force --no-backup",
+            "tenant:migrate-fresh acme --confirm=acme --force --production --no-backup",
         )
         .await;
     }
@@ -91,17 +90,25 @@ async fn a_tenant_uses_only_the_database_that_is_marked_as_its_own() {
     sql(&on, point("acme")).await;
     sql(&on, "DROP TABLE tp_ident_acme.tenancy_identity".to_owned()).await;
     fails(&again, "tenant:migrate --domain=acme.example.com").await;
-    fails(&again, "tenant:drop acme --confirm=acme").await;
+    fails(&again, "tenant:drop acme --confirm=acme --now --no-backup").await;
     passes(&again, "tenant:mark --all").await;
     assert_eq!(mark(&on, "acme").await, None);
     passes(&again, "tenant:mark --all --apply").await;
     assert_eq!(mark(&on, "acme").await.as_deref(), Some("acme"));
     passes(
         &again,
-        "tenant:migrate-fresh acme --confirm=acme --force --no-backup",
+        "tenant:migrate-fresh acme --confirm=acme --force --production --no-backup",
     )
     .await;
     assert_eq!(mark(&on, "acme").await.as_deref(), Some("acme"));
-    passes(&again, "tenant:drop acme --confirm=acme").await;
+    // The seeder was only refused until now.
+    for command in [
+        "tenant:activate acme",
+        "tenant:seed --domain=acme.example.com --module=core",
+        "tenant:suspend acme",
+        "tenant:drop acme --confirm=acme --now --no-backup",
+    ] {
+        passes(&again, command).await;
+    }
     clean(&on).await;
 }

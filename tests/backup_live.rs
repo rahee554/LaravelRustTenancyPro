@@ -180,9 +180,15 @@ fn backup_then_restore_round_trips_a_tenant_database() {
         .to_str()
         .unwrap()
         .to_owned();
-    // A table name that the restore checks refuse: the backup made first could not bring it back, so
-    // nothing is changed.
-    query(&db, &settings, &dir, "CREATE TABLE `af``tick` (`id` int);");
+    // A view keeps the character set of the client that made it, and the restore checks refuse this
+    // one: the backup made first could not bring it back, so nothing is changed.
+    query(
+        &db,
+        &settings,
+        &dir,
+        "CREATE TABLE `af``tick` (`id` int); SET NAMES latin1; \
+         CREATE VIEW `af_latin` AS SELECT 1 AS `one`;",
+    );
     let first = request("live", &file).backup(Some(PreRestoreBackup {
         routines: false,
         unix_secs: 3,
@@ -217,7 +223,9 @@ fn backup_then_restore_round_trips_a_tenant_database() {
     .expect("restores without a backup");
     let tables = query(&db, &settings, &dir, "SHOW TABLES;");
     assert!(
-        !tables.contains("af_later") && !tables.contains("tick"),
+        ["af_later", "tick", "af_latin"]
+            .iter()
+            .all(|gone| !tables.contains(gone)),
         "{tables}"
     );
     query(&db, &settings, &dir, "CREATE TABLE `af_later` (`id` int);");

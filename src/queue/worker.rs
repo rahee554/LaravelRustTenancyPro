@@ -163,6 +163,8 @@ fn deny(attempt: &Attempt, denied: Denied) {
 
 #[cfg(test)]
 mod engine_tests;
+#[cfg(all(test, feature = "sqlite"))]
+mod moving_tests;
 #[cfg(test)]
 mod retry_tests;
 #[cfg(all(test, feature = "sqlite"))]

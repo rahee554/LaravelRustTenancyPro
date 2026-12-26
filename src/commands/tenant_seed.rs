@@ -89,6 +89,9 @@ impl TenantSeed {
             .map_err(fail)?
             .ok_or_else(|| fail(NO_ENGINE))?;
         let tenant = load_tenant(&*backend, &*loader, &self.domain).await?;
+        crate::moves::guard::refuse_while_moving(&tenant.id)
+            .await
+            .map_err(fail)?;
         let engine = engines.resolve(&tenant.database).map_err(fail)?;
         let scope = TenantScope::for_tenant(&tenant).map_err(fail)?;
         if !needs_seeding(&*backend, &*ledger, &seeders, &tenant.id, &self.module).await? {

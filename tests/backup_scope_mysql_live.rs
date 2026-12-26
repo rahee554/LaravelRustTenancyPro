@@ -54,10 +54,18 @@ impl scenario::Data for Client {
         let answer = self.run("SELECT v FROM notes;");
         answer.lines().last().unwrap_or_default().to_owned()
     }
-    async fn migrate(&self) {
-        // The names need quoting, and the reference stops a drop in the wrong order.
+    async fn unmigrate(&self) {
         self.run(
             "DROP VIEW IF EXISTS `later view`; DROP TABLE IF EXISTS `la-ter`; \
+             DROP TABLE IF EXISTS `later parent`;",
+        );
+    }
+    async fn migrate(&self) {
+        // On Windows the client takes the console's character set, a view keeps it, and the restore
+        // checks refuse a dump that names it. The names need quoting, and the reference stops a drop in the wrong order.
+        self.run(
+            "SET NAMES utf8mb4; \
+             DROP VIEW IF EXISTS `later view`; DROP TABLE IF EXISTS `la-ter`; \
              DROP TABLE IF EXISTS `later parent`; \
              CREATE TABLE `later parent` (id int PRIMARY KEY); \
              CREATE TABLE `la-ter` (id int, FOREIGN KEY (id) REFERENCES `later parent` (id)); \

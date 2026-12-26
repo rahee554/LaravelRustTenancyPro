@@ -46,6 +46,8 @@ pub use ops::{CheckEntry, MigrateReport, OpsError};
 mod fake_backend;
 #[cfg(all(test, feature = "laravel"))]
 mod memory_queue;
+#[cfg(all(test, feature = "laravel"))]
+mod test_migrations;
 
 #[cfg(feature = "laravel")]
 pub mod backups;
@@ -55,6 +57,8 @@ pub mod commands;
 pub mod db_users;
 #[cfg(feature = "laravel")]
 pub mod errorlog;
+#[cfg(feature = "laravel")]
+pub mod moves;
 #[cfg(feature = "mysql")]
 pub mod mysql;
 #[cfg(feature = "postgres")]

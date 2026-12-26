@@ -121,6 +121,16 @@ pub(super) async fn database_state(
     database: &str,
     tenant: &str,
 ) -> BackendResult<DatabaseState> {
+    state_for(server, database, tenant, claim(central, tenant).await?).await
+}
+
+/// [`database_state`] for a caller that knows what it may claim.
+pub(super) async fn state_for(
+    server: &Connection,
+    database: &str,
+    tenant: &str,
+    claim: Claim,
+) -> BackendResult<DatabaseState> {
     let found = server
         .query(DATABASE_FOUND)
         .bind(database)
@@ -128,7 +138,6 @@ pub(super) async fn database_state(
         .scalar::<String>()
         .await
         .map_err(|_| BackendError::new("checking for the tenant database failed"))?;
-    let claim = claim(central, tenant).await?;
     Ok(classify(found.as_deref(), tenant, claim))
 }
 

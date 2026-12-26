@@ -36,7 +36,11 @@ fn the_tools_get_the_tenants_target_and_no_password() {
         .unwrap();
     assert_eq!(dump.program, "pg_dump");
     assert_eq!(load.program, "pg_restore");
-    for wanted in ["--format=custom", "--schema=\"public\""] {
+    for wanted in [
+        "--format=custom",
+        "--schema=\"public\"",
+        "--exclude-table=\"public\".\"tenancy_identity\"",
+    ] {
         assert!(dump.args.iter().any(|a| a == wanted), "{wanted}");
     }
     for wanted in ["--single-transaction", "--exit-on-error", "--schema=public"] {
@@ -268,6 +272,21 @@ fn what_the_owner_takes_over_is_checked_and_its_rights_are_set_anew() {
     for check in after.iter().filter(|sql| sql.contains("RAISE EXCEPTION")) {
         assert!(!check.contains("nspname = 'app'"), "every schema: {check}");
     }
+    // The mark is written into a table of its own making, by its new owner, before the grants.
+    let tenant = crate::TenantId::new("acme").unwrap();
+    let mark = crate::identity::restoring::take_over("app", &tenant);
+    let marked = swap.finish(false, mark).unwrap();
+    let order = [
+        "DROP SCHEMA \"tenancy_pro_before_restore\" CASCADE",
+        "REASSIGN OWNED BY",
+        "DROP TABLE IF EXISTS \"app\".\"tenancy_identity\"",
+        "CREATE TABLE \"app\".\"tenancy_identity\"",
+        "INSERT INTO \"app\".\"tenancy_identity\" (id, tenant_id) VALUES (1, 'acme')",
+        "REVOKE ALL ON ALL TABLES",
+        "GRANT SELECT, INSERT, UPDATE, DELETE",
+    ]
+    .map(|text| at(&marked, text));
+    assert!(order.is_sorted(), "{order:?}");
     let with_code = swap.finish(true, Vec::new()).unwrap();
     at(&with_code, "p.prosecdef"); // never accepted
     assert!(with_code.iter().all(|sql| !sql.contains("pg_trigger")));

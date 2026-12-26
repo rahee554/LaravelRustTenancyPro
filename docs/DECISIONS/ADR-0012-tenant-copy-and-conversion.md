@@ -72,6 +72,22 @@ The central database stays on MySQL or MariaDB (`MysqlBackend`). Only tenant dat
 
 ## Part B: copy and conversion
 
+**As built (MOVE-003 to MOVE-008).** The owner's order wins over the text below: create, clone, verify, change the central record, switch; the old database is kept until someone removes it. Code: `src/moves.rs`, `src/moves/` and `src/transfer/`. Differences from the points below:
+- The states are `open`, `creating`, `verified`, `switched`, `done`, `cleaning`, `aborted`, `returning`, `back_switched`, `returned`, `discarding` and `discarded` (`src/moves/state.rs`). The order is code over a trait (`steps.rs`), and `model_tests.rs` runs it with a crash, an error, a lost answer, a late commit or another command at every call.
+- A failure before the switch, and a repeated command after a crash, remove the half-made database and start again from nothing. A copy is not resumed in the middle.
+- The new name always ends in `_v` and ten random characters. There is no `--database`: a database of that name can only be the move's own.
+- `tenant_moves` holds the login of the database that is not in use, readable, as in `tenants` (ADR-0004, section 7). Going back needs it. It is wiped when that database is removed.
+- There is a way back, `tenant:convert --back`. Without `--confirm` it prints the rows that would be lost. The old database is refused as a place to go back to only when it is gone.
+- One database can be kept per tenant. The next move, `tenant:drop` and `tenant:purge-due` refuse until `tenant:discard-old` ran. It writes a backup first; there is no option to skip that.
+- Servers per engine are `MoveServer` (`src/moves/server.rs`), not the `EngineServer` of part A7. A tenant on a server added with `tenancy:server-add` is refused as source and target.
+- `tenant:copy --with-files` copies the original's `files` folder beside the new tenant's place before the switch, reads every file back, and renames it into place after the switch (`src/moves/files.rs`). Undoing a copy removes only that folder. Without the option the report says that no files were copied. The files part of `tenant:backup` (`src/ops/tenant_backup/scoped`) reads the same folder; its rules for links and names are the place to share code.
+- `tenant:convert`, `--back` and `tenant:copy` do not begin unless visitors are stopped by maintenance (`src/moves/wired.rs`). `TenancyServiceProvider::with_http` wires that by itself (`src/request_path.rs`). For routes wired by hand the application registers their cache in the container and so vouches for them: a console process has no way to see those routes' middleware. The store must be `SqlMaintenanceStore` (or say `knows_moves`), the wait must be longer than the cache's lifetime, and the request path's store must see the entry the move wrote.
+- The registered `TenancyBackend` and `TenantAdmin` must say that they serve the new engine (`serves`, no by default), or the move is refused before anything is made. `PostgresTenancy` now also hands tenants on SQLite files to the crate's SQLite admin, so they can be dropped.
+- The mark that says whose a database is (`tenancy_identity`, `src/identity.rs`) is never copied, compared or counted. A move writes the new database's own mark after the rows, and the tenant's own login reads it back before the switch, with `TENANCY_PRO_DATABASE_IDENTITY` on or off. A current database with another tenant's mark is refused before anything is made; with the setting on, one without a mark too.
+- A copy also takes the original's rows of `tenant_types` and `tenant_module_exceptions`.
+- Jobs ask the journal before they get a connection (`lease_context`): one small central query for each job. A job of a tenant that moves is tried later, and so is one when the journal cannot be read. An application without the provider and without a maintenance cache cannot begin a move and is not asked.
+- A move takes no backup of its own before it starts: the old database is the backup.
+
 ### B1. One path for every pair
 Never translate DDL. The target schema comes from the application's registered tenant migrations (core plus the tenant's modules) run on the target engine. Then rows are copied, value by value. Same-engine copies use the same path, so there is one thing to test.
 
@@ -182,7 +198,7 @@ The type family of a column comes from the catalogs: `Schema::columns` (`db/sche
 - `InitializeTenancy` remembers the last move id it handled for each tenant. On a new one it calls `TenantRegistry::invalidate_tenant` and resolves again before it goes on. The pool is then replaced by rule A6.
 - That order, and a drain at least as long as the snapshot's 30 s, leaves no window. `--drain` must be raised if the application set a longer maintenance TTL.
 - Without the `tenant_moves` table (checked with `Schema::has_table` until it is found) there are no moves, so a server deployed before the migration keeps working.
-- `InitializeTenancy::with_maintenance` is optional today. An application without it must not convert live tenants. The console cannot detect that, so the command says it in the confirmation text and `docs/GUIDE.md` lists it first.
+- (Closed.) Maintenance was optional wiring when this was written. The provider wires it now, and a move does not begin without it.
 
 **Known limit.** A request that began before maintenance and is still blocked on the source's lock at the switch can write to the old database afterwards. Nothing is overwritten and the write is not lost silently: `tenant:discard-old` reads the old database again and refuses when its digests changed.
 

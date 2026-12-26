@@ -73,7 +73,7 @@ laravel-rust-tenancy-pro lets one Laravel Rust application serve many customers 
    **`MysqlBackend` works on MySQL and MariaDB tenants only.** `tenant:migrate`, `tenant:migrate-status`, `tenant:create` and `tenant:drop` refuse a tenant on another engine, with a message that names it, whether the tenant's record or your default engine says so. Migrate SQLite and PostgreSQL tenants with your own code for now. When you registered no engine at all, a tenant without a stored engine counts as MySQL, or as MariaDB when the admin connection (by default the central one) is `mariadb://` (`src/mysql/targets.rs`).
 
 ### Tenants on different engines in one application
-Each tenant can have its own engine: SQLite, MySQL, MariaDB and PostgreSQL tenants side by side (ADR-0012). Not compiled or tested yet. It takes two things.
+Each tenant can have its own engine: SQLite, MySQL, MariaDB and PostgreSQL tenants side by side (ADR-0012). The live test of `tenant:convert` runs SQLite, MariaDB 10.4 and PostgreSQL 17 tenants in one application; MySQL 8 beside them was not run. It takes two things.
 
 **1. Tell the application which engines it serves.** The first one is the default. There can be one of each kind; SQLite needs feature `sqlite`, PostgreSQL feature `postgres`.
 
@@ -98,7 +98,7 @@ let runtime = TenantJobRuntime::new(loader, tenancy.pools().clone(), tenancy.set
 | an engine you did not configure | nothing: requests get the fixed 500, jobs and `tenant:seed` fail |
 | any other text, also `MySQL` or an empty text | nothing: the row is refused when it is read |
 
-Nothing falls back to another engine. No command sets the column yet, so write it yourself, with the place of the database:
+Nothing falls back to another engine. `tenant:convert` and `tenant:copy` set it. To register a database that exists already, write it yourself:
 
 ```sql
 UPDATE tenants SET db_engine = 'pgsql', db_host = 'pg.internal', db_port = 5432,
@@ -108,7 +108,7 @@ UPDATE tenants SET db_engine = 'pgsql', db_host = 'pg.internal', db_port = 5432,
 - **PostgreSQL** rows need their own host, user and password: the server settings of the MySQL backend are never used for them. Without a port it is 5432.
 - **SQLite** rows use no host, port, user or password. The file is found by the tenant's id or database name in your `SqliteDirectory`.
 - **Upgrade order:** run the central migrations first (`2026_01_01_000006_add_db_engine_to_tenants_table`), then start the new version. It reads the new column, so it cannot load tenants before the migration ran.
-- **Changing the engine of a tenant** does not move its data. Suspend the tenant first (`tenant:suspend`): that stops its requests, jobs and seeders. In a process that knows the new record, an idle connection to the old database is replaced, and a request that comes while old work still runs gets a 503. A host whose cached record is from before the change gets one 503 there and is then served on the new database. Other processes keep the old record until `TENANCY_PRO_CACHE_TTL` ends or your code calls `registry().invalidate_tenant`; the queue worker loads the tenant for every job.
+- **Changing the engine by hand** does not move the data (`tenant:convert` does). Suspend the tenant first (`tenant:suspend`): that stops its requests, jobs and seeders. In a process that knows the new record, an idle connection to the old database is replaced, and a request that comes while old work still runs gets a 503. A host whose cached record is from before the change gets one 503 there and is then served on the new database. Other processes keep the old record until `TENANCY_PRO_CACHE_TTL` ends or your code calls `registry().invalidate_tenant`; the queue worker loads the tenant for every job.
 - Backups do not follow the stored engine yet: the application has one backup engine. A tenant stored on another engine is refused.
 
 ## First steps
@@ -928,13 +928,54 @@ Check the first list: the mark says that the database the record names today is 
 
 - **Cost:** one small query for each new connection pool, not for each request. A pool that is open is not asked again.
 - **What a client sees:** status 500 with a fixed text; the log (`tenancy_pro::identity`) names the tenant and the reason. When the database does not answer, 503. After you correct a row of `tenants`, running servers use it when `TENANCY_PRO_CACHE_TTL` ends or after a restart.
-- **Restore:** `tenant:restore` writes the mark back when the backup is from before it. With `--force` and a backup of another tenant, the data belongs to the tenant you restore to.
+- **Restore:** no backup file of MySQL, MariaDB or PostgreSQL holds the mark (a SQLite file is a copy, so it does), and a restore writes it anew. With `--force` and a backup of another tenant, the data belongs to the tenant you restore to. `--force` never goes over a database that is marked as another tenant's.
+- **A restore that was cut off** (an error, Ctrl-C, a killed process): the database says "a restore of this tenant is not finished". With the setting on, requests and jobs are refused; `tenant:backup`, `tenant:migrate-fresh` and `tenant:mark` refuse it with the setting off too. Run `tenant:restore` again, or on PostgreSQL `tenant:restore <id> --put-back --confirm=<id>`. To give the tenant up instead: `tenant:drop <id> --confirm=<id> --now --no-backup`, because the backup before a drop is refused too. If you repaired a MySQL database by hand, drop the table `tenancy_identity` and run `tenant:mark <id> --apply`.
+- **Your own `mysqldump` files:** leave the mark out, `mysqldump --ignore-table=<database>.tenancy_identity ...`. `tenant:restore` refuses a dump that holds it.
+- **A SQLite file that is locked or that cannot be read** is not dropped or backed up with the setting on, because nothing says whose it is. Restore it, or set the variable to `false` for that one command. Looking at the mark never changes the database file or its log.
 - **Always checked:** `tenant:drop`, `tenant:migrate-fresh`, `tenant:backup` and `tenant:restore` refuse a database with another tenant's mark, also with the setting off.
 - **Not checked:** the size and structure views of the Admin Console, `tenant:usage`, and login tests. They show no rows of the application.
 - **Not a protection against an attacker:** a tenant's own login can usually change its database, the mark too.
 - Tenants that share one database (row-level security) have no mark.
 
 If your code makes or copies a tenant's database itself, leave the table `tenancy_identity` out of the copy and call `identity::write_mark(&connection, &tenant_id)` on the new one. A backend of your own implements `TenancyBackend::database_mark`; without it `tenant:mark` reports the tenant as skipped.
+
+### Move a tenant to another database engine, or copy one
+Move a tenant between SQLite, MySQL, MariaDB and PostgreSQL:
+
+```
+tenant:convert acme --to=mysql --dry-run          # checks every row, changes nothing
+tenant:convert acme --to=mysql --confirm=acme
+tenant:convert acme --status
+```
+
+What happens, in this order: everything is checked; the tenant goes into maintenance; a new database is made; every row is copied; the new database is verified (rows, contents, foreign keys, next ids, the mark that says whose it is, a test write with the tenant's own login, and that the old one did not change); the tenant's record is changed; the tenant is opened as a request does and leaves maintenance. **The old database stays.** Whatever goes wrong before the record is changed leaves the tenant on its old database, as it was.
+
+| You want to | Command |
+|---|---|
+| stop a move that runs, or clean up after a crash | `tenant:convert acme --abort`, or run the same command again |
+| see what going back would lose | `tenant:convert acme --back` |
+| go back to the old database | `tenant:convert acme --back --confirm=acme` |
+| remove the old database, after a backup of it | `tenant:discard-old acme --confirm=acme` |
+| make a new tenant from another one | `tenant:copy acme acme-test --domain=acme-test.example.com [--to=pgsql]` |
+
+Before the first move:
+
+1. Run the central migrations (`2026_12_25_000040_create_tenant_moves_table`).
+2. Register all engines you use in `TenantEngines`, and their stacks (`MysqlTenancy`, `PostgresTenancy::in_front_of`). A second MySQL or MariaDB server needs `MysqlTenancy::register_move_target`. The registered backend and admin must serve the new engine, or `tenant:migrate` and `tenant:drop` would fail afterwards: a move to SQLite needs `PostgresTenancy` (alone or in front of MySQL, with the central tables on the default connection) or an application on SQLite only. With `MysqlTenancy` alone it is refused. A backend or admin of your own answers `serves(engine)`.
+3. Give your resolver step to `TenancyServiceProvider::with_http` on **every** web server. That puts the maintenance check in front of your routes, which is how visitors are stopped and how a server learns that a tenant moved. Both commands refuse to begin without it and print the line to add. If your routes run `InitializeTenancy` themselves, register the cache it uses: `app.instance(maintenance_cache.clone())`. That is your word that every tenant route has it. A cache with a store of your own is refused; use `SqlMaintenanceStore`. A resolver step of your own must not keep tenant records after a move. The commands cannot see a web server that still runs an older release of your application.
+4. Keep `--drain` (35 seconds) longer than your maintenance cache (30 seconds; a shorter one is refused) and your longest request. A request or job that runs longer can still write to the old database after the move. `tenant:discard-old` finds that and refuses; look at the rows, then use `--changed`. On Windows it also refuses while a web server has the old SQLite file open; try again when its idle connections are closed (`TENANCY_PRO_POOL_IDLE_TIMEOUT`, 300 seconds by default).
+
+Good to know:
+
+- Every direction between SQLite, MariaDB 10.4 and PostgreSQL 17 ran live, there and back (`tests/convert_live.rs`). MySQL 8 was not run: try it on a copy of your data first.
+- A move is refused, before anything is made, for: a trigger, a column type without a counterpart, a value the other engine cannot hold (such as text in a SQLite integer column), a row whose parent is missing, and a pending migration. Leave a table out with `--skip-table=NAME`. MySQL's zero dates are refused unless you pass `--zero-dates=null`.
+- Free disk space is not checked. A full disk stops the move and changes nothing.
+- The new database gets the mark of its tenant (`tenancy_identity`), with `TENANCY_PRO_DATABASE_IDENTITY` on or off. A database with another tenant's mark is not moved or copied.
+- A copy has the type, the modules and the exceptions of the original. It is inactive until `tenant:activate`. It has no sessions, cache entries, queued jobs or login tokens unless you pass `--all-rows`.
+- `tenant:copy --with-files` also copies the original's stored files (`storage/tenants/<id>/files` on this server) and compares each one afterwards. Files on S3 or on another server are not copied. A link among the files refuses the copy, and so does a `files` folder that the new id already has. The files are read after the rows, so they are not of exactly the same moment.
+- From MySQL or MariaDB to PostgreSQL or SQLite, text is compared with case afterwards: a login that found `Ann@x.org` for `ann@x.org` no longer does. The command says so.
+- Tenants on a server from `tenancy:server-add` cannot be moved or copied yet.
+- From your own code: `moves::convert` and `moves::copy`, with a stop flag and a progress callback. They do not check who is asking.
 
 ### Back up and restore a tenant
 Works for MySQL and MariaDB. SQLite: tested on real files (13 tests). PostgreSQL: in progress, not tested yet. The engine comes from your application's wiring, never from the backup file: a file of another engine is refused. `with_http` registers the engine it serves tenants on; without it register one yourself, for MySQL `app.instance(TenantEngine::MySql)`. **There is no default:** with no engine registered, or with a `BackupEngine` and a `TenantEngine` that are not known to be the same databases, nothing is backed up, restored or purged.

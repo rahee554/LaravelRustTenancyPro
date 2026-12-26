@@ -18,6 +18,7 @@ use laravel::container::{Registrar, resolve};
 use crate::db_users::{Action, DbUsers};
 use crate::middleware::registered_engines;
 use crate::pool::ConnectionEngine;
+use crate::tenant::TenantId;
 
 const NO_ACCOUNTS: &str = "tenant:db-users needs MySQL 8.0.21 or later, or PostgreSQL: none is \
     registered (MysqlTenancy registers MySQL; for PostgreSQL register DbUsers with \
@@ -147,6 +148,11 @@ impl TenantDbUsers {
                     format!("{id}\t{}\t{state}", account.as_deref().unwrap_or("-"))
                 }),
                 Some(action) => {
+                    if let Ok(id) = TenantId::new(id.as_str()) {
+                        crate::moves::guard::refuse_while_moving(&id)
+                            .await
+                            .map_err(failure)?;
+                    }
                     let done = match drop_previous {
                         true => users.repair_dropping_previous(id).await,
                         false => users.run(id, action).await,

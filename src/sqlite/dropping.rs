@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use laravel::db::{self, Connection, Values, col};
 
+use super::copy::RESTORING;
 use super::{SqliteDirectory, TenantFile};
 use crate::backend::{BackendError, BackendResult};
 use crate::optional::optional;
@@ -73,9 +74,6 @@ pub(super) fn beside(file: &Path, suffix: &str) -> PathBuf {
     name.push(suffix);
     PathBuf::from(name)
 }
-
-/// Added to the file's name for the copy that a restore checks before it takes the file's place.
-pub(crate) const RESTORING: &str = ".restoring";
 
 fn aside(file: &Path) -> PathBuf {
     beside(file, ".dropping")

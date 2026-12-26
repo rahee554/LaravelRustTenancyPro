@@ -18,7 +18,7 @@ use crate::request_path::CentralName;
 use crate::seeding::{ModuleSeeders, SeedLedger};
 use crate::servers::ServerRegistry;
 
-use super::admin::{MysqlDbAccounts, MysqlPendingEngine, MysqlTenantAdmin};
+use super::admin::{MysqlDbAccounts, MysqlMoveServer, MysqlPendingEngine, MysqlTenantAdmin};
 use super::backend::MysqlBackend;
 use super::ledger::MysqlSeedLedger;
 use super::loader::{MysqlTenantConnections, MysqlTenantLoader};
@@ -116,6 +116,14 @@ impl MysqlTenancy {
         self.seeders.clone()
     }
 
+    /// Also lets `tenant:convert` and `tenant:copy` make databases on the server of `settings`: a
+    /// second one, for example MariaDB beside MySQL. Its central tables must be this
+    /// application's. Without per-tenant users, its login is stored with each tenant moved there.
+    pub fn register_move_target(app: &mut Registrar, settings: MysqlSettings) {
+        let server = MysqlMoveServer::new(Arc::new(settings), false);
+        crate::moves::server::add_server(app, Arc::new(server));
+    }
+
     /// Registers every port the crate's commands read from the container. Call it from
     /// `Application::with_services`.
     pub fn register(&self, app: &mut Registrar) {
@@ -123,6 +131,8 @@ impl MysqlTenancy {
         app.instance(CentralName(
             self.backend.settings.central_connection.clone(),
         ));
+        let server = MysqlMoveServer::new(self.backend.settings.clone(), true);
+        crate::moves::server::add_server(app, Arc::new(server));
         app.instance_as::<dyn TenancyBackend>(self.backend.clone());
         app.instance_as::<dyn TenantModuleStore>(self.backend.clone());
         app.instance_as::<dyn TenantAdmin>(self.admin.clone());

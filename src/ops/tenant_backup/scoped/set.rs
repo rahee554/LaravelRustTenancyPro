@@ -210,6 +210,7 @@ pub(super) fn write(
 
 /// The names of the two files of the set `path`, for a list of backups. `None` when it is no set, or
 /// one of them is not there.
+#[cfg(any(feature = "admin-console", all(test, feature = "sqlite")))]
 pub(crate) fn parts_of(path: &Path) -> Option<[String; 2]> {
     let (dir, name) = (path.parent()?, path.file_name()?.to_str()?);
     let (set, _) = BackupSet::open(dir, name).ok()?;

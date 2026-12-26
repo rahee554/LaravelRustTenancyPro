@@ -58,9 +58,12 @@ fn backups_in_a_folder_that_would_go_keep_it() {
     assert!(w.files("a").exists());
 }
 
+/// What changed since the backup, and the change.
+type Change = (&'static str, fn(&World));
+
 #[test]
 fn files_that_are_not_in_the_backup_keep_the_folder() {
-    let changes: [(&str, fn(&World)); 7] = [
+    let changes: [Change; 7] = [
         ("a new file", |w| w.put("a", "late.txt", b"late")),
         ("a longer file", |w| w.put("a", "logo.png", &[1; 3001])),
         ("a missing file", |w| {

@@ -3,6 +3,7 @@
 
 use super::fakes::OTHER_RUN;
 use super::*;
+use crate::identity::MarkState;
 
 /// The earlier three tables are aside; the tenant's schema holds `now` tables.
 fn cut_off(now: i64) -> Server {
@@ -33,6 +34,38 @@ fn with_nothing_in_its_place_the_earlier_data_goes_back_before_the_next_restore(
         ]
     );
     assert_eq!(case.holds(), tables(2));
+}
+
+/// The mark went aside with the data. That is no reason to refuse the ways out; a backup of what is
+/// there would look like a good one.
+#[test]
+fn a_mark_that_is_aside_refuses_a_backup_but_not_the_restore_or_the_put_back() {
+    let mut saved = case("mark-aside", false, cut_off(0));
+    saved.app.mark = Some(MarkState::Unfinished);
+    let err = saved.backup("a", 2).unwrap_err().to_string();
+    assert!(err.contains("did not finish"), "{err}");
+    assert!(saved.tools().is_empty());
+    saved.put_back().unwrap();
+    assert_eq!(saved.holds(), tables(3));
+
+    let mut again = case("mark-aside-again", false, cut_off(0));
+    again.app.mark = Some(MarkState::Unfinished);
+    again.archive();
+    again.restore("a-1.dump", true).unwrap();
+    assert_eq!(again.holds(), tables(2));
+
+    // What was moved aside is another tenant's: `--force` changes nothing about that.
+    let mut foreign = case("mark-foreign", false, cut_off(0));
+    foreign.app.mark = Some(MarkState::Other(crate::TenantId::new("b").ok()));
+    foreign.archive();
+    for err in [
+        foreign.restore("a-1.dump", true).unwrap_err(),
+        foreign.put_back().unwrap_err(),
+        foreign.backup("a", 2).unwrap_err(),
+    ] {
+        assert!(err.to_string().contains("another tenant's"), "{err}");
+    }
+    assert!(foreign.steps().is_empty() && foreign.tools().is_empty());
 }
 
 /// The tenant was used after the cut off: its newer rows have no copy anywhere.

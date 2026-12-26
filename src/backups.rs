@@ -40,6 +40,7 @@ pub(crate) mod list;
 mod scope;
 mod settings;
 use engine::Engines;
+#[cfg(feature = "admin-console")]
 pub(crate) use scope::restore_scope_with;
 pub use scope::{backup_scope, restore_scope};
 pub(crate) use settings::routines;

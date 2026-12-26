@@ -12,6 +12,8 @@ use crate::tenant::TenantStatus;
 
 const NOW: u64 = 1_000_000;
 
+type Look = Box<dyn Fn(&TenantId) + Send + Sync>;
+
 struct Admin {
     rows: Mutex<Vec<TenantSummary>>,
     dropped: Mutex<Vec<String>>,
@@ -19,7 +21,7 @@ struct Admin {
     /// What `drop_due_tenant` finds in the schedule's row; `None`: it is still due.
     rechecks: Mutex<Option<DueDrop>>,
     /// Called while the tenant is dropped.
-    during_drop: Option<Box<dyn Fn(&TenantId) + Send + Sync>>,
+    during_drop: Option<Look>,
 }
 
 fn row(id: &str, status: TenantStatus, db: &str) -> TenantSummary {

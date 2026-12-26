@@ -25,6 +25,7 @@ use crate::middleware::{TenantEngine, registered_engines};
 use crate::ops::admin::{DomainInsert, DomainSet, DueDrop, NewTenant, TenantAdmin, TenantSummary};
 use crate::ops::pending_of;
 use crate::plan::Target;
+use crate::pool::ConnectionEngine;
 use crate::tenant::{DatabaseName, TenantId};
 
 use super::SqliteDirectory;
@@ -47,7 +48,7 @@ pub(crate) struct SqliteTenantAdmin {
 }
 
 impl SqliteTenantAdmin {
-    #[cfg(feature = "admin-console")]
+    #[cfg(any(feature = "admin-console", feature = "postgres"))]
     pub(crate) fn new(
         directory: Arc<SqliteDirectory>,
         backend: Inject<dyn TenancyBackend>,
@@ -112,8 +113,8 @@ impl SqliteTenantAdmin {
         id: &TenantId,
         database: &DatabaseName,
     ) -> BackendResult<()> {
-        let unfinished = rows::provisioning(&self.on(), id).await?
-            && files::made(directory, id, database)?;
+        let unfinished =
+            rows::provisioning(&self.on(), id).await? && files::made(directory, id, database)?;
         mark::refuse_other(directory, id, database, unfinished).await
     }
 
@@ -137,6 +138,10 @@ impl TenantAdmin for SqliteTenantAdmin {
 
     fn is_central_domain(&self, domain: &Domain) -> bool {
         self.central_domains.is_central(domain)
+    }
+
+    fn serves(&self, engine: ConnectionEngine) -> bool {
+        engine == ConnectionEngine::Sqlite
     }
 
     fn list(&self) -> Done<'_, Vec<TenantSummary>> {
@@ -257,6 +262,7 @@ impl TenantAdmin for SqliteTenantAdmin {
 
     fn drop_tenant<'a>(&'a self, id: &'a TenantId, database: &'a DatabaseName) -> Done<'a, bool> {
         Box::pin(async move {
+            crate::moves::guard::refuse_drop(id).await?;
             let directory = self.directory().await?;
             self.refuse_other(&directory, id, database).await?;
             let done = drop::drop_tenant(&self.on(), &directory, id, database, None).await?;
@@ -271,6 +277,7 @@ impl TenantAdmin for SqliteTenantAdmin {
         now: u64,
     ) -> Done<'a, DueDrop> {
         Box::pin(async move {
+            crate::moves::guard::refuse_drop(id).await?;
             let directory = self.directory().await?;
             self.refuse_other(&directory, id, database).await?;
             drop::drop_tenant(&self.on(), &directory, id, database, Some(now)).await

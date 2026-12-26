@@ -5,6 +5,7 @@ use super::{PendingPool, PendingState};
 use crate::backend::{BackendError, BoxFuture};
 use crate::domain::Domain;
 use crate::ops::admin::{DomainInsert, DomainSet, DueDrop, NewTenant, TenantAdmin, TenantSummary};
+use crate::pool::ConnectionEngine;
 use crate::tenant::{DatabaseName, TenantId};
 
 type Done<'a, T = ()> = BoxFuture<'a, Result<T, BackendError>>;
@@ -35,6 +36,10 @@ impl<'p> PendingAdmin<'p> {
 impl TenantAdmin for PendingAdmin<'_> {
     fn central_database(&self) -> &str {
         self.inner.central_database()
+    }
+
+    fn serves(&self, engine: ConnectionEngine) -> bool {
+        self.inner.serves(engine)
     }
 
     fn is_central_domain(&self, domain: &Domain) -> bool {

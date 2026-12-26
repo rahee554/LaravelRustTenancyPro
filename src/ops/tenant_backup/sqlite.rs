@@ -21,7 +21,7 @@ use crate::ops::backup::partial::Partial;
 use crate::ops::backup::process::claim_file;
 use crate::ops::backup::{BackupError, BackupReport};
 use crate::ops::restore::{RestoreReport, RestoreRequest, guard};
-use crate::sqlite::{SqliteDirectory, SqliteError, TenantFile, copy, dropping, mark};
+use crate::sqlite::{SqliteDirectory, SqliteError, TenantFile, copy, mark};
 use crate::tenant::TenantId;
 
 const ENGINE: &str = "sqlite";
@@ -62,7 +62,7 @@ fn stage(
     (tenant, force, routines): (&TenantId, bool, bool),
     cancel: &Cancel,
 ) -> Result<Staged, BackupError> {
-    let path = beside(live, dropping::RESTORING);
+    let path = beside(live, copy::RESTORING);
     // The caller holds the tenant's lock, so a copy that is there is what a crash left.
     for leftover in ["", "-wal", "-shm", "-journal"] {
         match std::fs::remove_file(beside(&path, leftover)) {
@@ -114,9 +114,14 @@ fn put_in_place(staged: Staged, live: &Path, cancel: &Cancel) -> Result<(), Back
 
 /// The file that a drop which was cut off left aside.
 pub(super) async fn put_back(files: &SqliteDirectory, job: Job<'_>) -> Result<(), BackupError> {
-    dropping::recover(files, job.tenant, &job.db.name)
+    #[cfg(feature = "laravel")]
+    crate::sqlite::dropping::recover(files, job.tenant, &job.db.name)
         .await
-        .map_err(|error| BackupError::Refused(error.to_string()))
+        .map_err(|error| BackupError::Refused(error.to_string()))?;
+    // Only the framework's admin drops tenants, so nothing is aside without it.
+    #[cfg(not(feature = "laravel"))]
+    let _ = (files, job);
+    Ok(())
 }
 
 impl TenantBackups<'_> {

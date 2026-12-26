@@ -26,12 +26,16 @@ use crate::commands::TenantModuleStore;
 use crate::config::TenancyConfig;
 use crate::identity::admission;
 use crate::laravel::ModuleMigrations;
+#[cfg(feature = "sqlite")]
+use crate::middleware::TenantEngine;
 use crate::middleware::{ConnectionSettings, registered_engines};
 use crate::module_store::{SqlSeedLedger, sql};
 use crate::modules::{ModuleCatalog, TenantModules};
 use crate::optional::optional;
 use crate::plan::{Target, modules_to_seed};
 use crate::seeding::{ModuleSeeders, SeedLedger};
+#[cfg(feature = "sqlite")]
+use crate::sqlite::TenantFile;
 use crate::tenant::{Tenant, TenantId};
 
 #[cfg(feature = "sqlite")]
@@ -42,9 +46,7 @@ pub(crate) use guard::{declare_stacks, problem as stack_problem, serve};
 pub use loader::{ModuleTenantConnections, ModuleTenantLoader};
 pub(crate) use row::Central;
 use row::{Home, TenantRow};
-#[cfg(feature = "postgres")]
-pub(crate) use runner::run_locked;
-pub(crate) use runner::{check_requested, names};
+pub(crate) use runner::{check_requested, names, run_locked};
 #[cfg(feature = "postgres")]
 pub(crate) use sets::differ;
 
@@ -175,8 +177,18 @@ impl ModuleBackend {
     /// The tenant of a row and its configuration; the database is not checked here.
     async fn tenant_config(
         &self,
-        (row, home): (TenantRow, Home),
+        of: (TenantRow, Home),
     ) -> BackendResult<(Tenant, ConnectionConfig)> {
+        let (tenant, config) = self.config_if_there(of).await?;
+        let config = config.ok_or_else(|| refused("the tenant's database settings are invalid"))?;
+        Ok((tenant, config))
+    }
+
+    /// [`tenant_config`](Self::tenant_config), with `None` for a SQLite tenant whose file is gone.
+    async fn config_if_there(
+        &self,
+        (row, home): (TenantRow, Home),
+    ) -> BackendResult<(Tenant, Option<ConnectionConfig>)> {
         let tenant = self.central.tenant(row, home)?;
         if home == Home::Postgres {
             let login = self
@@ -184,7 +196,7 @@ impl ModuleBackend {
                 .as_ref()
                 .ok_or_else(|| refused("no PostgreSQL administrator is configured"))?
                 .login(&tenant)?;
-            return Ok((tenant, login));
+            return Ok((tenant, Some(login)));
         }
         let engines = registered_engines()
             .await
@@ -202,10 +214,17 @@ impl ModuleBackend {
             refused("refusing: the tenant's database engine is not registered")
         })?;
         engine.ready(&tenant.id, &tenant.database.name).await;
+        #[cfg(feature = "sqlite")]
+        if let TenantEngine::Sqlite(directory) = engine
+            && let Ok(file) = TenantFile::for_tenant(directory, &tenant.id, &tenant.database.name)
+            && matches!(file.path().try_exists(), Ok(false))
+        {
+            return Ok((tenant, None));
+        }
         let config = engine
             .connection_config(&ConnectionSettings::from_config(&config), &tenant, 2)
             .map_err(|_| refused("the tenant's database settings are invalid"))?;
-        Ok((tenant, config))
+        Ok((tenant, Some(config)))
     }
 
     async fn open(&self, route: Route<'_>) -> BackendResult<Connection> {

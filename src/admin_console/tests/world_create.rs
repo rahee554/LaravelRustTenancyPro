@@ -73,7 +73,8 @@ pub(super) fn migrate<'a>(
                 .await
                 .map_err(|_| BackendError::new("a statement"))?;
         }
-        connection.disconnect();
+        // As the crate's own backend does: a file that is still open cannot be removed on Windows.
+        connection.close().await;
         Ok(())
     })
 }

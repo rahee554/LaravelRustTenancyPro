@@ -59,6 +59,12 @@ impl MaintenanceCache {
         Self::new(store, DEFAULT_MAINTENANCE_TTL)
     }
 
+    /// How long a snapshot is used.
+    #[cfg(feature = "laravel")]
+    pub(crate) fn lifetime(&self) -> Duration {
+        self.cache.policy().time_to_live().unwrap_or(Duration::MAX)
+    }
+
     /// The store behind the cache, for writes.
     pub fn store(&self) -> &Arc<dyn MaintenanceStore> {
         &self.store

@@ -106,6 +106,7 @@ pub use resolution::{
 };
 #[cfg(feature = "laravel")]
 pub(crate) use resolution::{ResolverParts, request_host};
+#[cfg(feature = "laravel")]
 pub(crate) use routing::admit_shared;
 pub use routing::{RoutingError, route};
 #[cfg(feature = "mysql")]

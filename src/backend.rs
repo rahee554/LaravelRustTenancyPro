@@ -12,6 +12,7 @@ use std::pin::Pin;
 use crate::domain::Domain;
 use crate::identity::{MarkAction, MarkState};
 use crate::plan::Target;
+use crate::pool::ConnectionEngine;
 use crate::tenant::TenantId;
 
 /// A boxed, sendable future, so [`TenancyBackend`] can be used as a trait object.
@@ -41,6 +42,13 @@ pub type BackendResult<T> = Result<T, BackendError>;
 
 /// What the migration commands need from the central and tenant databases.
 pub trait TenancyBackend: Send + Sync {
+    /// Whether this backend migrates tenants whose database is on `engine`. A tenant is moved or
+    /// copied (`crate::moves`) only to an engine this says yes to; the default is no.
+    #[allow(unused_variables)]
+    fn serves(&self, engine: ConnectionEngine) -> bool {
+        false
+    }
+
     /// The id of the tenant that owns `domain`, or `None` when no tenant does.
     fn tenant_for_domain<'a>(
         &'a self,

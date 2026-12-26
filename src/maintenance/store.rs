@@ -22,6 +22,12 @@ pub trait MaintenanceStore: Send + Sync {
 
     /// Removes the entry of `scope`. `true` when there was one.
     fn remove<'a>(&'a self, scope: &'a MaintenanceScope) -> BoxFuture<'a, BackendResult<bool>>;
+
+    /// Whether [`load`](Self::load) also says which tenants moved to another database lately, so
+    /// that a server drops the records it had cached. No tenant is moved without it.
+    fn knows_moves(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Default)]

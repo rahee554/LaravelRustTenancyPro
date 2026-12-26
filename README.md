@@ -162,8 +162,7 @@ The framework reads its own variables too, including `DB_CONNECTION`, `DATABASE_
 
 - A restore on MySQL or MariaDB can leave tables made after the backup.
 - Restore and scheduled deletion have fixes under review. Test them on a copy first.
-- Not in this beta: conversion of a tenant from one engine to another.
-- Do not use the id of a dropped tenant again. A new tenant with the same id can read cache entries of the old one, and starts in maintenance if the old one was. A fix is being made.
+- Moving a tenant to another engine (`tenant:convert`, `tenant:copy`): run live between SQLite, MariaDB 10.4 and PostgreSQL 17 with a table of 100,000 rows, on Windows. Not run on MySQL 8. Tenants on a server from `tenancy:server-add` cannot be moved, and free disk space is not checked.
 - The default shared-database mode is not served (ADR-0006).
 - Backup and restore of PostgreSQL tenants is experimental: findings of a review are not confirmed as fixed. Use `pg_dump` for data you need.
 - Shared-database mode is experimental.

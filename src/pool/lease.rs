@@ -21,7 +21,8 @@ pub struct PoolLease {
 pub(super) type Check = Arc<super::PoolCheck>;
 /// The check of one registration; nothing to check without the framework.
 #[cfg(not(feature = "laravel"))]
-pub(super) type Check = [(); 0];
+#[derive(Clone, Default)]
+pub(super) struct Check(());
 
 impl PoolLease {
     pub(super) fn new(

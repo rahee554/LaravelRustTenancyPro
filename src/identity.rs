@@ -119,6 +119,7 @@ pub(crate) fn state_of(row: Option<(i64, String)>, tenant: &TenantId) -> MarkSta
 
 /// Why a tenant's connection is not used now. The cause is in the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "laravel"), allow(dead_code))]
 pub(crate) enum Refusal {
     /// It must not be used. Trying again does not help.
     Refused,
@@ -142,5 +143,5 @@ pub(crate) fn required() -> bool {
     false
 }
 
-#[cfg(all(test, feature = "sqlite"))]
+#[cfg(all(test, feature = "admin-console", feature = "sqlite"))]
 mod tests;

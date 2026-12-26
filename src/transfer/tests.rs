@@ -7,3 +7,5 @@ mod support;
 mod table_numbers;
 mod table_text;
 mod table_time;
+#[cfg(feature = "sqlite")]
+mod tampered;

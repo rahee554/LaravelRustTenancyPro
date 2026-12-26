@@ -83,6 +83,8 @@ pub async fn migrate_fresh(
 ) -> Result<FreshReport, FreshError> {
     let id = check_fresh_request(request)?;
     let (id, db) = tenant_database(backups.backend, backups.connections, id.as_str()).await?;
+    #[cfg(feature = "laravel")]
+    crate::moves::guard::refuse_while_moving(&id).await?;
     let status = guard::check_target(admin, &id, &db, request.live).await?;
     // The backend refuses to migrate an unfinished tenant, so emptying it would leave it empty.
     match admin.provisioning(&id).await {

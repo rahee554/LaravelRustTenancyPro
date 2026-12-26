@@ -7,6 +7,7 @@
 use std::fs::File;
 use std::io::{Seek, Write as _};
 use std::path::{Path, PathBuf};
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
 use std::time::SystemTime;
 
 use super::manifest::{Manifest, digest, manifest_path};
@@ -23,6 +24,7 @@ fn io_error(e: std::io::Error) -> BackupError {
 /// A backup being written: `<id>-<time>.<extension>.partial`. Dropping it removes the file.
 pub(crate) struct Draft {
     target: PathBuf,
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
     partial: PathBuf,
     /// Declared before the guard, so the file is closed before it is removed.
     file: File,
@@ -48,6 +50,7 @@ impl Draft {
         let guard = Partial::new(partial.clone());
         Ok(Self {
             target,
+            #[cfg(any(feature = "sqlite", feature = "postgres"))]
             partial,
             file,
             guard,
@@ -55,7 +58,7 @@ impl Draft {
     }
 
     /// The path of the partial file, for a writer that opens files by name.
-    #[cfg(feature = "sqlite")]
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
     pub(crate) fn path(&self) -> &Path {
         &self.partial
     }
@@ -137,7 +140,9 @@ pub(crate) struct Opened {
     pub(crate) real: PathBuf,
     pub(crate) file: File,
     pub(crate) manifest: Option<Manifest>,
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
     len: u64,
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
     modified: Option<SystemTime>,
 }
 
@@ -152,7 +157,9 @@ impl Opened {
         }
         Ok(Self {
             manifest: Manifest::read(&real)?,
+            #[cfg(any(feature = "sqlite", feature = "postgres"))]
             len: metadata.len(),
+            #[cfg(any(feature = "sqlite", feature = "postgres"))]
             modified: metadata.modified().ok(),
             real,
             file,
@@ -204,6 +211,7 @@ impl Opened {
 
     /// Reads the whole file from its start, handing each block to `each`, and compares it with the
     /// manifest, when there is one. The handle is at the start again afterwards.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
     pub(crate) fn check_contents(
         &mut self,
         each: impl FnMut(&[u8]) -> Result<(), BackupError>,
@@ -220,6 +228,7 @@ impl Opened {
     }
 
     /// Fails when the file was written to since it was opened.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
     pub(crate) fn check_unchanged(&self) -> Result<(), BackupError> {
         let now = self.file.metadata().map_err(io_error)?;
         if now.len() == self.len && now.modified().ok() == self.modified {

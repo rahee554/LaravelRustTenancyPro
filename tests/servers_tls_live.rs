@@ -161,7 +161,7 @@ async fn scenario(url: &str, dir: &Path) {
     passes(&other, "tenant:migrate --domain=acme.example.com").await;
     for command in [
         "tenant:suspend acme",
-        "tenant:drop acme --confirm=acme",
+        "tenant:drop acme --confirm=acme --now --no-backup",
         "tenancy:server-remove live --confirm=live",
     ] {
         passes(&other, command).await;

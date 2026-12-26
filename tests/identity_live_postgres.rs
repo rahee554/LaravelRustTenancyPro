@@ -25,6 +25,7 @@ use laravel_rust_tenancy_pro::postgres::{
     PostgresAdminSettings, PostgresConnectionSettings, PostgresTenancy,
 };
 use laravel_rust_tenancy_pro::resolver::DomainResolver;
+use laravel_rust_tenancy_pro::tenant_folder::TenantFolders;
 use laravel_rust_tenancy_pro::{ModuleCatalog, ModuleMigrations, TenancyServiceProvider};
 
 #[allow(dead_code)]
@@ -68,6 +69,7 @@ fn build(server: &Server, identity: &'static str) -> laravel::Application {
     );
     let (backend, loader) = (stack.backend(), stack.loader());
     let tenant = InitializeTenancy::new(Box::new(DomainResolver), backend, loader, "x-tenant");
+    let folders = std::env::temp_dir().join(format!("tp-ident-pg-{}", std::process::id()));
     laravel::Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("SESSION_DRIVER", "database")
@@ -84,6 +86,7 @@ fn build(server: &Server, identity: &'static str) -> laravel::Application {
         })
         .with_services(move |app: &mut Registrar| {
             app.instance(engine);
+            app.instance(TenantFolders::new(folders));
             stack.register(app).expect("one stack");
         })
         .with_routing(move |routing, _| {
@@ -123,6 +126,55 @@ async fn clean(app: &laravel::Application) {
     for name in ["acme", "beta"] {
         for role in ["tr", "tq"] {
             setup(app, &format!("DROP ROLE IF EXISTS {role}_{PREFIX}{name}")).await;
+        }
+    }
+}
+
+/// What the first step of a restore does, and then nothing more: the data and its mark are aside.
+/// The tenant's own login owns it all, as where no owner login is configured.
+async fn cut_off(app: &laravel::Application, server: &Server) {
+    app.command("tenant:suspend acme").await.assert_successful();
+    let kept = "tenancy_pro_before_restore";
+    let aside = async |owner: &str| {
+        for sql in [
+            format!("UPDATE public.tenancy_identity SET tenant_id = '{owner}'"),
+            "CREATE TABLE IF NOT EXISTS public.precious (x int)".to_owned(),
+            format!("CREATE SCHEMA {kept}"),
+            format!("COMMENT ON SCHEMA {kept} IS 'tenancy-pro-1-ab'"),
+            format!(
+                "DO $$ DECLARE t text; o text := 'tr_{PREFIX}acme'; BEGIN \
+                 EXECUTE format('GRANT USAGE, CREATE ON SCHEMA public TO %I', o); \
+                 EXECUTE format('ALTER SCHEMA {kept} OWNER TO %I', o); \
+                 FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP \
+                 EXECUTE format('ALTER TABLE public.%I OWNER TO %I', t, o); \
+                 EXECUTE format('ALTER TABLE public.%I SET SCHEMA {kept}', t); END LOOP; END $$"
+            ),
+        ] {
+            inside(app, server, "acme", &sql).await;
+        }
+    };
+    let tables = format!(
+        "SELECT string_agg(DISTINCT schemaname::text, ',') FROM pg_tables \
+         WHERE schemaname IN ('public', '{kept}')"
+    );
+    let put_back = "tenant:restore acme --put-back --confirm=acme";
+    for owner in ["acme", "beta"] {
+        aside(owner).await;
+        let fresh = build(server, "true");
+        for command in ["tenant:mark acme --apply", "tenant:doctor acme", MIGRATE] {
+            fresh.command(command).await.assert_failed();
+        }
+        assert_eq!(inside(app, server, "acme", &tables).await, kept, "empty");
+        let done = fresh.command(put_back).await;
+        if owner == "acme" {
+            done.assert_successful();
+            assert_eq!(inside(app, server, "acme", &tables).await, "public");
+            assert_eq!(inside(app, server, "acme", MARK).await, "acme");
+            fresh.command(MIGRATE).await.assert_successful();
+        } else {
+            // It is another tenant's data that waits there.
+            done.assert_failed();
+            assert_eq!(inside(app, server, "acme", &tables).await, kept);
         }
     }
 }
@@ -202,5 +254,6 @@ async fn a_tenants_own_role_reads_the_mark_and_a_foreign_one_refuses() {
             .assert_status(200);
         fresh.command(MIGRATE).await.assert_successful();
     }
+    cut_off(&on, &server).await;
     clean(&on).await;
 }

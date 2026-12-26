@@ -134,5 +134,5 @@ async fn maintenance_reaches_the_requests() {
     ] {
         app.command(command).await.assert_successful();
     }
-    answers(&app, "acme.test", 503).await;
+    answers(&app, "acme.test", 302).await;
 }

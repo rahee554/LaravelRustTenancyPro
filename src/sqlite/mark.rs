@@ -92,9 +92,7 @@ fn row(conn: &Connection) -> rusqlite::Result<Option<(i64, String)>> {
         .query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional();
     match found {
-        Err(rusqlite::Error::SqliteFailure(_, Some(text)))
-            if text.starts_with("no such table") =>
-        {
+        Err(rusqlite::Error::SqliteFailure(_, Some(text))) if text.starts_with("no such table") => {
             Ok(None)
         }
         Err(rusqlite::Error::SqlInputError { msg, .. }) if msg.starts_with("no such table") => {
@@ -118,6 +116,7 @@ fn head(path: &Path) -> std::io::Result<Vec<u8>> {
 /// # Errors
 ///
 /// [`IdentityError::Unavailable`]: it is locked, or cannot be opened now.
+#[cfg_attr(not(feature = "laravel"), allow(dead_code))]
 pub(crate) fn read(
     path: &Path,
     tenant: &TenantId,

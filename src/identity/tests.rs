@@ -24,8 +24,7 @@ use crate::seeding::{ModuleSeeders, SeedFuture, SeedTarget, SeederFn};
 use crate::sqlite::SqliteDirectory;
 use crate::sqlite::admin::SqliteTenantAdmin;
 use crate::tenant_folder::TenantFolders;
-
-laravel::db::migrations!(fn core_migrations = "tests/fixtures/tenant_migrations");
+use crate::test_migrations::core_migrations;
 
 mod restore;
 
@@ -116,6 +115,21 @@ impl Site {
             .ok()
     }
 
+    /// Runs `command`. The tenants are active for [`SEED`], which needs that, and suspended for the
+    /// others, some of which need that. So no answer may be about the status, or about a missing option.
+    async fn run(&self, command: &str) -> laravel::testing::TestCommandResult {
+        if command == SEED {
+            self.central("UPDATE tenants SET status = 'active'");
+        }
+        let done = self.app.command(command).await;
+        self.central("UPDATE tenants SET status = 'suspended'");
+        for other in ["Suspended", "pass --production", "no waiting period"] {
+            done.assert_output_missing(other)
+                .assert_error_output_missing(other);
+        }
+        done
+    }
+
     fn sql(&self, id: &str, sql: &str) {
         raw(self.file(id), sql);
     }
@@ -173,7 +187,12 @@ fn app(base: PathBuf, identity: &'static str) -> Application {
 
 const SEED: &str = "tenant:seed --domain=acme.example.com --module=core";
 const MIGRATE: &str = "tenant:migrate --domain=acme.example.com";
-const FRESH: &str = "tenant:migrate-fresh acme --confirm=acme --force";
+const FRESH: &str = "tenant:migrate-fresh acme --confirm=acme --force --production";
+const FRESH_ONLY: &str =
+    "tenant:migrate-fresh acme --confirm=acme --force --production --no-backup";
+/// With the backup it makes first, which has its own check, and without.
+const DROP: &str = "tenant:drop acme --confirm=acme --now";
+const DROP_ONLY: &str = "tenant:drop acme --confirm=acme --now --no-backup";
 
 #[laravel::test]
 async fn a_new_tenant_is_marked_with_the_setting_on_or_off() {
@@ -182,7 +201,7 @@ async fn a_new_tenant_is_marked_with_the_setting_on_or_off() {
         assert_eq!(site.mark("acme").as_deref(), Some("acme"));
         assert_eq!(site.mark("beta").as_deref(), Some("beta"));
         for command in [MIGRATE, SEED, "tenant:backup acme"] {
-            site.app.command(command).await.assert_successful();
+            site.run(command).await.assert_successful();
         }
         site.app.command(FRESH).await.assert_successful();
         assert_eq!(site.mark("acme").as_deref(), Some("acme"), "after fresh");
@@ -204,11 +223,13 @@ async fn a_database_of_another_tenant_is_refused_by_every_command() {
         MIGRATE,
         SEED,
         FRESH,
+        FRESH_ONLY,
         "tenant:backup acme",
         "tenant:mark acme --apply",
-        "tenant:drop acme --confirm=acme",
+        DROP,
+        DROP_ONLY,
     ] {
-        site.app.command(command).await.assert_failed();
+        site.run(command).await.assert_failed();
         assert_eq!(
             std::fs::read(site.file("acme")).unwrap(),
             before,
@@ -224,11 +245,19 @@ async fn a_database_of_another_tenant_is_refused_by_every_command() {
     let off = app(site.base.clone(), "false");
     for command in [
         FRESH,
+        FRESH_ONLY,
         "tenant:backup acme",
         "tenant:mark acme --apply",
-        "tenant:drop acme --confirm=acme",
+        DROP,
+        DROP_ONLY,
     ] {
-        off.command(command).await.assert_failed();
+        let refused = off.command(command).await;
+        refused.assert_failed();
+        if command.starts_with("tenant:mark") {
+            refused.assert_output_contains("marked as the tenant `beta`");
+        } else {
+            refused.assert_error_output_contains("another tenant's");
+        }
         assert_eq!(
             std::fs::read(site.file("acme")).unwrap(),
             before,
@@ -245,10 +274,12 @@ async fn a_tenant_from_before_the_mark_is_refused_until_tenant_mark_ran() {
     for command in [
         SEED,
         FRESH,
+        FRESH_ONLY,
         "tenant:backup acme",
-        "tenant:drop acme --confirm=acme",
+        DROP,
+        DROP_ONLY,
     ] {
-        site.app.command(command).await.assert_failed();
+        site.run(command).await.assert_failed();
     }
     site.app
         .command("tenant:doctor acme")
@@ -267,10 +298,7 @@ async fn a_tenant_from_before_the_mark_is_refused_until_tenant_mark_ran() {
         .assert_successful()
         .assert_output_contains("acme: marked");
     assert_eq!(site.mark("acme").as_deref(), Some("acme"));
-    site.app.command(SEED).await.assert_successful();
-    site.app
-        .command("tenant:drop acme --confirm=acme")
-        .await
-        .assert_successful();
+    site.run(SEED).await.assert_successful();
+    site.app.command(DROP).await.assert_successful();
     assert!(!site.file("acme").exists());
 }

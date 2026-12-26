@@ -7,11 +7,14 @@
 //!   cargo test --all-features --lib cache::isolated::tests::live -- --ignored
 //! ```
 
+#[cfg(any(feature = "mysql", feature = "postgres", feature = "sqlite"))]
 use laravel::db;
 
+#[cfg(any(feature = "mysql", feature = "postgres", feature = "redis"))]
 use super::*;
 
 /// The tables of `laravel::cache::tables!()`.
+#[cfg(any(feature = "mysql", feature = "postgres", feature = "sqlite"))]
 pub(super) async fn create_tables(connection: &str) {
     let connection = db::connection(connection).unwrap();
     connection
@@ -34,6 +37,7 @@ pub(super) async fn create_tables(connection: &str) {
         .unwrap();
 }
 
+#[cfg(any(feature = "mysql", feature = "postgres", feature = "redis"))]
 fn run() -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     format!(

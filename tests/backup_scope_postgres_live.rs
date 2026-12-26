@@ -43,6 +43,12 @@ impl scenario::Data for Tenant {
         let conn = connection(CONNECTION).unwrap();
         text(&conn, "SELECT v FROM notes").await.unwrap()
     }
+    async fn unmigrate(&self) {
+        let conn = connection(CONNECTION).unwrap();
+        run(&conn, "DROP TABLE IF EXISTS later CASCADE")
+            .await
+            .unwrap();
+    }
     async fn migrate(&self) {
         let conn = connection(CONNECTION).unwrap();
         for sql in [

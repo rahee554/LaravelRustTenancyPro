@@ -65,6 +65,15 @@ Implemented commands: `tenant:migrate`, `tenancy:check`, `tenant:seed`, `tenant:
 |---|---|---|---|
 | tenants:usage | `tenant:usage [<id>...] [--all] [--json]` | partial (written with tests, no recorded run) | `commands::tenant_usage::tests::sqlite_sizes_match_the_files_and_a_missing_one_gives_exit_1`, `ops::usage::tests::one_unreachable_tenant_does_not_stop_the_rest_and_central_is_not_measured`, `ops::usage::tests::totals_and_failures_over_every_combination`. Live, ignored: `ops::usage::tests::a_live_mysql_database_is_measured`. No PostgreSQL run. Unlike the reference's `--disk`, only the tenant's local folders are measured. |
 
+## Copy and conversion (TENANT-CONVERT-001)
+These have no counterpart in the PHP package.
+
+| Rust command | What it does | Tests |
+|---|---|---|
+| `tenant:convert <id> --to=ENGINE [--dry-run] [--confirm=<id>] [--status] [--abort] [--back]` | moves a tenant to another engine; keeps the old database | `moves::model_tests`, `transfer::`, `tests/convert_live.rs` |
+| `tenant:copy <id> <new-id> --domain=HOST [--to=ENGINE] [--dry-run] [--all-rows] [--with-files]` | a new, inactive tenant from another one | the same |
+| `tenant:discard-old <id> --confirm=<id> [--changed]` | removes the database a move kept, after a backup | the same |
+
 ## Cache, health and diagnostics
 | PHP command | Rust command | Status |
 |---|---|---|

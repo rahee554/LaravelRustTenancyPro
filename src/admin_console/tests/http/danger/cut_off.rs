@@ -47,7 +47,8 @@ async fn a_backup_a_restore_and_a_purge_find_the_data_again() {
     assert!(!owner.exists("acme").await);
     let folder = owner.file("acme");
     let folder = folder.parent().expect("a folder");
-    let left = std::fs::read_dir(folder).expect("reads").count();
+    // The whole folder goes when the backup before it holds the files too.
+    let left = std::fs::read_dir(folder).map_or(0, Iterator::count);
     assert_eq!(left, 0);
 }
 

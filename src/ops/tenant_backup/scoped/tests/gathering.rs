@@ -110,17 +110,20 @@ fn a_file_that_keeps_changing_ends_the_backup_and_one_that_stops_does_not() {
     let w = World::new();
     let path = w.files("a").join("log.txt");
     std::fs::write(&path, vec![b'x'; 64 << 20]).unwrap();
-    let done = AtomicBool::new(false);
+    let (done, writing) = (AtomicBool::new(false), AtomicBool::new(false));
     let result = std::thread::scope(|scope| {
         scope.spawn(|| {
+            // One handle: opening a file of this size again can take longer than reading it.
+            let mut file = File::options().append(true).open(&path).unwrap();
             while !done.load(Ordering::Relaxed) {
-                // Opened anew each time: Windows may note the time only when a writer closes.
-                let mut file = File::options().append(true).open(&path).unwrap();
                 file.write_all(b"more").unwrap();
-                drop(file);
+                writing.store(true, Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(1));
             }
         });
+        while !writing.load(Ordering::Relaxed) {
+            std::thread::yield_now();
+        }
         let result = w.backup("a", Files, 10);
         done.store(true, Ordering::Relaxed);
         result

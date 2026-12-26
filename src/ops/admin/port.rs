@@ -2,6 +2,7 @@
 
 use crate::backend::{BackendError, BoxFuture};
 use crate::domain::Domain;
+use crate::pool::ConnectionEngine;
 use crate::secret::Secret;
 use crate::tenant::{DatabaseName, TenantId, TenantStatus};
 
@@ -112,6 +113,13 @@ pub enum DomainInsert {
 pub trait TenantAdmin: Send + Sync {
     /// Name of the central database. A tenant database must never equal it.
     fn central_database(&self) -> &str;
+
+    /// Whether this admin drops tenants whose database is on `engine`. A tenant is moved or copied
+    /// (`crate::moves`) only to an engine this says yes to; the default is no.
+    #[allow(unused_variables)]
+    fn serves(&self, engine: ConnectionEngine) -> bool {
+        false
+    }
 
     /// Whether `domain` is one of the application's central domains, which `tenant:create`
     /// refuses as a tenant domain. The default knows no central domain.

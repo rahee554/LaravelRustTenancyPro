@@ -144,6 +144,10 @@ async fn insert(
 }
 
 impl MaintenanceStore for SqlMaintenanceStore {
+    fn knows_moves(&self) -> bool {
+        true
+    }
+
     fn load(&self) -> BoxFuture<'_, BackendResult<MaintenanceSnapshot>> {
         Box::pin(async move {
             let conn = self.connection().await?;
@@ -154,7 +158,12 @@ impl MaintenanceStore for SqlMaintenanceStore {
                 rows => rows.map_err(|e| failed("reading maintenance entries failed", e))?,
             };
             let entries = rows.iter().map(decode).collect::<BackendResult<Vec<_>>>()?;
-            Ok(MaintenanceSnapshot::from_entries(entries))
+            // After the entries: a move changes the record first and ends its maintenance later, so
+            // who sees no entry here sees the move.
+            let moved = crate::moves::guard::moved_lately(&conn)
+                .await
+                .map_err(|e| failed("reading the journal of moves failed", e))?;
+            Ok(MaintenanceSnapshot::from_entries(entries).with_moved(moved))
         })
     }
 

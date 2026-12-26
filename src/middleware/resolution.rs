@@ -39,6 +39,9 @@
 //! pool. The entries come from the cache of [`InitializeTenancy::with_maintenance`], or without one
 //! from the cache `TenancyServiceProvider` keeps in the container, so nothing has to be wired.
 //! Resolution runs first, so an unknown or suspended tenant keeps its 404.
+//!
+//! That cache also names the tenants that moved to another database (`crate::moves`): a record read
+//! before the move is dropped, in every process.
 
 use std::sync::Arc;
 
@@ -75,6 +78,7 @@ pub enum ResolveRequestError {
 
 mod host;
 mod lookup;
+mod moved;
 mod parts;
 mod shared;
 mod status_watch;
@@ -103,6 +107,7 @@ pub struct InitializeTenancy {
     enabled: bool,
     /// Maintenance entries to check after resolution; `None` asks the cache in the container.
     maintenance: Option<MaintenanceCache>,
+    moved: moved::Moved,
 }
 
 impl InitializeTenancy {
@@ -154,6 +159,7 @@ impl InitializeTenancy {
             watch: Arc::default(),
             enabled: config.enabled,
             maintenance: None,
+            moved: moved::Moved::default(),
         }
     }
 
@@ -195,15 +201,26 @@ impl Middleware for InitializeTenancy {
         }
         let parts = request_parts(&request, &self.tenant_header);
         self.watch.follow(&self.registry).await;
-        let response = match resolve_cached(
-            &self.registry,
-            self.resolver.as_ref(),
-            self.backend.as_ref(),
-            self.loader.as_ref(),
-            &parts,
-        )
-        .await
+        let resolve = || {
+            resolve_cached(
+                &self.registry,
+                self.resolver.as_ref(),
+                self.backend.as_ref(),
+                self.loader.as_ref(),
+                &parts,
+            )
+        };
+        let mut resolved = resolve().await;
+        // The tenant moved to another database since its record was read (`crate::moves`).
+        if let Ok(context) = &resolved
+            && self
+                .moved
+                .outdated(self.maintenance.as_ref(), &self.registry, context)
+                .await
         {
+            resolved = resolve().await;
+        }
+        let response = match resolved {
             Ok(context) => {
                 let id = &context.tenant().id;
                 let refused = match &self.maintenance {
@@ -241,6 +258,8 @@ mod exhaustive_tests;
 mod host_tests;
 #[cfg(test)]
 mod maintenance_tests;
+#[cfg(test)]
+mod moved_notice_tests;
 #[cfg(all(test, feature = "sqlite"))]
 mod moved_tests;
 #[cfg(test)]
@@ -249,7 +268,7 @@ mod old_login_tests;
 mod refusal_tests;
 #[cfg(test)]
 mod reserved_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "sqlite"))]
 mod status_watch_tests;
 #[cfg(test)]
 mod tests;

@@ -74,6 +74,13 @@ pub(crate) fn register(app: &mut Registrar, front: Front, resolver: Option<&Reso
     app.instance(RequestPath { front, made });
 }
 
+/// Whether the application has anything that can stop its visitors: `TenancyServiceProvider`, or a
+/// maintenance cache of its own. Without either no tenant of it moves (`crate::moves`).
+pub(crate) async fn is_known() -> laravel::Result<bool> {
+    Ok(optional::<RequestPath>().await?.is_some()
+        || optional::<MaintenanceCache>().await?.is_some())
+}
+
 /// Why no request of this application asks about maintenance: a sentence or two with the line that
 /// is missing. `None` when requests ask.
 ///

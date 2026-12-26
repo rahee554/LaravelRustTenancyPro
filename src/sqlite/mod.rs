@@ -28,6 +28,8 @@ mod error;
 mod file;
 pub(crate) mod mark;
 #[cfg(feature = "laravel")]
+mod moves;
+#[cfg(feature = "laravel")]
 pub(crate) mod sweep;
 mod verify;
 
@@ -37,4 +39,6 @@ mod tests;
 pub use directory::SqliteDirectory;
 pub use error::SqliteError;
 pub use file::{EXTENSION, TenantFile};
+#[cfg(feature = "laravel")]
+pub(crate) use moves::SqliteMoveServer;
 pub use verify::{MAIN_FILE_SQL, main_file_matches};

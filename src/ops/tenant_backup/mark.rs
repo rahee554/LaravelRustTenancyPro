@@ -59,7 +59,9 @@ impl TenantBackups<'_> {
             Ok(MarkState::Other(_)) => "it is marked as another tenant's".to_owned(),
             Ok(_) => "it was not marked".to_owned(),
             // The data is right; without the setting nothing asks for the mark.
+            #[allow(unused_variables)]
             Err(error) if !required() => {
+                #[cfg(feature = "laravel")]
                 tracing::warn!(tenant = tenant.as_str(), %error, "a restored database was not marked");
                 return Ok(());
             }

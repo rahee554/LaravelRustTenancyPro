@@ -193,7 +193,7 @@ async fn proof_of(central: &laravel::db::Connection, id: &TenantId) -> BackendRe
 }
 
 /// The mark's text holds a validated tenant id and a number, so it cannot end the literal.
-fn comment_on(database: &str, id: &TenantId, proof: i32) -> BackendResult<String> {
+pub(super) fn comment_on(database: &str, id: &TenantId, proof: i32) -> BackendResult<String> {
     let name = quoted_pg_identifier(database).map_err(|_| refused("invalid database name"))?;
     Ok(format!(
         "COMMENT ON DATABASE {name} IS '{}'",

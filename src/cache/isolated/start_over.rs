@@ -8,12 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::config::Config;
 use laravel::config::cache::StoreConfig;
+use laravel::db;
 
 use super::keys::Space;
 use super::setup::{self, CENTRAL_STORE, Kind};
 use super::{Backing, IsolatedStore};
 use crate::cache::{CacheError, RepositoryBackend, TenantCache};
 use crate::maintenance::no_table;
+use crate::request_path::central_name;
 use crate::tenant::TenantId;
 
 impl IsolatedStore {
@@ -39,7 +41,13 @@ pub(crate) async fn start_over(id: &TenantId) -> laravel::Result<()> {
     }
     for (name, table) in shared_stores(&config) {
         let backend = RepositoryBackend::new(laravel::cache::store(&name)?);
-        match (TenantCache::for_id(&backend, id).clear().await, &table) {
+        let own = TenantCache::for_id(&backend, id);
+        let cleared = match &table {
+            // Outside a tenant there is no default connection to fall back to.
+            Some(_) => db::using_connection(central_name().await?, own.clear()).await,
+            None => own.clear().await,
+        };
+        match (cleared, &table) {
             (Err(CacheError::Backend(error)), Some(table)) if no_table(&error, table) => {}
             (cleared, _) => cleared.map_err(|error| {
                 laravel::Error::msg(format!("the cache store `{name}` failed: {error}"))

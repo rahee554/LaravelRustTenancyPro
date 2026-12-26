@@ -53,8 +53,8 @@ async fn round_trip_with_an_owner(w: &World) -> Result<(), String> {
                   AND c.relowner = 'tp_bk_owner'::regrole";
     assert_eq!(
         text(&owner, tables).await?,
-        "children,notes",
-        "owned by the owner again"
+        "children,notes,tenancy_identity",
+        "owned by the owner again, and marked"
     );
     assert_eq!(number(&owner, KEPT).await?, 0);
     let member = "SELECT count(*) FROM pg_auth_members m WHERE m.member = 'tp_bk_owner'::regrole \

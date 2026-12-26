@@ -41,7 +41,7 @@ pub(super) fn is_generated_user(database: &DatabaseName, stored: Option<&str>) -
 /// The account to drop with the database: the generated user at the host stored when it was made.
 /// A row without a stored host has no account of ours (an operator-supplied user, even one named
 /// like the generated user, is never dropped). A stored host that is not valid is refused.
-fn generated_account(
+pub(super) fn generated_account(
     database: &DatabaseName,
     user: Option<&str>,
     host: Option<&str>,
@@ -250,7 +250,7 @@ async fn drop_what_it_made(
 /// The DDL `drop_tenant` sends: `DROP DATABASE IF EXISTS`, then `DROP USER IF EXISTS` for the one
 /// stored account (M2), never an account at any other host. Generic over [`AccountAdmin`] so the
 /// tests record the exact statements.
-async fn drop_database_and_user(
+pub(super) async fn drop_database_and_user(
     admin: &impl AccountAdmin,
     database: &DatabaseName,
     account: Option<&(DbUser, DbHost)>,

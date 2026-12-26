@@ -64,7 +64,7 @@ async fn migrate(central: &Connection) {
         connection: central.clone(),
         migrations: &set,
     };
-    assert_eq!(migrator.migrate(|_| {}).await.unwrap(), 10);
+    assert_eq!(migrator.migrate(|_| {}).await.unwrap(), 12);
     assert_eq!(migrator.migrate(|_| {}).await.unwrap(), 0, "a second run");
 }
 

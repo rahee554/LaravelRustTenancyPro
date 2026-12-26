@@ -5,12 +5,21 @@ use crate::backend::{BackendResult, BoxFuture, TenancyBackend};
 use crate::domain::Domain;
 use crate::identity::{MarkAction, MarkState, admission};
 use crate::plan::Target;
+use crate::pool::ConnectionEngine;
 use crate::tenant::TenantId;
 use laravel_database::db::migrations::Migrator;
 
 use super::check_requested;
 
 impl TenancyBackend for ModuleBackend {
+    fn serves(&self, engine: ConnectionEngine) -> bool {
+        match engine {
+            ConnectionEngine::Sqlite => true,
+            ConnectionEngine::Postgres if self.postgres.is_some() => true,
+            _ => self.other.as_ref().is_some_and(|o| o.serves(engine)),
+        }
+    }
+
     fn tenant_for_domain<'a>(
         &'a self,
         domain: &'a Domain,
@@ -91,6 +100,7 @@ impl TenancyBackend for ModuleBackend {
             {
                 return Err(refused("refusing: the tenant's create is not finished"));
             }
+            crate::moves::guard::refuse_target(target).await?;
             let set = self.set(&route).await?;
             check_requested(&names(&set), pending)?;
             runner::run_locked(self.config(route).await?, &set).await
@@ -108,7 +118,13 @@ impl TenancyBackend for ModuleBackend {
                 Route::Theirs(other) => other.database_mark(tenant, action).await,
                 Route::Central => Ok(MarkState::Unsupported),
                 Route::Tenant(row) => {
-                    let (tenant, config) = self.tenant_config(*row).await?;
+                    let (tenant, config) = self.config_if_there(*row).await?;
+                    let config = match config {
+                        Some(config) => config,
+                        // A restore brings the file back.
+                        None if action == MarkAction::Read => return Ok(MarkState::NoDatabase),
+                        None => return Err(refused("the tenant's database file is gone")),
+                    };
                     admission::mark_over(config, &tenant.id, &tenant.database, action).await
                 }
             }

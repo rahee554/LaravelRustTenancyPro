@@ -40,21 +40,37 @@
 //!   the 2^128 work SHA-256 itself would need: roughly 2^32 for a 256-bit sum and enough rows to
 //!   choose from. It detects accidents, not an attacker who can write to the target.
 
-// The catalog, reader and writer slices call these; until they land only the tests do.
-#![allow(dead_code)]
+#![cfg_attr(
+    not(any(feature = "sqlite", feature = "mysql", feature = "postgres")),
+    allow(dead_code)
+)]
 
 mod canonical;
+pub(crate) mod catalog;
 mod cell;
 mod decimal;
 mod digest;
 mod encode;
+pub(crate) mod error;
 mod family;
 mod json;
+mod keys;
+mod next_id;
+mod plan;
 mod quote;
+mod read;
 mod row;
+pub(crate) mod run;
+pub(crate) mod session;
 mod time;
+pub(crate) mod verify;
+mod write;
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) use encode::ZeroDates;
+pub(crate) use error::TransferError;
+pub(crate) use family::Route;
 pub use family::ValueProblem;
+pub use run::TransferProgress;

@@ -17,6 +17,8 @@ pub trait Data {
     async fn read(&self) -> String;
     /// Makes a table and a view that no earlier backup holds, as a later migration does.
     async fn migrate(&self);
+    /// Removes what `migrate` made.
+    async fn unmigrate(&self);
     /// Whether either is there.
     async fn migrated(&self) -> bool;
 }
@@ -78,6 +80,8 @@ pub async fn run(
     let mut at = 100;
     for scope in BackupScope::ALL {
         at += 100;
+        // The round before ended with the later migration in place.
+        data.unmigrate().await;
         data.write("old").await;
         files.write("old");
         let report = scoped.backup("a", scope, at).await.expect("backs up");

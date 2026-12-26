@@ -161,7 +161,7 @@ async fn a_dropped_guard_releases_its_own_tenants_lock() {
             assert!(at(Some("b"), other.acquire()).await.unwrap());
             let held = at(Some("a"), async {
                 lock()
-                    .get(|| std::future::pending::<laravel::Result<()>>())
+                    .get(std::future::pending::<laravel::Result<()>>)
                     .await
             });
             let stopped = tokio::time::timeout(Duration::from_millis(50), held).await;

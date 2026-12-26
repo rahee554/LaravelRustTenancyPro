@@ -21,6 +21,9 @@ use rusqlite::{Connection, ErrorCode, OpenFlags};
 use crate::ops::backup::BackupError;
 use crate::ops::backup::offload::Cancel;
 
+/// Added to the file's name for the copy that a restore checks before it takes the file's place.
+pub(crate) const RESTORING: &str = ".restoring";
+
 /// Pages copied between two looks at the cancel flag: 8 MiB of the usual 4 KiB pages.
 const PAGES: i32 = 2048;
 /// How long a locked database is tried again before the copy gives up.

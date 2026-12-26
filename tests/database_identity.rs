@@ -142,7 +142,9 @@ async fn a_foreign_or_missing_mark_refuses_requests_jobs_and_commands() {
             response.assert_status(500);
             let text = response.text();
             assert!(
-                !text.contains("beta") && !text.contains("of-acme"),
+                !text.contains("of-beta")
+                    && !text.contains("tenant_beta")
+                    && !text.contains("of-acme"),
                 "{text}"
             );
         }

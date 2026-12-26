@@ -53,7 +53,7 @@ async fn inside<F: Future>(tenant: &str, work: F) -> F::Output {
 async fn note(table: &str, tenant: &str) {
     let ask = format!("SELECT name, type FROM pragma_table_info('{table}')");
     let columns = central().query(laravel::db::AssertSqlSafe(ask));
-    let columns: Vec<(String, String)> = columns.get().await.expect("the columns");
+    let columns: Vec<(String, String)> = columns.select_as().await.expect("the columns");
     assert!(!columns.is_empty(), "{table} exists");
     let mut row = Values::new();
     for (name, kind) in &columns {

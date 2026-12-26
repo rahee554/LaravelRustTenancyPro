@@ -207,7 +207,13 @@ impl TenantJobRuntime {
     }
 
     /// Leases the pool of a tenant that is resolved already. Must run inside the application.
+    ///
+    /// While the tenant moves to another database it is [`Denied::Busy`]: a job is tried later.
     pub(crate) async fn lease_context(&self, context: &TenantContext) -> Result<PoolLease, Denied> {
+        match crate::moves::guard::is_moving(&context.tenant().id).await {
+            Ok(false) => {}
+            Ok(true) | Err(_) => return Err(Denied::Busy),
+        }
         let lease = self.lease_resolved(context).await;
         // Whatever the refusal was, a record from before a move is the reason to look at first.
         if lease.is_err() && self.pools.is_outdated(context.tenant(), context.read()) {

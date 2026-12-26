@@ -208,6 +208,8 @@ impl TenantBackups<'_> {
         // Confirmation and flags before any file or database access, the file type before any file.
         let tenant = guard::check_request(request)?;
         let (tenant, db) = tenant_database(self.backend, self.connections, tenant.as_str()).await?;
+        #[cfg(feature = "laravel")]
+        crate::moves::guard::refuse_while_moving(&tenant).await?;
         let engine = self.engine.engine_for(&db)?;
         engine.check_file(request.file)?;
         guard::check_target(admin, &tenant, &db, request.live).await?;
@@ -235,7 +237,8 @@ impl TenantBackups<'_> {
         request: &RestoreRequest<'_>,
         job: Job<'_>,
     ) -> Result<RestoreReport, BackupError> {
-        self.refuse_other_database(engine, job, Use::Replace).await?;
+        self.refuse_other_database(engine, job, Use::Replace)
+            .await?;
         match engine {
             BackupEngine::MySql => {
                 let runner = self.stoppable();
@@ -266,6 +269,8 @@ impl TenantBackups<'_> {
     ) -> Result<PutBackReport, BackupError> {
         let tenant = guard::check_request(request)?;
         let (tenant, db) = tenant_database(self.backend, self.connections, tenant.as_str()).await?;
+        #[cfg(feature = "laravel")]
+        crate::moves::guard::refuse_while_moving(&tenant).await?;
         let engine = self.engine.engine_for(&db)?;
         guard::check_target(admin, &tenant, &db, request.live).await?;
         #[cfg(feature = "postgres")]

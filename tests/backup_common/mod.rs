@@ -98,6 +98,8 @@ pub struct FakeRunner {
     pub listings: Mutex<Vec<Vec<String>>>,
     /// This program alone fails (exit 2, writes nothing); the others behave as above.
     pub fail_program: Option<String>,
+    /// How many programs had run at each call that ends a restore. `failing("end")` fails it.
+    pub ended: Mutex<Vec<usize>>,
     /// This program alone is killed at its deadline; the others behave as above.
     pub late_program: Option<String>,
 }
@@ -116,6 +118,7 @@ impl FakeRunner {
         Self {
             calls: Mutex::new(vec![]),
             cleared: Mutex::new(vec![]),
+            ended: Mutex::new(vec![]),
             dump: dump.into(),
             result: Ok(true),
             stdin_seen: Mutex::new(vec![]),
@@ -155,6 +158,20 @@ impl ProcessRunner for FakeRunner {
         Box::pin(async move {
             if command.args.iter().any(|a| a.starts_with("--execute=")) && self.result.is_ok() {
                 let before = self.calls.lock().unwrap().len();
+                // The last call of a restore: the data is complete, and the tenant's.
+                if command
+                    .args
+                    .iter()
+                    .any(|a| a.contains("UPDATE tenancy_identity"))
+                {
+                    self.ended.lock().unwrap().push(before);
+                    let success = self.fail_program.as_deref() != Some("end");
+                    return Ok(ToolOutput {
+                        success,
+                        status: format!("exit {}", i32::from(!success)),
+                        stderr: String::new(),
+                    });
+                }
                 let mut cleared = self.cleared.lock().unwrap();
                 cleared.push((before, command.clone()));
                 // `failing("clear")` fails this step alone.

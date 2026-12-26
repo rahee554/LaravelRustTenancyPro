@@ -156,8 +156,8 @@ impl<'a, B: CacheBackend> TenantCache<'a, B> {
         }
     }
 
-    /// Test-only: a cache for a bare id, so tests need no resolved tenant.
-    #[cfg(test)]
+    /// A cache for a bare id: a tenant that is being created has no scope yet, and neither have tests.
+    #[cfg(any(test, feature = "laravel"))]
     pub(crate) fn for_id(backend: &'a B, tenant: &'a TenantId) -> Self {
         Self { backend, tenant }
     }

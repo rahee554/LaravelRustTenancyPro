@@ -42,6 +42,11 @@ impl Shop {
 
     /// The application, with the modules `inventory` and the package's backend.
     pub fn application(&self) -> laravel::Application {
+        self.application_with("central")
+    }
+
+    /// The same with `default` as the application's own connection. The tenants stay on `central`.
+    pub fn application_with(&self, default: &'static str) -> laravel::Application {
         let options = SqliteOptions::new()
             .filename(self.base.join("central.sqlite"))
             .create_if_missing(true);
@@ -58,7 +63,12 @@ impl Shop {
                     .database
                     .connections
                     .insert("central".into(), central);
-                config.database.default = "central".into();
+                let other = SqliteOptions::new()
+                    .filename(config.app.base_path.join("other.sqlite"))
+                    .create_if_missing(true);
+                let other = ConnectionConfig::sqlite(other);
+                config.database.connections.insert("other".into(), other);
+                config.database.default = default.into();
             })
             .with_providers(|providers| {
                 providers.add(TenancyServiceProvider::new());
@@ -71,6 +81,7 @@ impl Shop {
                     .register(CORE, core_migrations)
                     .register("inventory", inventory_migrations);
                 TenancyModules::new(catalog, migrations, ModuleSeeders::new())
+                    .on("central")
                     .with_backend()
                     .with_central_domains(CentralDomains::parse(["central.test"]).expect("a host"))
                     .register(app);

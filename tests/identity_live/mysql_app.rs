@@ -51,6 +51,16 @@ fn seeder() -> SeederFn {
 /// `GET /database` and `GET /cipher` on a tenant's host. Each keeps the tenant's record after its
 /// first request, as a server does.
 pub fn app(url: &str, central_name: &'static str, identity: &'static str) -> laravel::Application {
+    app_with(url, central_name, identity, None)
+}
+
+/// [`app`], with the tenants' folders (their backups too) in `folders`.
+pub fn app_with(
+    url: &str,
+    central_name: &'static str,
+    identity: &'static str,
+    folders: Option<std::path::PathBuf>,
+) -> laravel::Application {
     let shape = "mysql://user:password@host:port/database";
     let (_, rest) = url.split_once("://").expect(shape);
     let (login, address) = rest.rsplit_once('@').expect(shape);
@@ -99,6 +109,11 @@ pub fn app(url: &str, central_name: &'static str, identity: &'static str) -> lar
         })
         .with_services(move |app: &mut Registrar| {
             app.instance(engine);
+            if let Some(folders) = folders {
+                app.instance(laravel_rust_tenancy_pro::tenant_folder::TenantFolders::new(
+                    folders,
+                ));
+            }
             stack.register(app);
         })
         .with_routing(move |routing, _| {

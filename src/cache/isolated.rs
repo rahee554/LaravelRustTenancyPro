@@ -56,8 +56,8 @@ use super::GENERATION_TTL;
 
 pub use self::setup::{CENTRAL_STORE, TENANT_STORE, configure};
 pub(crate) use self::setup::{boot_problems, build_default, register};
-pub(crate) use self::start_over::start_over;
 pub use self::space::{CentralCache, in_central_cache};
+pub(crate) use self::start_over::start_over;
 
 /// Where the entries really are.
 enum Backing {

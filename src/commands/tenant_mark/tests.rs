@@ -8,7 +8,8 @@ use crate::backend::{BackendError, BackendResult, BoxFuture};
 use crate::domain::Domain;
 use crate::plan::Target;
 
-/// The mark in each tenant's database; `None` has none, `Some("?")` does not answer.
+/// The mark in each tenant's database; `None` has none, `Some("?")` does not answer, and in
+/// `Some("~")` a restore did not finish.
 #[derive(Default)]
 struct Marks {
     marks: Mutex<BTreeMap<&'static str, Option<&'static str>>>,
@@ -72,6 +73,7 @@ impl TenancyBackend for Marks {
             Ok(match *mark {
                 None => MarkState::Missing,
                 Some("?") => return Err(BackendError::new("no answer")),
+                Some("~") => MarkState::Unfinished,
                 Some(owner) if owner == *id => MarkState::Own,
                 Some(owner) => MarkState::Other(TenantId::new(owner).ok()),
             })
@@ -104,6 +106,7 @@ async fn nothing_is_written_without_apply_and_a_foreign_mark_never_changes() {
         ("c", Some("a")),
         ("d", Some("?")),
         ("e", None),
+        ("f", Some("~")),
     ]);
     let app = app(&store);
     app.command("tenant:mark --all")
@@ -113,6 +116,7 @@ async fn nothing_is_written_without_apply_and_a_foreign_mark_never_changes() {
         .assert_output_contains("b: has its mark already")
         .assert_output_contains("c: refused: its database is marked as the tenant `a`")
         .assert_output_contains("d: failed")
+        .assert_output_contains("f: refused: a restore of this tenant did not finish")
         .assert_output_contains("Nothing was written. 2 databases");
     assert!(store.writes.lock().unwrap().is_empty());
 

@@ -9,6 +9,8 @@ use crate::tenant::TenantId;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MaintenanceSnapshot {
     entries: BTreeMap<MaintenanceScope, MaintenanceState>,
+    /// Tenants whose database changed lately ([`crate::moves`]), each with a text per change.
+    moved: BTreeMap<String, String>,
 }
 
 impl MaintenanceSnapshot {
@@ -18,7 +20,21 @@ impl MaintenanceSnapshot {
     ) -> Self {
         Self {
             entries: entries.into_iter().collect(),
+            moved: BTreeMap::new(),
         }
+    }
+
+    /// The same entries, with the tenants that moved lately.
+    #[cfg(feature = "laravel")]
+    pub(crate) fn with_moved(mut self, moved: BTreeMap<String, String>) -> Self {
+        self.moved = moved;
+        self
+    }
+
+    /// A text that is new for every move of tenant `id` to another database.
+    #[cfg(feature = "laravel")]
+    pub(crate) fn moved(&self, id: &TenantId) -> Option<&str> {
+        self.moved.get(id.as_str()).map(String::as_str)
     }
 
     /// The entry of exactly `scope`, if it is in maintenance.

@@ -39,8 +39,7 @@ mod tests {
     use super::*;
     use crate::modules::ModuleSpec;
     use crate::seeding::SeedFuture;
-
-    laravel::db::migrations!(fn canary = "tests/fixtures/tenant_migrations");
+    use crate::test_migrations::core_migrations;
 
     fn catalog(more: &[&str]) -> ModuleCatalog {
         let specs = more.iter().map(|k| ModuleSpec::new(*k).expect("a key"));
@@ -50,7 +49,7 @@ mod tests {
     #[test]
     fn different_keys_migrations_or_seeders_are_told_apart() {
         let core = catalog(&[]);
-        let migrated = ModuleMigrations::new().register("core", canary);
+        let migrated = ModuleMigrations::new().register("core", core_migrations);
         let empty = ModuleMigrations::new().register("core", Migrations::default);
         let none = ModuleSeeders::new();
         let seeded = ModuleSeeders::new().register(

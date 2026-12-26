@@ -2,7 +2,20 @@
 
 All notable changes to `laravel-rust-tenancy-pro` are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.0-beta.1] - 2026-12-25
+
+First public beta. The API may still change before 0.1.0. Use it for trials and staging, not yet for production data without a tested backup and restore plan.
+
+Install with the exact version. Cargo does not pick a pre-release for `"0.1"`:
+
+```toml
+[dependencies]
+laravel-rust-tenancy-pro = "0.1.0-beta.1"
+```
+
+Requires Rust 1.99 or newer (edition 2024) and `laravel-rust` 0.5.0.
+
+### Changed and fixed before publishing
 
 - **Behaviour change:** `tenant:drop <id> --confirm=<id>` no longer drops. It prints the `tenant:schedule-drop` command. `--now` drops at once after a backup, and `--now --no-backup` without one. Both, and `tenant:purge-due --execute --no-backup`, hold the tenant's lock until the drop has returned: they are refused while a backup or restore runs, and no restore can put a database back after the drop. A tenant whose creation did not finish and made no database is refused by a purge; `--now --no-backup` removes its record and leaves a database or file of that name alone. `src/commands/tenant_drop.rs`, `src/ops/delete/now.rs`; `tests/commands_admin.rs`, `tests/sqlite_commands.rs`.
 - **Behaviour change:** `TenancyModules::with_backend` (feature `sqlite`) also registers a `TenantAdmin` and a `DeletionSchedule`, so every `tenant:*` command works in an application with SQLite tenants only. It replaces an admin registered before it. New: `TenancyModules::with_central_domains`. `tests/sqlite_commands.rs`.
@@ -17,28 +30,18 @@ All notable changes to `laravel-rust-tenancy-pro` are recorded here. The format 
 - Fixed: `SharedDatabase::run` refuses a tenant that has its own database.
 - Fixed: a SQLite tenant whose deletion was cut off is finished or put back by itself; a purge, also one without a backup, removes files that a crash left behind. The central database file cannot be dropped.
 - The Admin Console says before a restore or purge what the backup leaves out.
-- `TENANCY_PRO_DATABASE_IDENTITY` (off by default) and `tenant:mark`: a tenant uses only a database that is marked as its own, on all four engines. `tenant:create` marks new databases and `tenant:restore` puts the mark back. `tenant:drop`, `tenant:migrate-fresh`, `tenant:backup` and `tenant:restore` refuse a database with another tenant's mark, also with the setting off (`src/identity.rs`, `tests/database_identity.rs`).
+- `TENANCY_PRO_DATABASE_IDENTITY` (off by default) and `tenant:mark`: a tenant uses only a database that is marked as its own, on all four engines. `tenant:create` marks new databases and `tenant:restore` puts the mark back. `tenant:drop`, `tenant:migrate-fresh`, `tenant:backup` and `tenant:restore` refuse a database with another tenant's mark, also with the setting off (`src/identity.rs`, `tests/database_identity.rs`). A restore that was cut off leaves "not finished" in the database instead of a mark, so half-loaded data is not used and the next restore of the same tenant can go on (`src/identity/restoring.rs`, `tests/identity_live_restore_mysql.rs`).
+- **Behaviour change:** backups made with `mysqldump` or `pg_dump` leave the table `tenancy_identity` out, and `tenant:restore` refuses a MySQL dump that holds it. A restore on MySQL and MariaDB always leaves that table, with the tenant's mark.
 - Tenants on a registered database server: each request and job asks whether the server is still trusted, also when its pool is open, and each new pool confirms the server's identity. `tenancy:server-distrust` takes the trust back. **API change:** `ServerProbe` has a new method `confirm`, and `ServerStore::set_fingerprint` takes an `Option` (`src/servers/pins.rs`, `src/identity/admission.rs`).
 - Cache store `tenant` (`CACHE_STORE=tenant`, `TENANCY_PRO_CACHE_BACKEND=memory|database|redis`): the framework's cache helpers, atomic locks, `rate_limit`, `Throttle`, sign-in throttling, password resets and unique jobs keep to the current tenant without other code changes. It refuses outside a tenant; central code uses the store `central`, `cache::in_central_cache` or the `CentralCache` middleware. `flush` clears one tenant only. A backend it cannot isolate is refused by name at start. `TENANCY_PRO_CACHE_WORKER_KEYS=true` lets queue workers keep their restart, pause and `max_errors` keys in the central entries. The `redis` feature is now for applications too. Tests: `src/cache/isolated/tests/`.
 - Modules, their migrations and default data, and **types of tenant** in one JSON file: `AppModules::from_json` (`docs/MODULES.md`, ADR-0016). A migration can need several modules (`with`). The file is checked at the start. New: `tenant:module:check`, `tenant:module:show`, `tenant:module:plan`, `tenant:module:type`, `tenant:create --type`, `current_modules`, `modules_of`, and types in the Admin Console. The Rust way still works. Run `migrate` on the central database: there are two new tables, `tenant_types` and `tenant_module_exceptions`.
 - `ModuleGate` now reads the modules of the request's tenant itself. Before, the application had to put `TenantModules` into the request, or every gated route answered 404.
 - A module that is turned off for a tenant is remembered as an exception.
+- `tenant:convert`, `tenant:copy` and `tenant:discard-old`, and `moves::convert`, `moves::copy` for your own code: move or copy a tenant between SQLite, MySQL, MariaDB and PostgreSQL (ADR-0012). The order is create, clone, verify, then change the central record; the old database is kept until `tenant:discard-old`. Needs the new central migration `2026_12_25_000040_create_tenant_moves_table`. While a tenant moves, its jobs wait and `tenant:migrate`, `tenant:seed`, `tenant:restore`, `tenant:migrate-fresh` and `tenant:db-users` refuse it; `tenant:drop` and `tenant:purge-due` refuse a tenant whose old database is still kept. Nothing begins unless maintenance reaches the visitors (it does with `TenancyServiceProvider::with_http`) and the registered backend and admin serve the new engine (`TenancyBackend::serves`, `TenantAdmin::serves`, new methods that answer no by default). `tenant:copy --with-files` also copies the stored files. A copy takes the type, modules and exceptions of the original. The new database is marked as its tenant's before the switch.
+- Behind `PostgresTenancy`, a tenant on a SQLite file can now be dropped with `tenant:drop`.
 - Fixed: a tenant created with the id of a dropped one no longer reads the old cache entries, meets its locks, starts in its maintenance, or accepts its sign-in links. `tenant:create`, the console and pending databases clear them first, and **the create now fails when the cache store cannot be reached**. New: `ops::admin::clear_leftovers`, `TENANCY_PRO_TENANT_CACHE_STORES`.
 - Fixed: `tenant:seed` refused a module that a tenant has only because another of its modules needs it.
 - `.gitattributes` keeps the line ends of the embedded pages, styles and scripts, so a checkout on Windows cannot break the Content-Security-Policy.
-
-## [0.1.0-beta.1] - 2026-12-25
-
-First public beta. The API may still change before 0.1.0. Use it for trials and staging, not yet for production data without a tested backup and restore plan.
-
-Install with the exact version. Cargo does not pick a pre-release for `"0.1"`:
-
-```toml
-[dependencies]
-laravel-rust-tenancy-pro = "0.1.0-beta.1"
-```
-
-Requires Rust 1.99 or newer (edition 2024) and `laravel-rust` 0.5.0.
 
 ### Added
 

@@ -13,6 +13,7 @@ use crate::laravel::ModuleMigrations;
 use crate::modules::ModuleCatalog;
 use crate::ops::admin::lookup;
 use crate::plan::Target;
+use crate::pool::ConnectionEngine;
 use crate::seeding::ModuleSeeders;
 use crate::tenant::TenantId;
 
@@ -56,6 +57,10 @@ impl MysqlBackend {
 }
 
 impl TenancyBackend for MysqlBackend {
+    fn serves(&self, engine: ConnectionEngine) -> bool {
+        engine.is_mysql_family()
+    }
+
     fn tenant_for_domain<'a>(
         &'a self,
         domain: &'a Domain,
@@ -112,6 +117,7 @@ impl TenancyBackend for MysqlBackend {
         pending: &'a [String],
     ) -> BoxFuture<'a, BackendResult<()>> {
         Box::pin(async move {
+            crate::moves::guard::refuse_target(target).await?;
             let set = self.set_for(target).await?;
             let config = self
                 .config_for(target, self.settings.tenant_max_connections.max(2))

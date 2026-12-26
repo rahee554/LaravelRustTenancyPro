@@ -41,7 +41,7 @@ impl ReadTime {
 
     /// Whether this read had ended when `other` began, so `other` saw the same row or a newer one.
     /// Of two reads that overlap, neither is before the other.
-    pub(super) fn is_before(self, other: Self) -> bool {
+    pub(crate) fn is_before(self, other: Self) -> bool {
         self.done < other.begun
     }
 

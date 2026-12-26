@@ -70,18 +70,20 @@ async fn a_database_is_marked_once_and_only_for_one_tenant() {
     conn.close().await;
 }
 
-/// Every state of the database against every action: only `Replace` changes a mark that is there,
-/// and only `Read` leaves a database without one.
+/// Every state of the database against every action: a mark that is there never changes, a restore
+/// that did not finish neither, and only `Read` leaves a database without one.
 #[laravel::test(app = app)]
 async fn each_action_over_every_state() {
     let table = "CREATE TABLE tenancy_identity (id BIGINT PRIMARY KEY, tenant_id VARCHAR(64));";
     let row =
         |n: i32, owner: &str| format!("INSERT INTO tenancy_identity VALUES ({n}, '{owner}');");
     let other = || MarkState::Other(Some(id("b")));
-    let states: [(String, MarkState); 7] = [
+    let states: [(String, MarkState); 9] = [
         (String::new(), MarkState::Missing),
         (table.to_owned(), MarkState::Missing),
-        (format!("{table}{}", row(2, "a")), MarkState::Missing),
+        (format!("{table}{}", row(3, "a")), MarkState::Missing),
+        (format!("{table}{}", row(2, "a")), MarkState::Unfinished),
+        (format!("{table}{}", row(2, "b")), other()),
         (format!("{table}{}", row(1, "a")), MarkState::Own),
         (format!("{table}{}", row(1, "b")), other()),
         (format!("{table}{}", row(1, "A")), MarkState::Other(None)),
@@ -91,14 +93,12 @@ async fn each_action_over_every_state() {
         ),
     ];
     for (sql, found) in states {
-        for action in [MarkAction::Read, MarkAction::Write, MarkAction::Replace] {
+        for action in [MarkAction::Read, MarkAction::Write] {
             let file = File::new();
             file.raw(&format!("CREATE TABLE t (x); {sql}"));
             let conn = file.open();
             let expected = match (action, &found) {
-                (MarkAction::Replace, _) | (MarkAction::Write, MarkState::Missing) => {
-                    MarkState::Own
-                }
+                (MarkAction::Write, MarkState::Missing) => MarkState::Own,
                 _ => found.clone(),
             };
             let after = act(&conn, &id("a"), action).await;

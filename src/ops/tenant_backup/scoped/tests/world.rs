@@ -35,7 +35,7 @@ impl TenantConnections for Connections {
         Box::pin(async move {
             Ok(Some(TenantDatabase {
                 host: "unused".into(),
-                name: DatabaseName::new(&format!("tenant_{id}")).unwrap(),
+                name: DatabaseName::new(format!("tenant_{id}")).unwrap(),
                 username: "unused".into(),
                 password: Secret::new("unused"),
                 engine: None,
@@ -71,7 +71,7 @@ impl TenantAdmin for Admin {
             status,
             domains: vec![],
             host: "unused".into(),
-            database: DatabaseName::new(&format!("tenant_{id}")).unwrap(),
+            database: DatabaseName::new(format!("tenant_{id}")).unwrap(),
         };
         Box::pin(async { Ok(Some(found)) })
     }

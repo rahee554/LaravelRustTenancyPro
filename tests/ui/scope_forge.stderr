@@ -1,5 +1,12 @@
-error[E0451]: field `id` of struct `TenantScope` is private
- --> tests/ui/scope_forge.rs:7:27
+error: cannot construct `TenantScope` with struct literal syntax due to private fields
+ --> tests/ui/scope_forge.rs:7:13
   |
 7 |     let _ = TenantScope { id };
-  |                           ^^ private field
+  |             ^^^^^^^^^^^   -- private field
+  |
+  = note: ...and other private field `shared` that was not provided
+help: you might have meant to use the `of_active` associated function
+  |
+7 -     let _ = TenantScope { id };
+7 +     let _ = TenantScope::of_active(_);
+  |

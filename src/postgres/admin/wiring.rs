@@ -197,6 +197,10 @@ impl PostgresTenancy {
                 ModuleTenantConnections::new(self.central(), connections),
             );
         }
+        let server = super::moves::PostgresMoveServer {
+            settings: settings.clone(),
+        };
+        crate::moves::server::add_server(app, Arc::new(server));
         let admin = PostgresTenantAdmin {
             settings,
             catalog: Arc::new(self.catalog.clone()),

@@ -17,6 +17,8 @@ mod backup;
 mod server_admin;
 mod tenancy_install;
 mod tenant_admin;
+mod tenant_convert;
+mod tenant_copy;
 mod tenant_db_users;
 mod tenant_delete;
 mod tenant_doctor;
@@ -77,6 +79,8 @@ pub fn register(app: &mut Registrar) {
     tenant_seed::register_command(app);
     backup::register(app);
     tenant_admin::register(app);
+    tenant_convert::register(app);
+    tenant_copy::register(app);
     tenant_db_users::register(app);
     tenant_delete::register(app);
     tenant_domain::register(app);

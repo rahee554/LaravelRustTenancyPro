@@ -9,6 +9,7 @@ use std::time::Duration;
 use super::*;
 use crate::Domain;
 use crate::backend::{BackendResult, BoxFuture};
+use crate::identity::{MarkAction, MarkState};
 use crate::ops::admin::TenantSummary;
 use crate::plan::Target;
 use crate::tenant::TenantStatus;
@@ -36,6 +37,8 @@ pub(super) fn block_on<T>(future: impl Future<Output = T>) -> T {
 pub(super) struct App {
     /// `b` has the login of `a`.
     pub(super) shared: bool,
+    /// What the tenant's database says; without it the backend handles no marks.
+    pub(super) mark: Option<MarkState>,
 }
 
 impl TenancyBackend for App {
@@ -62,6 +65,18 @@ impl TenancyBackend for App {
     }
     fn pending_seeders<'a>(&'a self, _: &'a Target) -> BoxFuture<'a, BackendResult<Vec<String>>> {
         Box::pin(async { Ok(vec![]) })
+    }
+    fn database_mark<'a>(
+        &'a self,
+        _: &'a crate::TenantId,
+        action: MarkAction,
+    ) -> BoxFuture<'a, BackendResult<MarkState>> {
+        let mark = self.mark.clone().unwrap_or(MarkState::Unsupported);
+        Box::pin(async move {
+            // The restore itself has marked it by the time it is asked again.
+            let done = action == MarkAction::Write && mark == MarkState::Unfinished;
+            Ok(if done { MarkState::Own } else { mark })
+        })
     }
     fn apply_migrations<'a>(
         &'a self,

@@ -27,8 +27,7 @@ pub(crate) const MARKED: i64 = 1;
 pub(crate) const UNFINISHED: i64 = 2;
 
 /// The columns of [`MARK_TABLE`], on every engine.
-pub(crate) const COLUMNS: &str =
-    "(id BIGINT NOT NULL PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL)";
+pub(crate) const COLUMNS: &str = "(id BIGINT NOT NULL PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL)";
 
 /// MySQL: before the first change. A [`TenantId`] holds no quote. Cut off between two of these,
 /// the database still has its data, and one of the two rows.

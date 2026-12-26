@@ -11,6 +11,7 @@ mod finish;
 mod isolate;
 mod login;
 mod mark;
+mod moves;
 mod roles;
 mod rollback;
 mod route;
@@ -27,6 +28,7 @@ use crate::laravel::ModuleMigrations;
 use crate::modules::ModuleCatalog;
 use crate::ops::admin::rows as shared;
 use crate::ops::admin::{DomainInsert, DomainSet, DueDrop, NewTenant, TenantAdmin, TenantSummary};
+use crate::pool::ConnectionEngine;
 use crate::tenant::{DatabaseName, TenantId};
 
 pub use settings::PostgresAdminSettings;
@@ -44,11 +46,11 @@ pub struct PostgresTenantAdmin {
 }
 
 /// Who handles a tenant.
-enum Owner<'a> {
+enum Owner {
     /// This admin, with the tenant's stored row.
     Mine(Stored),
     /// The other engines' admin.
-    Theirs(&'a dyn TenantAdmin),
+    Theirs(Arc<dyn TenantAdmin>),
 }
 
 impl PostgresTenantAdmin {
@@ -67,15 +69,20 @@ impl PostgresTenantAdmin {
         &self,
         column: &'static str,
         value: &str,
-    ) -> BackendResult<Option<&dyn TenantAdmin>> {
+    ) -> BackendResult<Option<Arc<dyn TenantAdmin>>> {
         let engine = rows::engine_of(self.central(), column, value).await?;
         if let Some(engine) = &engine
             && is_postgres(engine.as_deref(), default_is_postgres().await?)
         {
             return Ok(None);
         }
-        match (self.other(), engine) {
-            (Some(other), _) => Ok(Some(other)),
+        if let Some(engine) = &engine
+            && let Some(files) = route::sqlite_admin(self, engine.as_deref()).await?
+        {
+            return Ok(Some(files));
+        }
+        match (&self.other, engine) {
+            (Some(other), _) => Ok(Some(other.clone())),
             (None, Some(_)) => Err(BackendError::new(
                 "refusing: this tenant's database is not on PostgreSQL",
             )),
@@ -83,7 +90,7 @@ impl PostgresTenantAdmin {
         }
     }
 
-    async fn by_id(&self, id: &TenantId) -> BackendResult<Owner<'_>> {
+    async fn by_id(&self, id: &TenantId) -> BackendResult<Owner> {
         if let Some(other) = self.route("id", id.as_str()).await? {
             return Ok(Owner::Theirs(other));
         }
@@ -91,7 +98,7 @@ impl PostgresTenantAdmin {
         row.map(Owner::Mine).ok_or_else(gone)
     }
 
-    async fn by_database(&self, database: &DatabaseName) -> BackendResult<Owner<'_>> {
+    async fn by_database(&self, database: &DatabaseName) -> BackendResult<Owner> {
         if let Some(other) = self.route("database", database.as_str()).await? {
             return Ok(Owner::Theirs(other));
         }
@@ -118,6 +125,12 @@ type Done<'a, T = ()> = BoxFuture<'a, Result<T, BackendError>>;
 impl TenantAdmin for PostgresTenantAdmin {
     fn central_database(&self) -> &str {
         &self.settings.central_database
+    }
+
+    fn serves(&self, engine: ConnectionEngine) -> bool {
+        engine == ConnectionEngine::Postgres
+            || self.other().is_some_and(|o| o.serves(engine))
+            || (engine == ConnectionEngine::Sqlite && route::has_sqlite(self))
     }
 
     fn is_central_domain(&self, domain: &Domain) -> bool {
@@ -269,6 +282,7 @@ impl TenantAdmin for PostgresTenantAdmin {
             }
             match self.route("id", id.as_str()).await? {
                 None => {
+                    crate::moves::guard::refuse_drop(id).await?;
                     let done = drop::drop_tenant(self, id, database, None).await?;
                     Ok(done == DueDrop::Dropped)
                 }
@@ -288,7 +302,10 @@ impl TenantAdmin for PostgresTenantAdmin {
                 return Ok(DueDrop::Gone);
             }
             match self.route("id", id.as_str()).await? {
-                None => drop::drop_tenant(self, id, database, Some(now)).await,
+                None => {
+                    crate::moves::guard::refuse_drop(id).await?;
+                    drop::drop_tenant(self, id, database, Some(now)).await
+                }
                 Some(other) => other.drop_due_tenant(id, database, now).await,
             }
         })

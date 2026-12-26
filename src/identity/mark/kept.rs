@@ -18,9 +18,8 @@ pub(super) async fn over(
     tenant: &TenantId,
     state: MarkState,
 ) -> Result<MarkState, IdentityError> {
-    let there = format!(
-        "SELECT 1::bigint FROM pg_catalog.pg_namespace WHERE nspname = '{KEPT_SCHEMA}'"
-    );
+    let there =
+        format!("SELECT 1::bigint FROM pg_catalog.pg_namespace WHERE nspname = '{KEPT_SCHEMA}'");
     let there = connection
         .query(AssertSqlSafe(there))
         .use_write_connection()

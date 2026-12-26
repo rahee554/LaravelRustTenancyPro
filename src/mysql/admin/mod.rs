@@ -7,6 +7,7 @@ mod finish;
 mod guard;
 mod list;
 mod mark;
+mod moves;
 mod pending;
 mod plan;
 mod remove;
@@ -20,6 +21,7 @@ use std::sync::Arc;
 use crate::backend::{BackendError, BoxFuture};
 use crate::domain::Domain;
 use crate::ops::admin::{DomainInsert, DomainSet, DueDrop, NewTenant, TenantAdmin, TenantSummary};
+use crate::pool::ConnectionEngine;
 use crate::tenant::{DatabaseName, TenantId};
 
 use super::backend::MysqlBackend;
@@ -27,6 +29,7 @@ use super::central::connection;
 use super::settings::MysqlSettings;
 
 pub(super) use db_users::MysqlDbAccounts;
+pub(super) use moves::MysqlMoveServer;
 pub(super) use pending::MysqlPendingEngine;
 
 /// Creates and drops tenants: the `tenants` and `domains` rows and, in dedicated mode, the tenant's
@@ -59,6 +62,10 @@ type Done<'a, T = ()> = BoxFuture<'a, Result<T, BackendError>>;
 impl TenantAdmin for MysqlTenantAdmin {
     fn central_database(&self) -> &str {
         &self.settings.central_database
+    }
+
+    fn serves(&self, engine: ConnectionEngine) -> bool {
+        engine.is_mysql_family()
     }
 
     fn list(&self) -> Done<'_, Vec<TenantSummary>> {
@@ -140,7 +147,10 @@ impl TenantAdmin for MysqlTenantAdmin {
     }
 
     fn drop_tenant<'a>(&'a self, id: &'a TenantId, database: &'a DatabaseName) -> Done<'a, bool> {
-        Box::pin(remove::drop_tenant(&self.settings, id, database))
+        Box::pin(async move {
+            crate::moves::guard::refuse_drop(id).await?;
+            remove::drop_tenant(&self.settings, id, database).await
+        })
     }
 
     fn drop_due_tenant<'a>(
@@ -149,6 +159,9 @@ impl TenantAdmin for MysqlTenantAdmin {
         database: &'a DatabaseName,
         now: u64,
     ) -> Done<'a, DueDrop> {
-        Box::pin(remove::drop_due_tenant(&self.settings, id, database, now))
+        Box::pin(async move {
+            crate::moves::guard::refuse_drop(id).await?;
+            remove::drop_due_tenant(&self.settings, id, database, now).await
+        })
     }
 }

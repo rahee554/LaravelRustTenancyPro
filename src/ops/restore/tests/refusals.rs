@@ -35,6 +35,24 @@ fn a_delimiter_longer_than_the_scan_buffer_is_refused() {
     ]);
 }
 
+/// It would overwrite "a restore is not finished" with a mark, in the middle of the load.
+#[test]
+fn a_dump_that_holds_the_mark_is_refused() {
+    for text in [
+        "DROP TABLE IF EXISTS `tenancy_identity`;",
+        "CREATE TABLE Tenancy_Identity (id int);",
+        "INSERT INTO `tenant_a`.`tenancy_identity` VALUES (1,'b');",
+        "/*!40000 ALTER TABLE `tenancy_identity` DISABLE KEYS */;",
+        "/*!99999 CREATE TABLE `tenancy_identity` (id int) */;",
+        "LOCK TABLES `t` WRITE, `TENANCY_IDENTITY` WRITE;",
+    ] {
+        assert!(refused(text).contains("--ignore-table"), "{text}");
+    }
+    let named = "-- Table structure for table `tenancy_identity`\n\
+                 INSERT INTO `t` VALUES ('tenancy_identity');\n";
+    assert!(scan_text(named).is_ok(), "only as a name, not as data");
+}
+
 #[test]
 fn a_delimiter_outside_a_routine_is_refused() {
     all_refused(&[

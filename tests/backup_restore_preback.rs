@@ -218,6 +218,13 @@ fn the_database_is_emptied_right_before_the_load_and_never_for_a_refused_dump() 
         assert!(sql.contains(part), "{part}: {sql}");
     }
     assert!(!format!("{clear:?}").contains(PASSWORD_A));
+    // "Not finished" is written before the first table goes, and stays until the load is done.
+    let at = |text: &str| sql.find(text).unwrap_or_else(|| panic!("{text}: {sql}"));
+    let begin = at("REPLACE INTO tenancy_identity (id, tenant_id) VALUES (2, 'a')");
+    let unmarked = at("DELETE FROM tenancy_identity WHERE id = 1");
+    assert!(begin < unmarked && unmarked < at("DROP VIEW"), "{sql}");
+    assert_eq!(sql.matches("TABLE_NAME <> 'tenancy_identity'").count(), 3);
+    assert_eq!(*runner.ended.lock().unwrap(), [2], "once, after the load");
 
     std::fs::write(d.join("cut.sql"), DUMP_A.replace("-- Dump completed", "--")).unwrap();
     let active = suspended().then_status(TenantStatus::Active);
@@ -236,6 +243,20 @@ fn the_database_is_emptied_right_before_the_load_and_never_for_a_refused_dump() 
         run(&admin, &runner, &settings, &request).unwrap_err();
         assert!(runner.cleared.lock().unwrap().is_empty(), "{file}");
         let _ = std::fs::remove_file(d.join("a-6.sql"));
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A failed load leaves "not finished"; and a restore that cannot say it is finished has failed.
+#[test]
+fn a_restore_is_finished_only_after_the_whole_load() {
+    let (d, settings) = with_dump("guard-end");
+    let good = request("a", "a.sql").backup(None);
+    for (fails, ended) in [("mysql", 0), ("clear", 0), ("end", 1)] {
+        let runner = FakeRunner::new(DUMP_A).failing(fails);
+        let err = run(&suspended(), &runner, &settings, &good).unwrap_err();
+        assert!(matches!(err, BackupError::RestoreFailed { .. }), "{err}");
+        assert_eq!(runner.ended.lock().unwrap().len(), ended, "{fails}");
     }
     let _ = std::fs::remove_dir_all(&d);
 }
